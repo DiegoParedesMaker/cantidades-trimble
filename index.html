@@ -95,14 +95,14 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=12"></script>
-<script src="geometria.js?v=12"></script>
-<script src="excavacion.js?v=12"></script>
-<script src="acero.js?v=12"></script>
+<script src="calculo.js?v=13"></script>
+<script src="geometria.js?v=13"></script>
+<script src="excavacion.js?v=13"></script>
+<script src="acero.js?v=13"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "12";
+const VERSION = "13";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -264,7 +264,7 @@ async function addGeometry(files) {
   if (!meshes.size) throw new Error("el archivo no corresponde a los modelos calculados");
   for (const r of raws) r.straight = meshes.has(r.key) && isStraight(meshes.get(r.key));
   elements = raws.map(r => measure(r, overrides, undefined, materials.get(r.key), manual));
-  const beams = foundationBeams(elements.map(e => ({ kind: e.kind, mesh: meshes.get(e.key), key: e.key }))), keys = new Set([...beams].map(b => b.key));
+  const beams = onFoundation(elements.map(e => ({ kind: e.kind, mesh: meshes.get(e.key), key: e.key }))), keys = new Set([...beams].map(b => b.key));
   for (const r of raws) r.foundation = keys.has(r.key);
   elements = raws.map(r => measure(r, overrides, undefined, materials.get(r.key), manual));
   await analyseGeometry();
@@ -421,7 +421,8 @@ function digOptions() {
   const strip = $("xmode").value === "total" ? 0 : number("xstrip"), ring = number("xring"), extra = number("xextra"), zero = $("xzero").value === "" ? undefined : number("xzero");
   return zero === null || strip === null || ring === null || extra === null ? null : { strip, ring: ring / 100, extra, zero };
 }
-const dig = options => excavation(elements.map(e => ({ ref: e, kind: e.kind, mesh: solids.get(e.key), own: geos.get(e.key)?.own || 0, net: e.volume, block: geos.get(e.key)?.block })), options);
+// El contrapiso se funde sobre el terreno ya nivelado: no suma excavación.
+const dig = options => excavation(elements.filter(e => !e.onGrade).map(e => ({ ref: e, kind: e.kind, mesh: solids.get(e.key), own: geos.get(e.key)?.own || 0, net: e.volume, block: geos.get(e.key)?.block })), options);
 
 const stripName = (s, options) => options.strip ? `De ${fmt(s.a, 1)} a ${fmt(s.b, 1)} m` : "Profundidad completa";
 // Acumula por franja el fuste, con anillo, y la parte de campana que cae en ella, neta.

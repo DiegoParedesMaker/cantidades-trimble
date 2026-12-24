@@ -12,7 +12,7 @@ const KINDS = {
   dado:      { group: "1. Fundaciones", name: "Dados y cabezales", measures: "V" },
   zapata:    { group: "1. Fundaciones", name: "Zapatas", measures: "V" },
   vigacim:   { group: "1. Fundaciones", name: "Vigas de cimentación", measures: "LV" },
-  losacim:   { group: "1. Fundaciones", name: "Losas de cimentación", measures: "AV" },
+  losacim:   { group: "1. Fundaciones", name: "Contrapiso y losas de cimentación", measures: "AV" },
   columna:   { group: "2. Elementos verticales", name: "Columnas", measures: "LV", standing: true },
   muro:      { group: "2. Elementos verticales", name: "Muros y pantallas", measures: "AV", standing: true },
   viga:      { group: "3. Elementos horizontales", name: "Vigas", measures: "LV" },
@@ -166,11 +166,13 @@ function measure(raw, overrides = {}, geo, ifcMaterials, manual = {}) {
   let kind = KINDS[overrides[typeKey]] ? overrides[typeKey] : classify(cls, `${raw.product?.name || ""} ${raw.product?.objectType || ""} ${raw.product?.description || ""}`);
   if (kind === "campana" && raw.straight && !overrides[typeKey]) kind = "pila";   // su forma 3D es un fuste recto
   if (/^vig/.test(kind) && raw.foundation && !overrides[typeKey]) kind = "vigacim";   // se apoya en los dados
+  const slab = kind === "losa" && raw.foundation && !overrides[typeKey];
+  if (slab) kind = "losacim";              // contrapiso
   const material = materialOf(raw, type, kind, ifcMaterials, manual[`${typeKey}|${raw.floor}`]);
   const foreign = kind === "escalera" && !overrides[typeKey] && !material.strength && NOT_CONCRETE.test(plain(material.material)) && !/CONCRET|HORMIGON/.test(plain(material.material));
   if (foreign) kind = "otro";              // escalera metálica o de madera: no es concreto
   const k = KINDS[kind], dims = size(raw.box);
-  const e = { ...raw, properties: undefined, cls, type, typeKey, kind, name: raw.product?.name || type, foreign };
+  const e = { ...raw, properties: undefined, cls, type, typeKey, kind, name: raw.product?.name || type, foreign, onGrade: kind === "losacim" && (slab || /CONTRAPISO|BASESLAB/.test(plain(`${type} ${raw.product?.objectType || ""}`))) };
   e.materialKey = `${typeKey}|${raw.floor}`;
   Object.assign(e, material);
   const declared = find(raw.properties, "volume"), calculated = find(raw.properties, "volume", { calculated: true });

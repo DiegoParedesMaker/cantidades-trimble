@@ -178,7 +178,8 @@ function bellFaces(m) {
 
 // Área de cada cara y la parte que queda libre de contacto con otro concreto: [{ name, gross, free }]
 // Vigas de fundación: las que tocan un dado a su misma altura y las que se conectan con ellas dentro de esa franja.
-function foundationBeams(items) {
+// También la losa de contrapiso: la que se apoya o se cruza con esos dados y vigas.
+function onFoundation(items) {
   const caps = items.filter(i => i.mesh && (i.kind === "dado" || i.kind === "zapata")), found = new Set();
   if (!caps.length) return found;
   const level = (a, b) => Math.min(a.max[2], b.max[2]) - Math.max(a.min[2], b.min[2]) > 0.05;
@@ -188,6 +189,8 @@ function foundationBeams(items) {
     next.forEach(b => found.add(b));
     queue = next;
   }
+  const base = [...caps, ...found];
+  for (const s of items) if (s.mesh && s.kind === "losa" && base.some(b => near(s.mesh, b.mesh, 0.02) && s.mesh.max[2] < b.mesh.max[2] + 0.5)) found.add(s);
   return found;
 }
 
@@ -383,4 +386,4 @@ function readIfc(api, bytes, wanted, into, materials = new Map(), codes = {}, ty
   } finally { api.CloseModel(id); }
 }
 
-if (typeof module !== "undefined") module.exports = { facet, shaftShape, spans, rays, isStraight, shaftOf, foundationBeams, approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };
+if (typeof module !== "undefined") module.exports = { facet, shaftShape, spans, rays, isStraight, shaftOf, onFoundation, approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };
