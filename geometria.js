@@ -252,8 +252,34 @@ function longGuid(id) {
   return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 }
 
+// Un material simple, o las capas, perfiles o componentes que lo forman.
+function materialNames(api, id, line, depth = 0) {
+  if (!line || depth > 6) return [];
+  const nested = ["ForLayerSet", "ForProfileSet", "MaterialLayers", "MaterialProfiles", "MaterialConstituents", "Materials", "Material"].flatMap(k => line[k] ? [line[k]].flat() : []);
+  if (nested.length) return nested.flatMap(h => materialNames(api, id, h.value ? api.GetLine(id, h.value) : null, depth + 1));
+  return line.Name?.value ? [line.Name.value] : [];
+}
+
+function readMaterials(api, id, wanted, materials, codes) {
+  const lines = code => { const v = code ? api.GetLineIDsWithType(id, code) : null; return v ? Array.from({ length: v.size() }, (_, i) => api.GetLine(id, v.get(i))) : []; };
+  const byId = new Map();
+  for (const rel of lines(codes.IFCRELASSOCIATESMATERIAL)) {
+    const names = [...new Set(materialNames(api, id, rel.RelatingMaterial?.value ? api.GetLine(id, rel.RelatingMaterial.value) : null))];
+    for (const o of rel.RelatedObjects || []) byId.set(o.value, names);
+  }
+  for (const rel of lines(codes.IFCRELDEFINESBYTYPE)) {
+    const names = byId.get(rel.RelatingType?.value);
+    if (names) for (const o of rel.RelatedObjects || []) if (!byId.has(o.value)) byId.set(o.value, names);
+  }
+  for (const [express, names] of byId) {
+    const line = api.GetLine(id, express), key = wanted.get(longGuid(line?.GlobalId?.value ?? "")) ?? wanted.get(`tag:${line?.Tag?.value}`);
+    if (key && names.length) materials.set(key, names);
+  }
+}
+
 // Lee los sólidos del IFC con web-ifc. «wanted» lleva de GUID, o de «tag:» + identificador de Revit, a la clave del elemento.
-function readIfc(api, bytes, wanted, into) {
+// «materials» recibe, por elemento, los nombres de material que le asocia el IFC, propios o de su tipo.
+function readIfc(api, bytes, wanted, into, materials = new Map(), codes = {}) {
   const id = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: false, CIRCLE_SEGMENTS: 64 });
   if (id < 0) throw new Error("no se pudo abrir como IFC");
   try {
@@ -274,6 +300,7 @@ function readIfc(api, bytes, wanted, into) {
       }
       if (out.length) into.set(key, makeMesh(Float64Array.from(out)));
     });
+    readMaterials(api, id, wanted, materials, codes);
   } finally { api.CloseModel(id); }
 }
 

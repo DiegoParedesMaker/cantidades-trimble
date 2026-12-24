@@ -70,7 +70,8 @@ const NAMES = {
   wall:   ["NETSIDEAREA", "AREA", "GROSSSIDEAREA"],
   weight: ["NETWEIGHT", "PESO", "WEIGHT", "MASS", "MASA", "GROSSWEIGHT"],
   level:  ["BUILDINGSTOREY", "BASECONSTRAINT", "RESTRICCIONDEBASE", "BASELEVEL", "NIVELBASE", "NIVELDEBASE", "REFERENCELEVEL", "NIVELDEREFERENCIA", "LEVEL", "NIVEL", "PISO"],
-  material: ["STRUCTURALMATERIAL", "MATERIALESTRUCTURAL", "MATERIAL"]
+  material: ["STRUCTURALMATERIAL", "MATERIALESTRUCTURAL", "MATERIAL", "TIPODECONCRETO", "TIPOCONCRETO", "CONCRETO"],
+  strength: ["RESISTENCIADELCONCRETO", "RESISTENCIACONCRETO", "RESISTENCIA", "FC", "CONCRETESTRENGTH", "STRENGTHCLASS", "COMPRESSIVESTRENGTH", "RESISTENCIAALACOMPRESION"]
 };
 const CALCULATED = /CALCULATEDGEOMETRY/;
 // PropertyType de la API: 0 longitud en mm, 1 m², 2 m³, 3 kg. Con cualquier otro tipo no se conoce la unidad.
@@ -105,15 +106,54 @@ function applyGeometry(e, geo, k) {
   e.hulled = geo.hulled;
 }
 
+const NO_MATERIAL = "Sin material";
+const STRENGTHS = [14, 17.5, 21, 24.5, 28, 31.5, 35, 42, 49, 56];
+const strengthLabel = mpa => `Concreto f'c ${String(mpa).replace(".", ",")} MPa`;
+
+// Resistencia en MPa con la equivalencia usual en Colombia: 3000 psi = 210 kg/cm² = 21 MPa. null si el texto no la dice.
+// Sin unidad se deduce por la magnitud, pero solo tras «f'c», «concreto» o en una propiedad que ya es de resistencia (bare).
+function strengthOf(text, { bare = false, named = false } = {}) {
+  const s = plain(text).replace(/[´`’′]/g, "'"), NUMBER = "(\\d{1,3}(?:[.,]\\d{3})+|\\d+(?:[.,]\\d+)?)";
+  const grab = re => { const m = s.match(re); return m && (/^\d{1,2}[.,]\d{3}$/.test(m[1]) ? Number(m[1].replace(/[.,]/, "")) : toNumber(m[1])); };
+  const psi = grab(new RegExp(NUMBER + "\\s*(?:PSI|LB/IN2)")), kg = grab(new RegExp(NUMBER + "\\s*KGF?\\s*/\\s*CM")), mpa = grab(new RegExp(NUMBER + "\\s*MPA"));
+  let value = mpa ?? (kg ? kg / 10 : null) ?? (psi ? psi * 0.00703 : null);
+  if (value === null) {
+    const n = grab(new RegExp("(?:^|[^A-Z])F ?'? ?C\\s*[=:_-]?\\s*" + NUMBER)) ?? (named ? grab(new RegExp("(?:CONCRETO|CONCRETE|HORMIGON)[^0-9]{0,12}" + NUMBER + "(?![0-9A-Z.,])")) : null) ?? (bare ? grab(new RegExp("^\\D{0,3}" + NUMBER)) : null);
+    if (n === null || n === undefined) return null;
+    value = n < 100 ? n : n < 1000 ? n / 10 : n < 20000 ? n * 0.00703 : n / 1e6;
+  }
+  value = Math.round(value * 2) / 2;
+  return value >= 10 && value <= 100 ? value : null;
+}
+
+// ifc: nombres de material asociados en el IFC. manual: resistencia en MPa elegida en la tabla.
+function materialOf(raw, type, kind, ifc = [], manual) {
+  const property = find(raw.properties, "material", { text: true })?.value, given = find(raw.properties, "strength", { text: true });
+  const empty = s => !s || /^<.*>$|POR CATEGORIA|BY CATEGORY|^DEFAULT|SIN ASIGNAR|UNASSIGNED/.test(plain(s));
+  const names = [...new Set([...ifc, property].filter(s => !empty(s)).map(s => String(s).trim()))], original = names.join(" + ");
+  const label = names.find(n => /CONCRET|HORMIGON/.test(plain(n))) || names[0];
+  if (manual) return { material: strengthLabel(manual), strength: manual, original, source: "Asignado a mano" };
+  const steel = kind === "refuerzo" || (label && /ACERO|STEEL/.test(plain(label)) && !/CONCRET|HORMIGON/.test(plain(label)));
+  if (!steel) {
+    const tries = [[given && strengthOf(given.value, { bare: true }), `Propiedad ${given?.source}`], ...names.map(n => [strengthOf(n, { named: true }), "Material del IFC"]), [strengthOf(`${type} ${raw.product?.name || ""} ${raw.product?.description || ""}`), "Nombre del tipo"]];
+    const hit = tries.find(t => t[0]);
+    if (hit) return { material: strengthLabel(hit[0]), strength: hit[0], original, source: hit[1] };
+  }
+  // Los símbolos que Excel usa como comodines romperían las sumas por material.
+  return { material: label ? label.replace(/[*?~<>=]/g, " ").trim().slice(0, 120) || NO_MATERIAL : NO_MATERIAL, original, source: label ? "Material del IFC" : "", steel };
+}
+
 const size = box => box && ["x", "y", "z"].map(k => box.max[k] - box.min[k]);
 
 // raw: { modelId, model, id, cls, product, properties, box, floor }
-function measure(raw, overrides = {}, geo) {
+function measure(raw, overrides = {}, geo, ifcMaterials, manual = {}) {
   const type = typeName(raw.product), cls = plain(raw.cls) || "SIN CLASE";
   const typeKey = `${cls}|${type}`;
   const kind = KINDS[overrides[typeKey]] ? overrides[typeKey] : classify(cls, `${raw.product?.name || ""} ${raw.product?.objectType || ""} ${raw.product?.description || ""}`);
   const k = KINDS[kind], dims = size(raw.box);
-  const e = { ...raw, properties: undefined, cls, type, typeKey, kind, name: raw.product?.name || type, material: find(raw.properties, "material", { text: true })?.value || "" };
+  const e = { ...raw, properties: undefined, cls, type, typeKey, kind, name: raw.product?.name || type };
+  e.materialKey = `${typeKey}|${raw.floor}`;
+  Object.assign(e, materialOf(raw, type, kind, ifcMaterials, manual[e.materialKey]));
   const declared = find(raw.properties, "volume"), calculated = find(raw.properties, "volume", { calculated: true });
   e.declared = declared?.value ?? null;
   e.calculated = calculated?.value ?? null;
@@ -181,6 +221,10 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   add("media", "Volumen calculado con la forma envolvente", "La geometría del IFC viene abierta o defectuosa. Se tomó el sólido regular que la envuelve y se descontó lo que lo atraviesa. Conviene revisar uno a mano.", concrete.filter(e => e.computed && e.hulled));
   add("media", "Sin geometría utilizable", "No tienen formaleta, y las caras de otros elementos que los tocan se cuentan como libres.", noGeometry);
   add("media", "Columnas o muros que atraviesan varios pisos", "Todo su volumen quedó en el piso de su base. Conviene partirlos por nivel al exportar.", elements.filter(e => (e.kind === "columna" || e.kind === "muro") && e.box && levels.filter(z => z > e.box.min.z + 1 && z < e.box.max.z - 1).length));
+  add("media", NO_MATERIAL, "El IFC no les asocia material. Asígnales la resistencia en la tabla.", concrete.filter(e => e.material === NO_MATERIAL));
+  add("media", "Material sin resistencia", "El IFC trae el material, pero no dice el f'c. Asígnalo en la tabla.", concrete.filter(e => e.material !== NO_MATERIAL && !e.strength && !e.steel));
+  add("baja", "Resistencia tomada del nombre del tipo", "El material del IFC no la dice. Comprueba que el nombre esté al día.", concrete.filter(e => e.source === "Nombre del tipo"));
+  add("baja", "Resistencia asignada a mano", "No viene del IFC.", concrete.filter(e => e.source === "Asignado a mano"));
   add("media", NO_FLOOR, "El IFC no los relaciona con un nivel.", elements.filter(e => e.floor === NO_FLOOR));
   add("media", "Pila y campana en un solo elemento", "El nombre menciona las dos. El volumen completo quedó en «Campanas» y no se puede separar desde el IFC.", elements.filter(e => /\bPILA/.test(words(e.name + " " + e.type)) && /CAMPANA/.test(words(e.name + " " + e.type))));
   add("media", "Volumen medido por Trimble", "El IFC no traía volumen. Se usó el que Trimble calcula con la forma 3D, que Trimble advierte como informativo.", concrete.filter(e => e.fromGeometry));
@@ -190,4 +234,4 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   return out;
 }
 
-if (typeof module !== "undefined") module.exports = { contrast, classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };
+if (typeof module !== "undefined") module.exports = { strengthOf, materialOf, contrast, classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };

@@ -44,9 +44,10 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
   <p id="geo" role="status"></p>
   <p id="pick" hidden><label>Archivo IFC de estos modelos <input type="file" id="file" accept=".ifc" multiple></label></p>
   <p><label>Organizar por <select id="view">
-    <option value="kind">Grupo › elemento › piso</option>
-    <option value="floor">Piso › elemento</option>
-    <option value="model">Modelo › elemento › piso</option>
+    <option value="kind">Grupo › elemento › material › piso</option>
+    <option value="floor">Piso › elemento › material</option>
+    <option value="material">Material › elemento › piso</option>
+    <option value="model">Modelo › elemento › material › piso</option>
   </select></label></p>
   <p>Pulsa un nombre para verlo en el modelo. Con Ctrl sumas varias filas.</p>
   <button class="b" id="reveal">Mostrar todo</button><button class="b" id="native">Ver selección en la Tabla de datos</button><button class="b" id="excel">Descargar Excel</button><button class="b" id="copy">Copiar tabla</button>
@@ -64,12 +65,12 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=5"></script>
-<script src="geometria.js?v=5"></script>
+<script src="calculo.js?v=6"></script>
+<script src="geometria.js?v=6"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de calculo.js y geometria.js.
-const VERSION = "5";
+const VERSION = "6";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -78,10 +79,14 @@ const attempt = async fn => { try { return await fn(); } catch { return undefine
 const fmt = (n, d = 2) => n === undefined ? "" : n.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
 
 let ws, project, raws = [], elements = [], selected = new Map(), open = new Set(), skipped = {}, samples = {}, turn = 0;
-let geos = new Map(), overlaps = [], noGeometry = [], meshes = new Map(), run = 0;
+let geos = new Map(), overlaps = [], noGeometry = [], meshes = new Map(), materials = new Map(), run = 0;
 const STORE = "cantidades.tipos";
 let overrides = {};
 try { overrides = JSON.parse(localStorage.getItem(STORE)) || {}; } catch { /* sin almacenamiento, las reclasificaciones duran la sesión */ }
+
+// Las resistencias asignadas son de cada proyecto, por tipo y piso.
+let manual = {};
+const manualStore = () => `cantidades.resistencias.${project?.id || ""}`;
 
 // GitHub Pages deja la página 10 minutos en caché: si hay una versión nueva, se recarga con otra dirección.
 async function checkVersion() {
@@ -212,7 +217,7 @@ async function addGeometry(files) {
     geoSay(`Leyendo la geometría de ${name}…`);
     await new Promise(done => setTimeout(done, 30));
     if (!isIfc(bytes)) throw new Error(`${name} no es un IFC sin comprimir`);
-    readIfc(api, bytes, wanted, meshes);
+    readIfc(api, bytes, wanted, meshes, materials, WebIFC);
   }
   if (!meshes.size) throw new Error("el archivo no corresponde a los modelos calculados");
   await analyseGeometry();
@@ -273,7 +278,7 @@ async function read() {
         part.forEach((r, j) => { r.ifcId = ids?.[j] || ""; r.guid = r.ifcId && longGuid(r.ifcId); });
       }
     found.forEach(r => { r.key = `${r.modelId}|${r.id}`; });
-    run++; geos = new Map(); overlaps = []; noGeometry = []; meshes = new Map();
+    run++; geos = new Map(); overlaps = []; noGeometry = []; meshes = new Map(); materials = new Map();
     raws = found;
     selected.clear(); open.clear();
     recalculate();
@@ -288,15 +293,18 @@ async function read() {
 }
 
 function recalculate() {
-  elements = raws.map(r => measure(r, overrides, geos.get(r.key)));
+  elements = raws.map(r => measure(r, overrides, geos.get(r.key), materials.get(r.key), manual));
+  const byKey = new Map(elements.map(e => [e.key, e]));
+  overlaps = overlaps.map(o => ({ ...o, pair: o.pair.map(e => byKey.get(e.key)) }));
+  noGeometry = noGeometry.map(e => byKey.get(e.key));
   raws.forEach((r, i) => { samples[elements[i].kind] ??= { clase: r.cls, producto: r.product, propiedades: r.properties }; });
   render();
 }
 
 const BY = {
-  group: e => KINDS[e.kind].group, kind: e => KINDS[e.kind].name, floor: e => e.floor, model: e => e.model, type: e => e.type
+  group: e => KINDS[e.kind].group, kind: e => KINDS[e.kind].name, floor: e => e.floor, model: e => e.model, type: e => e.type, material: e => e.material
 };
-const VIEWS = { kind: ["group", "kind", "floor", "type"], floor: ["floor", "kind", "type"], model: ["model", "kind", "floor", "type"] };
+const VIEWS = { kind: ["group", "kind", "material", "floor", "type"], floor: ["floor", "kind", "material", "type"], material: ["material", "kind", "floor", "type"], model: ["model", "kind", "material", "floor", "type"] };
 const KIND_ORDER = Object.values(KINDS).map(k => k.name);
 
 function split(list, by) {
@@ -325,7 +333,8 @@ function rowsFor(list, path, level) {
     toggle.dataset.id = id;
     const first = el("td", {}, el("div", { className: "name" }, toggle, pick));
     first.style.paddingLeft = `${6 + level * 12}px`;
-    if (by === "type") first.append(mover(own));
+    if (by === "type") first.append(mover(own), assigner(own));
+    if (by === "material" && level > 0) first.append(assigner(own));
     const row = el("tr", { className: `l${level}${selected.has(id) ? " on" : ""}` }, first, ...cells(totals(own)));
     return [row, ...(!isOpen ? [] : faces ? faces.map(faceRow) : [...(by === "kind" && own[0].kind === "campana" ? sumFaces(own).map(faceRow) : []), ...rowsFor(own, [...path, name], level + 1)])];
   });
@@ -352,6 +361,21 @@ function mover(own) {
     recalculate();
     geometryTask(async () => { await analyseGeometry(); if (!meshes.size) throw new Error(reason); });     // al cambiar de grupo cambian los descuentos y la formaleta
     say(`«${own[0].type}» quedó en ${KINDS[s.value].name}. Se recordará en este navegador.`);
+  };
+  return s;
+}
+
+// Resistencia para todos los elementos de la fila. «Según el IFC» quita lo asignado.
+function assigner(own) {
+  const current = own.every(e => e.source === "Asignado a mano" && e.strength === own[0].strength) ? own[0].strength : 0;
+  const s = el("select", {}, el("option", { value: 0 }, "Resistencia según el IFC"), ...STRENGTHS.map(v => el("option", { value: v, selected: v === current }, `f'c ${String(v).replace(".", ",")} MPa`)));
+  s.setAttribute("aria-label", `Resistencia de ${BY.kind(own[0])}, ${own[0].type}`);
+  s.onchange = () => {
+    for (const k of new Set(own.map(e => e.materialKey))) { if (Number(s.value)) manual[k] = Number(s.value); else delete manual[k]; }
+    try { localStorage.setItem(manualStore(), JSON.stringify(manual)); } catch { /* dura la sesión */ }
+    selected.clear();
+    recalculate();
+    say(Number(s.value) ? `${own.length} elementos quedaron con f'c ${s.value.replace(".", ",")} MPa. Se recordará para este proyecto en este navegador.` : "Se volvió al material del IFC.");
   };
   return s;
 }
@@ -404,8 +428,8 @@ async function reveal() {
   say("El modelo volvió a su vista normal.");
 }
 
-// Elemento × piso, base de la memoria en Excel y de la copia.
-const memory = () => split(elements, "kind").map(([kind, own]) => ({ kind, group: BY.group(own[0]), noTotal: KINDS[own[0].kind].noTotal, floors: split(own, "floor").map(([floor, list]) => ({ floor, ...totals(list) })), ...totals(own) }));
+// Elemento × material × piso, base de la memoria en Excel y de la copia.
+const memory = () => split(elements, "kind").map(([kind, own]) => ({ kind, group: BY.group(own[0]), noTotal: KINDS[own[0].kind].noTotal, floors: split(own, "material").flatMap(([material, some]) => split(some, "floor").map(([floor, list]) => ({ material, floor, ...totals(list) }))), ...totals(own) }));
 const inTotal = () => memory().filter(m => m.volume !== undefined && !m.noTotal);
 
 async function loadExcel() {
@@ -424,21 +448,22 @@ async function buildExcel() {
     return s;
   };
   const N = "#,##0.00", last = elements.length + 1, range = c => `Detalle!$${c}$2:$${c}$${last}`;
-  const memo = sheet("Memoria", [["Grupo", 26], ["Elemento", 24], ["Piso", 24], ["Und", 9, "#,##0"], ["Longitud m", 13, N], ["Área m²", 13, N], ["Volumen m³", 13, N], ["Formaleta m²", 13, N], ["Peso kg", 13, N]]);
+  const memo = sheet("Memoria", [["Grupo", 26], ["Elemento", 24], ["Material", 30], ["Piso", 24], ["Und", 9, "#,##0"], ["Longitud m", 13, N], ["Área m²", 13, N], ["Volumen m³", 13, N], ["Formaleta m²", 13, N], ["Peso kg", 13, N]]);
   const matrix = sheet("Resumen por piso", [["Piso", 26], ...inTotal().map(m => [`${m.kind} m³`, 15, N]), ["Total m³", 14, N]]);
+  const materialSheet = sheet("Resumen por material", [["Material", 34], ...inTotal().map(m => [`${m.kind} m³`, 15, N]), ["Total m³", 14, N]]);
   const withForm = inTotal().filter(m => m.form !== undefined);
   const formSheet = sheet("Formaleta por piso", [["Piso", 26], ...withForm.map(m => [`${m.kind} m²`, 15, N]), ["Total m²", 14, N]]);
-  const detail = sheet("Detalle", [["Grupo", 24], ["Elemento", 22], ["Piso", 20], ["Tipo", 36], ["Nombre", 36], ["Material", 24], ["Longitud m", 12, N], ["Área m²", 12, N], ["Volumen m³", 12, "#,##0.000"], ["Formaleta m²", 12, N], ["Peso kg", 12, N], ["Volumen de la forma 3D m³", 16, "#,##0.000"], ["Descontado por cruces m³", 14, "#,##0.000"], ["Fuente del volumen", 34], ["Clase IFC", 18], ["Modelo", 34], ["GUID", 26]]);
+  const detail = sheet("Detalle", [["Grupo", 24], ["Elemento", 22], ["Piso", 20], ["Tipo", 36], ["Nombre", 36], ["Material", 24], ["Longitud m", 12, N], ["Área m²", 12, N], ["Volumen m³", 12, "#,##0.000"], ["Formaleta m²", 12, N], ["Peso kg", 12, N], ["Volumen de la forma 3D m³", 16, "#,##0.000"], ["Descontado por cruces m³", 14, "#,##0.000"], ["Fuente del volumen", 34], ["Clase IFC", 18], ["Modelo", 34], ["GUID", 26], ["Material en el IFC", 40], ["Fuente de la resistencia", 34]]);
   for (const [, own] of split(elements, "kind")) for (const [, list] of split(own, "floor")) for (const e of list)
-    detail.addRow([BY.group(e), BY.kind(e), e.floor, e.type, e.name, e.material, e.length, e.area, e.volume, e.form, e.weight, contrast(e), e.discounted, e.volumeSource, e.cls, e.model, e.ifcId]);
-  detail.autoFilter = { from: "A1", to: "Q1" };
+    detail.addRow([BY.group(e), BY.kind(e), e.floor, e.type, e.name, e.material, e.length, e.area, e.volume, e.form, e.weight, contrast(e), e.discounted, e.volumeSource, e.cls, e.model, e.ifcId, e.original, e.strength ? e.source : ""]);
+  detail.autoFilter = { from: "A1", to: "S1" };
 
-  const matrixRows = (target, kinds, column, field) => {
+  const matrixRows = (target, kinds, column, field, by = "floor") => {
     const letter = n => target.getColumn(n).letter;
-    for (const [floor, own] of kinds.length ? split(elements, "floor") : []) {
+    for (const [name, own] of kinds.length ? split(elements.filter(e => !KINDS[e.kind].noTotal), by) : []) {
       const r = target.rowCount + 1;
-      const values = kinds.map(m => ({ formula: `SUMIFS(${range(column)},${range("B")},"${m.kind}",${range("C")},$A${r})`, result: own.filter(e => BY.kind(e) === m.kind).reduce((s, e) => s + (e[field] || 0), 0) }));
-      target.addRow([floor, ...values, { formula: `SUM(B${r}:${letter(kinds.length + 1)}${r})`, result: values.reduce((s, v) => s + v.result, 0) }]);
+      const values = kinds.map(m => ({ formula: `SUMIFS(${range(column)},${range("B")},"${m.kind}",${range(by === "floor" ? "C" : "F")},$A${r})`, result: own.filter(e => BY.kind(e) === m.kind).reduce((s, e) => s + (e[field] || 0), 0) }));
+      target.addRow([name, ...values, { formula: `SUM(B${r}:${letter(kinds.length + 1)}${r})`, result: values.reduce((s, v) => s + v.result, 0) }]);
     }
     const rows = target.rowCount;
     if (rows > 1) target.addRow(["Total", ...[...kinds, 0].map((_, i) => ({ formula: `SUM(${letter(i + 2)}2:${letter(i + 2)}${rows})`, result: target.getColumn(i + 2).values.slice(2).reduce((s, v) => s + (v?.result || 0), 0) }))]).font = bold;
@@ -449,18 +474,19 @@ async function buildExcel() {
   for (const m of memory()) {
     const start = memo.rowCount + 1;
     for (const f of m.floors) {
-      const r = memo.rowCount + 1, where = `${range("B")},$B${r},${range("C")},$C${r}`;
+      const r = memo.rowCount + 1, where = `${range("B")},$B${r},${range("F")},$C${r},${range("C")},$D${r}`;
       const sum = (c, v) => v === undefined ? null : { formula: `SUMIFS(${range(c)},${where})`, result: v };
-      memo.addRow([m.group, m.kind, f.floor, { formula: `COUNTIFS(${where})`, result: f.count }, sum("G", f.length), sum("H", f.area), sum("I", f.volume), sum("J", f.form), sum("K", f.weight)]);
+      memo.addRow([m.group, m.kind, f.material, f.floor, { formula: `COUNTIFS(${where})`, result: f.count }, sum("G", f.length), sum("H", f.area), sum("I", f.volume), sum("J", f.form), sum("K", f.weight)]);
     }
     const end = memo.rowCount, sub = (c, v) => v === undefined ? null : { formula: `SUM(${c}${start}:${c}${end})`, result: v };
-    const row = memo.addRow([m.group, `Total ${m.kind}`, "", sub("D", m.count), sub("E", m.length), sub("F", m.area), sub("G", m.volume), sub("H", m.form), sub("I", m.weight)]);
+    const row = memo.addRow([m.group, `Total ${m.kind}`, "", "", sub("E", m.count), sub("F", m.length), sub("G", m.area), sub("H", m.volume), sub("I", m.form), sub("J", m.weight)]);
     row.eachCell({ includeEmpty: true }, c => { c.font = bold; c.fill = fill("FFE8F1F8"); });
     if (inTotal().some(t => t.kind === m.kind)) subtotalRows.push(row.number);
   }
-  if (subtotalRows.length) memo.addRow(["", "Total sin acero ni «Por clasificar»", "", null, null, null, { formula: subtotalRows.map(r => `G${r}`).join("+"), result: totals(elements).volume }, { formula: subtotalRows.map(r => `H${r}`).join("+"), result: totals(elements).form }]).font = bold;
+  if (subtotalRows.length) memo.addRow(["", "Total sin acero ni «Por clasificar»", "", "", null, null, null, { formula: subtotalRows.map(r => `H${r}`).join("+"), result: totals(elements).volume }, { formula: subtotalRows.map(r => `I${r}`).join("+"), result: totals(elements).form }]).font = bold;
 
   matrixRows(matrix, inTotal(), "I", "volume");
+  matrixRows(materialSheet, inTotal(), "I", "volume", "material");
   matrixRows(formSheet, withForm, "J", "form");
 
   const faceSheet = sheet("Formaleta por cara", [["Elemento", 22], ["Piso", 20], ["Nombre", 40], ["Cara", 26], ["Área de la cara m²", 14, N], ["En contacto m²", 14, N], ["Formaleta m²", 14, N], ["Cálculo", 14], ["GUID", 26]]);
@@ -506,12 +532,13 @@ $("excel").onclick = () => guarded(async () => {
   say("Excel listo. Si no se descargó, usa «Copiar tabla» y pégala en Excel.");
 });
 $("copy").onclick = () => guarded(() => copyText(
-  [["Grupo", "Elemento", "Piso", "Und", "Longitud m", "Área m²", "Volumen m³", "Formaleta m²", "Peso kg"], ...memory().flatMap(m => [...m.floors, { ...m, floor: "TOTAL" }].map(f => [m.group, m.kind, f.floor, f.count, ...[f.length, f.area, f.volume, f.form, f.weight].map(n => n === undefined ? "" : n.toFixed(3).replace(".", ","))]))]
+  [["Grupo", "Elemento", "Material", "Piso", "Und", "Longitud m", "Área m²", "Volumen m³", "Formaleta m²", "Peso kg"], ...memory().flatMap(m => [...m.floors, { ...m, material: "TOTAL", floor: "" }].map(f => [m.group, m.kind, f.material, f.floor, f.count, ...[f.length, f.area, f.volume, f.form, f.weight].map(n => n === undefined ? "" : n.toFixed(3).replace(".", ","))]))]
     .map(r => r.join("\t")).join("\n"), "Tabla copiada. Pégala en Excel."));
 $("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
   version: VERSION, elementos: elements.length, omitidos: skipped,
   tipos: [...Map.groupBy(elements, e => `${e.kind} | ${e.typeKey}`)].map(([k, l]) => `${k}: ${l.length}`).slice(0, 150),
   pisos: split(elements, "floor").map(([f, l]) => `${f}: ${l.length}`),
+  materiales: [...Map.groupBy(elements, e => `${e.kind}: ${e.material} | IFC: ${e.original} | ${e.source}`)].map(([k, l]) => `${k} (${l.length})`).slice(0, 100),
   fuentes: [...Map.groupBy(elements, e => `${e.kind}: ${e.volumeSource}`)].map(([k, l]) => `${k} (${l.length})`),
   geometria: $("geo").textContent, alertas: alerts(elements, overlaps, noGeometry).map(x => `${x.title}: ${x.elements.length}`), muestras: samples
 }, (k, v) => typeof v === "bigint" ? String(v) : v, 1), "Diagnóstico copiado. Pégalo en el chat con Claude."));
@@ -523,6 +550,7 @@ guarded(async () => {
     if (event === "extension.accessToken" && arg.data !== "pending") { tokenWaiters.forEach(done => done(arg.data)); tokenWaiters = []; }
   }, 30000);
   project = await attempt(() => ws.project.getProject());
+  try { manual = JSON.parse(localStorage.getItem(manualStore())) || {}; } catch { /* duran la sesión */ }
   await listModels();
 });
 </script>
