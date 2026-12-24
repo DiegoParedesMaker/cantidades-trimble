@@ -12,7 +12,7 @@ h1{font-size:18px;margin:0 0 8px}h2{font-size:15px;margin:18px 0 6px}
 button,select{font:inherit}
 .b{padding:7px 12px;margin:0 6px 8px 0;border:1px solid #0063a3;border-radius:3px;background:#fff;color:#0063a3;cursor:pointer}
 .b.main{background:#0063a3;color:#fff}.b:disabled{opacity:.5;cursor:default}
-fieldset{border:1px solid #e0e1e9;margin:0 0 8px;padding:6px 10px}fieldset label{display:block;padding:3px 0;overflow-wrap:anywhere}
+fieldset{border:1px solid #e0e1e9;margin:0 0 8px;padding:6px 10px}fieldset label{display:block;padding:3px 0;overflow-wrap:anywhere}fieldset select{margin-right:6px}
 #view{padding:5px;border:1px solid #6a6e79;border-radius:3px;background:#fff;max-width:100%}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:13px}
@@ -70,6 +70,21 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
     <tbody id="xrows"></tbody><tfoot id="xfoot"></tfoot>
   </table></div>
   <p>Elemento es el volumen sin anillo ni desmoronamiento. Adicional es lo que suman el anillo en las pilas y el porcentaje en dados, vigas y demás. La campana va neta. El IFC no trae el nivel del terreno: falta la excavación que haya por encima de estas fundaciones.</p>
+  <h2>Acero de refuerzo por tenores</h2>
+  <p>Escribe los kg de acero por m³ de concreto de cada elemento. Los valores los defines tú: el panel no propone ninguno.</p>
+  <div class="options" id="rates"></div>
+  <div class="options"><label>Elementos no estructurales (kg por m² construido) <input type="number" id="soft" min="0" max="1000" step="any"></label></div>
+  <p id="snote"></p>
+  <div class="scroll"><table class="weight">
+    <thead><tr><th scope="col">Concepto</th><th scope="col">Cantidad</th><th scope="col">Tenor</th><th scope="col">Acero kg</th></tr></thead>
+    <tbody id="srows"></tbody><tfoot id="sfoot"></tfoot>
+  </table></div>
+  <h2>Área construida y tenores por piso</h2>
+  <div class="scroll"><table class="weight">
+    <thead><tr><th scope="col">Piso (marca los construidos)</th><th scope="col">Losa m²</th><th scope="col">Viga m²</th><th scope="col">Área m²</th><th scope="col">Losa + viga m³</th><th scope="col">Concreto m³/m²</th></tr></thead>
+    <tbody id="brows"></tbody><tfoot id="bfoot"></tfoot>
+  </table></div>
+  <p>El área es la planta de losas y vigas juntas: una viga al lado de la losa suma y una viga debajo de la losa no. Una viga sin losa a su nivel tampoco suma. El espacio de las columnas y los vacíos de la losa no se cuentan. El nivel base, donde están las fundaciones, empieza sin marcar.</p>
   <h2>Confiabilidad</h2>
   <p id="check"></p>
   <div id="alerts"></div>
@@ -79,13 +94,14 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=8"></script>
-<script src="geometria.js?v=8"></script>
-<script src="excavacion.js?v=8"></script>
+<script src="calculo.js?v=9"></script>
+<script src="geometria.js?v=9"></script>
+<script src="excavacion.js?v=9"></script>
+<script src="acero.js?v=9"></script>
 <script>
 "use strict";
-// Subir a la vez aquí, en version.json y en los «?v=» de los otros tres archivos.
-const VERSION = "8";
+// Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
+const VERSION = "9";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -117,16 +133,18 @@ async function checkVersion() {
 }
 
 const STRUCTURE = /(^|[^A-Z])(EST|STR|E|ESTRUCTURA\w*|STRUCTUR\w*)(?=[^A-Z]|$)/;
+const ARCHITECTURE = /(^|[^A-Z])(ARQ\w*|ARCH\w*)(?=[^A-Z]|$)/;
 async function listModels() {
   const models = await ws.viewer.getModels("loaded");
   const structural = models.filter(m => STRUCTURE.test(plain(m.name).replace(/\.\w+$/, "")));
   $("models").replaceChildren(...models.map(m => {
-    const box = el("input", { type: "checkbox", checked: !structural.length || structural.includes(m) });
+    const use = !structural.length || structural.includes(m) ? "all" : ARCHITECTURE.test(plain(m.name).replace(/\.\w+$/, "")) ? "stairs" : "";
+    const box = el("select", {}, ...Object.entries({ all: "Estructura completa", stairs: "Solo escaleras", "": "No leer" }).map(([value, text]) => el("option", { value, selected: value === use }, text)));
     box.model = m;
-    return el("label", {}, box, ` ${m.name}`);
+    return el("label", {}, box, m.name);
   }));
   $("read").disabled = !models.length;
-  say(models.length ? "Marca los modelos estructurales y pulsa «Calcular cantidades»." : "Carga en el visor los modelos estructurales y pulsa «Actualizar lista de modelos».", !models.length);
+  say(models.length ? "Elige qué leer de cada modelo y pulsa «Calcular cantidades». Si las escaleras están en arquitectura, carga ese modelo y deja «Solo escaleras»." : "Carga en el visor los modelos estructurales y pulsa «Actualizar lista de modelos».", !models.length);
 }
 
 async function batches(ids, n, label, fn) {
@@ -140,8 +158,14 @@ async function batches(ids, n, label, fn) {
 
 const HIERARCHY = [2, 1, 3];              // contención espacial, jerarquía espacial, contención
 
-async function readModel(model) {
-  const all = await ws.viewer.getObjects();
+const STAIR_TYPES = ["IFCSTAIR", "IFCSTAIRFLIGHT", "IFCRAMP", "IFCRAMPFLIGHT", "IFCSLAB"];
+
+async function readModel(model, stairs) {
+  let all = [];
+  // De un modelo de arquitectura solo se piden escaleras y losas (los descansos); si el visor no filtra, se lee completo.
+  if (stairs) for (const c of STAIR_TYPES) all.push(...await attempt(() => ws.viewer.getObjects({ parameter: { class: c } })) || []);
+  all = all.filter(o => o.modelId === model.versionId || o.modelId === model.id);
+  if (!all.some(o => o.objects?.length)) all = await ws.viewer.getObjects();
   const mine = all.filter(o => o.modelId === model.versionId || o.modelId === model.id);
   if (!mine.length) throw new Error(`Trimble no entregó los objetos de ${model.name}. Comprueba que esté visible en el visor.`);
   const modelId = mine[0].modelId;
@@ -159,6 +183,7 @@ async function readModel(model) {
   const container = c => (c === "IFCSTAIR" && classes.has("IFCSTAIRFLIGHT")) || (c === "IFCRAMP" && classes.has("IFCRAMPFLIGHT")) || c === "IFCELEMENTASSEMBLY";
   const physical = info.filter(o => {
     const c = plain(o.class);
+    if (stairs && !isStair(o.class, o.product)) return false;
     if (!NOT_PHYSICAL.test(c) && !container(c)) return true;
     skipped[c] = (skipped[c] || 0) + 1;
     return false;
@@ -226,13 +251,14 @@ async function loadEngine() {
 
 // Abre los IFC, empareja por GUID con lo leído del visor y calcula.
 async function addGeometry(files) {
-  const { api } = await loadEngine(), wanted = new Map();
-  for (const r of raws) { const tag = r.product?.name?.match(/:(\d+)$/)?.[1]; if (tag) wanted.set(`tag:${tag}`, r.key); if (r.guid) wanted.set(r.guid, r.key); }
-  for (const { name, bytes } of files) {
+  const { api } = await loadEngine();
+  // Cada archivo se empareja con su propio modelo: dos archivos de Revit pueden repetir identificadores.
+  const wantedIn = name => { const own = raws.filter(r => r.model === name), wanted = new Map(); for (const r of own.length ? own : raws) { const tag = r.product?.name?.match(/:(\d+)$/)?.[1]; if (tag) wanted.set(`tag:${tag}`, r.key); if (r.guid) wanted.set(r.guid, r.key); } return wanted; };
+  for (const { name, bytes, stairs } of files) {
     geoSay(`Leyendo la geometría de ${name}…`);
     await new Promise(done => setTimeout(done, 30));
     if (!isIfc(bytes)) throw new Error(`${name} no es un IFC sin comprimir`);
-    readIfc(api, bytes, wanted, meshes, materials, WebIFC);
+    readIfc(api, bytes, wantedIn(name), meshes, materials, WebIFC, stairs ? STAIR_TYPES.map(c => WebIFC[c]) : undefined);
   }
   if (!meshes.size) throw new Error("el archivo no corresponde a los modelos calculados");
   for (const r of raws) r.straight = meshes.has(r.key) && isStraight(meshes.get(r.key));
@@ -256,9 +282,10 @@ async function analyseGeometry() {
     if (mine !== run) throw new Error("reemplazado");
   });
   if (mine !== run) return;
+  const built = builtAreas(list.map((e, i) => ({ kind: e.kind, mesh: shapes[i].contactOnly ? undefined : shapes[i].mesh, area: shapes[i].area || e.area })));
   geos = new Map(list.map((e, i) => {
-    const s = shapes[i], own = results[i] || (s.area || s.faces ? { area: s.area, faces: s.faces } : undefined);
-    return [e.key, own && { ...own, rough: s.rough }];
+    const s = shapes[i], own = results[i] || (s.area || s.faces || built[i] ? { area: s.area, faces: s.faces } : undefined);
+    return [e.key, own && { ...own, rough: s.rough, built: built[i] }];
   }));
   solids = new Map(list.map((e, i) => [e.key, shapes[i].contactOnly ? undefined : shapes[i].mesh]));
   const pairs = found.map(o => ({ volume: o.volume, keys: o.indexes.map(i => list[i].key) }));
@@ -286,13 +313,17 @@ const geometryTask = async fn => {
 };
 
 async function read() {
-  const models = [...$("models").querySelectorAll("input:checked")].map(i => i.model);
-  if (!models.length) throw new Error("Marca al menos un modelo.");
+  const picks = [...$("models").querySelectorAll("select")].filter(s => s.value).map(s => ({ model: s.model, stairs: s.value === "stairs" })), models = picks.map(p => p.model);
+  if (!models.length) throw new Error("Elige al menos un modelo.");
   $("read").disabled = true;
   try {
     skipped = {}; samples = {};
     const found = [];
-    for (const m of models) found.push(...await readModel(m));
+    const empty = [];
+    for (const p of picks) { const own = await readModel(p.model, p.stairs); if (p.stairs) { if (!own.length) empty.push(p.model.name); own.forEach(r => { r.stairs = true; }); } found.push(...own); }
+    // Los pisos de arquitectura se llaman distinto: la escalera va al piso de la estructura donde arranca.
+    const levels = [...floorLevels(found.filter(r => !r.stairs).map(r => measure(r, overrides)))].filter(l => l[0] !== NO_FLOOR).sort((a, b) => a[1] - b[1]);
+    if (levels.length) for (const r of found) if (r.stairs && r.box) r.floor = (levels.findLast(l => l[1] <= r.box.min.z + 0.5) || levels[0])[0];
     for (const [modelId, own] of Map.groupBy(found, r => r.modelId))
       for (let i = 0; i < own.length; i += 500) {
         const part = own.slice(i, i + 500), ids = await attempt(() => ws.viewer.convertToObjectIds(modelId, part.map(r => r.id)));
@@ -304,11 +335,15 @@ async function read() {
     selected.clear(); open.clear();
     recalculate();
     $("result").hidden = false;
-    say(`${elements.length} elementos leídos de ${models.length} modelo${models.length > 1 ? "s" : ""}.`);
+    say(`${elements.length} elementos leídos de ${models.length} modelo${models.length > 1 ? "s" : ""}.${empty.length ? ` No se encontraron escaleras en ${empty.join(", ")}.` : ""}`);
     geometryTask(async () => {
-      const files = [];
-      for (const m of models) { geoSay(`Descargando ${m.name} para leer su geometría…`); files.push({ name: m.name, bytes: await fromViewer(m) || await downloadIfc(m) }); }
+      const files = [], failed = [];
+      for (const { model: m, stairs } of picks) {
+        geoSay(`Descargando ${m.name} para leer su geometría…`);
+        try { files.push({ name: m.name, stairs, bytes: await fromViewer(m) || await downloadIfc(m) }); } catch (e) { if (!stairs || picks.length === 1) throw e; failed.push(`${m.name}: ${e.message}`); }
+      }
       await addGeometry(files);
+      if (failed.length) { geoSay(`${$("geo").textContent} No se pudo leer la geometría de las escaleras (${failed.join("; ")}): elige aquí ese archivo IFC.`, true); $("pick").hidden = false; }
     });
   } finally { $("read").disabled = false; }
 }
@@ -445,6 +480,54 @@ function renderExcavation() {
   ].filter(Boolean).join(" ");
 }
 
+// Tenores del usuario, por proyecto: { rates: { tipo: kg/m³ }, soft: kg/m², floors: { piso: construido } }
+let tenors = { rates: {}, soft: undefined, floors: {} };
+const tenorStore = () => `cantidades.tenores.${project?.id || ""}`;
+const saveTenors = () => { try { localStorage.setItem(tenorStore(), JSON.stringify(tenors)); } catch { /* dura la sesión */ } renderSteel(); };
+const readRate = input => { const n = Number(input.value), ok = input.value !== "" && Number.isFinite(n) && n >= 0 && n <= Number(input.max); input.setAttribute("aria-invalid", input.value !== "" && !ok); return ok ? n : undefined; };
+const steelNow = () => { const base = baseFloors(elements); return steel(elements, tenors.rates, tenors.soft, f => tenors.floors[f] ?? !base.has(f)); };
+
+function renderSteel() {
+  const s = steelNow(), kinds = s.kinds.map(k => k.kind).join();
+  // Los campos solo se rehacen si cambian los tipos, para no perder el cursor al escribir.
+  if ($("rates").dataset.kinds !== kinds) {
+    $("rates").dataset.kinds = kinds;
+    $("rates").replaceChildren(...s.kinds.map(k => {
+      const input = el("input", { type: "number", min: 0, max: 1000, step: "any", value: k.rate ?? "" });
+      input.onchange = () => { tenors.rates[k.kind] = readRate(input); saveTenors(); };
+      return el("label", {}, `${KINDS[k.kind].name} (kg/m³) `, input);
+    }));
+  }
+  const line = (name, cells, id, refs) => {
+    const label = refs ? el("button", { type: "button", title: "Ver en el modelo" }, name) : el("span", {}, name);
+    if (refs) { label.setAttribute("aria-pressed", selected.has(id)); label.onclick = ev => guarded(() => choose(id, refs, ev.ctrlKey || ev.metaKey)); }
+    return el("tr", { className: selected.has(id) ? "on" : "" }, el("td", {}, el("div", { className: "name" }, label)), ...cells.map(c => el("td", {}, c)));
+  };
+  const per = (kg, area) => area > 0 ? `${fmt(kg / area)} kg/m²` : "";
+  $("srows").replaceChildren(
+    ...s.kinds.map(k => line(KINDS[k.kind].name, [`${fmt(k.volume)} m³`, k.rate === undefined ? "falta" : `${fmt(k.rate)} kg/m³`, k.rate === undefined ? "" : fmt(k.kg)], `s|${k.kind}`, k.elements)),
+    line("Elementos no estructurales", [`${fmt(s.area)} m²`, tenors.soft === undefined ? "falta" : `${fmt(tenors.soft)} kg/m²`, tenors.soft === undefined ? "" : fmt(s.soft)]));
+  $("sfoot").replaceChildren(
+    line("Total acero", ["", "", fmt(s.total)]),
+    line("Por m² construido, todo el proyecto", [`${fmt(s.area)} m²`, per(s.total, s.area), ""]),
+    line("Por m² construido, sin fundaciones", [`${fmt(s.area)} m²`, per(s.total - s.foundation, s.area), ""]));
+  const missing = [...s.kinds.filter(k => k.rate === undefined).map(k => KINDS[k.kind].name), ...(tenors.soft === undefined ? ["No estructurales"] : [])];
+  const noVolume = s.kinds.flatMap(k => k.elements).filter(e => e.volume === undefined).length;
+  $("snote").textContent = [missing.length ? `El total está incompleto. Falta el tenor de: ${missing.join(", ")}.` : "", noVolume ? `${noVolume} elementos no tienen volumen y no suman acero.` : "", solids.size ? "" : "El área construida se calcula al leer la geometría."].filter(Boolean).join(" ");
+
+  const floors = s.floors.filter(f => f.deck.length);
+  $("brows").replaceChildren(...floors.map(f => {
+    const row = line(f.floor, [fmt(f.slab), fmt(f.beam), fmt(f.area), fmt(f.volume), f.area > 0 ? fmt(f.volume / f.area, 3) : ""], `b|${f.floor}`, f.deck);
+    const box = el("input", { type: "checkbox", checked: f.counted, disabled: !(f.area > 0) });
+    box.setAttribute("aria-label", `${f.floor} cuenta como construido`);
+    box.onchange = () => { tenors.floors[f.floor] = box.checked; saveTenors(); [...$("brows").querySelectorAll("input")].find(i => i.getAttribute("aria-label") === box.getAttribute("aria-label"))?.focus(); };
+    row.querySelector(".name").prepend(box);
+    return row;
+  }));
+  const on = floors.filter(f => f.counted), sum = k => on.reduce((t, f) => t + f[k], 0);
+  $("bfoot").replaceChildren(line("Total construido", [fmt(sum("slab")), fmt(sum("beam")), fmt(s.area), fmt(s.volume), s.area > 0 ? fmt(s.volume / s.area, 3) : ""]));
+}
+
 function mover(own) {
   const s = el("select", {}, ...Object.entries(KINDS).map(([k, v]) => el("option", { value: k, selected: k === own[0].kind }, v.name)));
   s.setAttribute("aria-label", `Grupo de ${own[0].type}`);
@@ -491,6 +574,7 @@ function render(focus) {
   if (focus) [...$("rows").querySelectorAll("button.open")].find(b => b.dataset.id === focus)?.focus();
 
   renderExcavation();
+  renderSteel();
   const both = elements.filter(e => e.declared > 0 && contrast(e) > 0 && KINDS[e.kind].measures.includes("V"));
   const a = both.reduce((s, e) => s + e.declared, 0), b = both.reduce((s, e) => s + contrast(e), 0);
   $("check").textContent = both.length
@@ -570,6 +654,32 @@ function digSheets(sheet, bold, N) {
   total.addRow(["Total", { formula: `SUM(B2:B${end})`, result: all("element") }, { formula: `SUM(C2:C${end})`, result: all("volume") }]).font = bold;
 }
 
+// Los tenores y el «Sí/No» de cada piso se pueden cambiar en el Excel: todo lo demás son fórmulas.
+function steelSheets(sheet, bold, N, range) {
+  const s = steelNow(), n = s.kinds.length, soft = n + 2, input = c => { c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF3D6" } }; }, f = (formula, result) => ({ formula, result });
+  if (!n) return;
+  const A = "'Acero por tenores'!", B = "'Tenores por piso'!", floors = s.floors, end = floors.length + 1, total = end + 1;
+  const main = sheet("Acero por tenores", [["Elemento", 40], ["Cantidad (m³ o m²)", 16, N], ["Tenor (kg/m³ o kg/m²), editable", 18, N], ["Acero kg", 16, N]]);
+  s.kinds.forEach((k, i) => { const r = i + 2; main.addRow([KINDS[k.kind].name, f(`SUMIFS(${range("I")},${range("B")},$A${r})`, k.volume), k.rate ?? null, f(`B${r}*C${r}`, k.kg)]); });
+  main.addRow(["Elementos no estructurales, por m² construido", f(`${B}E${total}`, s.area), tenors.soft ?? null, f(`B${soft}*C${soft}`, s.soft)]);
+  for (let r = 2; r <= soft; r++) input(main.getCell(`C${r}`));
+  const last = s.kinds.filter(k => KINDS[k.kind].group === KINDS.dado.group).length + 1;   // las fundaciones van primero
+  main.addRow(["Total acero", null, null, f(`SUM(D2:D${soft})`, s.total)]).font = bold;
+  const per = (label, kg, value) => { main.addRow([label, f(`${B}E${total}`, s.area), f(`IF(B${main.rowCount + 1}>0,(${kg})/B${main.rowCount + 1},0)`, s.area > 0 ? value / s.area : 0)]).font = bold; };
+  per("kg por m² construido, todo el proyecto", `D${soft + 1}`, s.total);
+  per("kg por m² construido, sin fundaciones", last > 1 ? `D${soft + 1}-SUM(D2:D${last})` : `D${soft + 1}`, s.total - s.foundation);
+
+  const byFloor = sheet("Tenores por piso", [["Piso", 26], ["Construido (Sí/No), editable", 14], ["Losa m²", 13, N], ["Viga m²", 13, N], ["Área m²", 13, N], ["Losa + viga m³", 14, N], ["Concreto m³/m²", 14, "#,##0.000"], ["Acero estructural kg", 16, N], ["Acero no estructural kg", 16, N]]);
+  const of = (c, kinds, r) => kinds.map(k => `SUMIFS(${range(c)},${range("B")},"${KINDS[k].name}",${range("C")},$A${r})`).join("+");
+  floors.forEach((x, i) => {
+    const r = i + 2;
+    input(byFloor.addRow([x.floor, x.counted ? "Sí" : "No", f(of("T", ["losa"], r), x.slab), f(of("T", ["viga", "vigueta"], r), x.beam), f(`C${r}+D${r}`, x.area), f(of("I", DECK, r), x.volume), f(`IF(E${r}>0,F${r}/E${r},0)`, x.area > 0 ? x.volume / x.area : 0),
+      f(`SUMPRODUCT(SUMIFS(${range("I")},${range("B")},${A}$A$2:$A$${n + 1},${range("C")},$A${r})*${A}$C$2:$C$${n + 1})`, x.kg), f(`IF(B${r}="Sí",E${r}*${A}$C$${soft},0)`, x.soft)]).getCell(2));
+  });
+  const on = floors.filter(x => x.counted), sum = (list, k) => list.reduce((t, x) => t + x[k], 0), yes = (c, k) => f(`SUMIFS(${c}2:${c}${end},$B2:$B${end},"Sí")`, sum(on, k));
+  byFloor.addRow(["Total construido (acero: todos los pisos)", null, yes("C", "slab"), yes("D", "beam"), yes("E", "area"), yes("F", "volume"), f(`IF(E${total}>0,F${total}/E${total},0)`, s.area > 0 ? s.volume / s.area : 0), f(`SUM(H2:H${end})`, s.structural), f(`SUM(I2:I${end})`, s.soft)]).font = bold;
+}
+
 async function buildExcel() {
   await loadExcel();
   say("Preparando el Excel…");
@@ -586,10 +696,10 @@ async function buildExcel() {
   const materialSheet = sheet("Resumen por material", [["Material", 34], ...inTotal().map(m => [`${m.kind} m³`, 15, N]), ["Total m³", 14, N]]);
   const withForm = inTotal().filter(m => m.form !== undefined);
   const formSheet = sheet("Formaleta por piso", [["Piso", 26], ...withForm.map(m => [`${m.kind} m²`, 15, N]), ["Total m²", 14, N]]);
-  const detail = sheet("Detalle", [["Grupo", 24], ["Elemento", 22], ["Piso", 20], ["Tipo", 36], ["Nombre", 36], ["Material", 24], ["Longitud m", 12, N], ["Área m²", 12, N], ["Volumen m³", 12, "#,##0.000"], ["Formaleta m²", 12, N], ["Peso kg", 12, N], ["Volumen de la forma 3D m³", 16, "#,##0.000"], ["Descontado por cruces m³", 14, "#,##0.000"], ["Fuente del volumen", 34], ["Clase IFC", 18], ["Modelo", 34], ["GUID", 26], ["Material en el IFC", 40], ["Fuente de la resistencia", 34]]);
+  const detail = sheet("Detalle", [["Grupo", 24], ["Elemento", 22], ["Piso", 20], ["Tipo", 36], ["Nombre", 36], ["Material", 24], ["Longitud m", 12, N], ["Área m²", 12, N], ["Volumen m³", 12, "#,##0.000"], ["Formaleta m²", 12, N], ["Peso kg", 12, N], ["Volumen de la forma 3D m³", 16, "#,##0.000"], ["Descontado por cruces m³", 14, "#,##0.000"], ["Fuente del volumen", 34], ["Clase IFC", 18], ["Modelo", 34], ["GUID", 26], ["Material en el IFC", 40], ["Fuente de la resistencia", 34], ["Área construida m²", 14, N]]);
   for (const [, own] of split(elements, "kind")) for (const [, list] of split(own, "floor")) for (const e of list)
-    detail.addRow([BY.group(e), BY.kind(e), e.floor, e.type, e.name, e.material, e.length, e.area, e.volume, e.form, e.weight, contrast(e), e.discounted, e.volumeSource, e.cls, e.model, e.ifcId, e.original, e.strength ? e.source : ""]);
-  detail.autoFilter = { from: "A1", to: "S1" };
+    detail.addRow([BY.group(e), BY.kind(e), e.floor, e.type, e.name, e.material, e.length, e.area, e.volume, e.form, e.weight, contrast(e), e.discounted, e.volumeSource, e.cls, e.model, e.ifcId, e.original, e.strength ? e.source : "", e.built]);
+  detail.autoFilter = { from: "A1", to: "T1" };
 
   const matrixRows = (target, kinds, column, field, by = "floor") => {
     const letter = n => target.getColumn(n).letter;
@@ -629,6 +739,7 @@ async function buildExcel() {
   }
 
   digSheets(sheet, bold, N);
+  steelSheets(sheet, bold, N, range);
 
   const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
   for (const x of alerts(elements, overlaps, noGeometry)) for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, e.ifcId]);
@@ -659,6 +770,7 @@ for (const id of XFIELDS) $(id).onchange = () => {
   try { localStorage.setItem(xstore(), JSON.stringify(Object.fromEntries(XFIELDS.map(f => [f, $(f).value])))); } catch { /* dura la sesión */ }
   renderExcavation();
 };
+$("soft").onchange = () => { tenors.soft = readRate($("soft")); saveTenors(); };
 $("reveal").onclick = () => guarded(reveal);
 $("native").onclick = () => guarded(async () => {
   if (!selected.size) return say("Primero pulsa una fila de la tabla.", true);
@@ -679,6 +791,8 @@ $("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
   pisos: split(elements, "floor").map(([f, l]) => `${f}: ${l.length}`),
   materiales: [...Map.groupBy(elements, e => `${e.kind}: ${e.material} | IFC: ${e.original} | ${e.source}`)].map(([k, l]) => `${k} (${l.length})`).slice(0, 100),
   fuentes: [...Map.groupBy(elements, e => `${e.kind}: ${e.volumeSource}`)].map(([k, l]) => `${k} (${l.length})`),
+  areas: steelNow().floors.filter(f => f.deck.length).map(f => `${f.floor}: losa ${fmt(f.slab)} m², viga ${fmt(f.beam)} m², ${fmt(f.volume)} m³${f.counted ? "" : " (no construido)"}`),
+  escaleras: elements.filter(e => e.kind === "escalera" || e.foreign).slice(0, 60).map(e => `${e.cls} | ${e.name} | ${e.floor} | ${e.material} | ${fmt(e.volume)} m³`),
   geometria: $("geo").textContent, alertas: alerts(elements, overlaps, noGeometry).map(x => `${x.title}: ${x.elements.length}`), contraste: $("check").textContent,
   fundaciones: elements.filter(e => KINDS[e.kind].group.startsWith("1")).map(e => [e.kind, e.name, e.floor, e.material, `${fmt(e.volume)} m³`, e.box ? `alto ${fmt(e.box.max.z - e.box.min.z)} m, z ${fmt(e.box.min.z)}` : "", ...(e.faces || []).map(f => `${f.name} ${fmt(f.free)} m²`), e.shaft ? `fuste ${fmt(e.shaft.length)} m, ${fmt(e.shaft.volume)} m³` : ""].filter(Boolean).join(" | ")),
   sinClasificar: samples.otro
@@ -693,6 +807,7 @@ guarded(async () => {
   project = await attempt(() => ws.project.getProject());
   try { manual = JSON.parse(localStorage.getItem(manualStore())) || {}; } catch { /* duran la sesión */ }
   try { for (const [f, v] of Object.entries(JSON.parse(localStorage.getItem(xstore())) || {})) if (XFIELDS.includes(f)) $(f).value = v; } catch { /* valores iniciales */ }
+  try { tenors = { ...tenors, ...JSON.parse(localStorage.getItem(tenorStore())) }; $("soft").value = tenors.soft ?? ""; } catch { /* sin tenores guardados */ }
   await listModels();
 });
 </script>

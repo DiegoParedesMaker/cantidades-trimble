@@ -327,12 +327,12 @@ function readMaterials(api, id, wanted, materials, codes) {
 }
 
 // Lee los sólidos del IFC con web-ifc. «wanted» lleva de GUID, o de «tag:» + identificador de Revit, a la clave del elemento.
-// «materials» recibe, por elemento, los nombres de material que le asocia el IFC, propios o de su tipo.
-function readIfc(api, bytes, wanted, into, materials = new Map(), codes = {}) {
+// «types» limita la lectura a esas clases. «materials» recibe, por elemento, los nombres de material que le asocia el IFC, propios o de su tipo.
+function readIfc(api, bytes, wanted, into, materials = new Map(), codes = {}, types) {
   const id = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: false, CIRCLE_SEGMENTS: 64 });
   if (id < 0) throw new Error("no se pudo abrir como IFC");
   try {
-    api.StreamAllMeshes(id, flat => {
+    const each = flat => {
       const line = api.GetLine(id, flat.expressID), key = wanted.get(longGuid(line?.GlobalId?.value ?? "")) ?? wanted.get(`tag:${line?.Tag?.value}`);
       if (!key) return;
       const out = [];
@@ -348,9 +348,10 @@ function readIfc(api, bytes, wanted, into, materials = new Map(), codes = {}) {
         geometry.delete?.();
       }
       if (out.length) into.set(key, makeMesh(Float64Array.from(out)));
-    });
+    };
+    if (types) api.StreamAllMeshesWithTypes(id, types, each); else api.StreamAllMeshes(id, each);
     readMaterials(api, id, wanted, materials, codes);
   } finally { api.CloseModel(id); }
 }
 
-if (typeof module !== "undefined") module.exports = { isStraight, shaftOf, foundationBeams, approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };
+if (typeof module !== "undefined") module.exports = { spans, rays, isStraight, shaftOf, foundationBeams, approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };

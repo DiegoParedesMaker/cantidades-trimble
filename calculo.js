@@ -25,6 +25,11 @@ const KINDS = {
 
 const NOT_PHYSICAL = /^IFC(PROJECT|SITE|BUILDING|BUILDINGSTOREY|SPACE|ZONE|GROUP|GRID|GRIDAXIS|ANNOTATION|OPENING\w*|VIRTUALELEMENT|SPATIAL\w*|SYSTEM|STRUCTURAL\w*|REL\w+|\w+TYPE)$/;
 
+// Los descansos llegan como losa, con el nombre de su escalera.
+const STAIR_CLASS = /^IFC(STAIR|RAMP)/, STAIR_SLAB = /ESCALERA|STAIR|DESCANSO|LANDING|\bRAMPA?\b/;
+const isStair = (cls, product) => STAIR_CLASS.test(plain(cls)) || (plain(cls).startsWith("IFCSLAB") && STAIR_SLAB.test(words(`${product?.name || ""} ${product?.objectType || ""}`)));
+const NOT_CONCRETE = /ACERO|STEEL|METAL|MADERA|WOOD|ALUMIN|VIDRIO|GLASS/;
+
 // El nombre manda en fundaciones, porque Revit suele exportar pilas y campanas como columna, zapata o genérico.
 function classify(cls, name) {
   const c = plain(cls), n = words(name), has = re => re.test(n);
@@ -37,11 +42,11 @@ function classify(cls, name) {
   if (c === "IFCPILE" || has(/\bPILAS?(?=\b|\d)|PILOTE|CAISSON|\bPILES?\b/)) return "pila";
   if (c.startsWith("IFCFOOTING")) return has(/LOSA|PLACA|SLAB|RAFT/) ? "losacim" : has(/VIGA|BEAM/) ? "vigacim" : "zapata";
   if (has(/\bZAPATA/)) return "zapata";
+  if (STAIR_CLASS.test(c) || (c.startsWith("IFCSLAB") && has(STAIR_SLAB))) return "escalera";
   if (c.startsWith("IFCSLAB")) return foundation || has(/CONTRAPISO|BASESLAB/) ? "losacim" : "losa";
   if (c.startsWith("IFCCOLUMN")) return "columna";
   if (c.startsWith("IFCWALL")) return "muro";
   if (c.startsWith("IFCBEAM")) return has(/VIGUETA|NERVIO|NERVADURA|JOIST/) ? "vigueta" : "viga";
-  if (/^IFC(STAIR|RAMP)/.test(c)) return "escalera";
   if (has(/\bCOLUMNA/)) return "columna";
   if (has(/\bMURO|PANTALLA/)) return "muro";
   if (has(/VIGUETA/)) return "vigueta";
@@ -106,6 +111,7 @@ function applyGeometry(e, geo, k) {
   if (k.measures.includes("A") && !(e.area > 0) && geo.area > 0) { e.area = geo.area; e.areaComputed = true; }
   if (k.measures.includes("L") && geo.length > 0 && (e.length === undefined || e.lengthFromBox || e.lengthFromSpan)) { e.length = geo.length; e.lengthFromBox = false; e.lengthFromSpan = false; e.lengthFromShape = true; }
   e.shaft = geo.shaft;
+  e.built = geo.built;
   e.faces = geo.faces;
   e.form = geo.faces?.reduce((t, f) => t + f.free, 0);
   e.rough = geo.rough;
@@ -158,10 +164,13 @@ function measure(raw, overrides = {}, geo, ifcMaterials, manual = {}) {
   let kind = KINDS[overrides[typeKey]] ? overrides[typeKey] : classify(cls, `${raw.product?.name || ""} ${raw.product?.objectType || ""} ${raw.product?.description || ""}`);
   if (kind === "campana" && raw.straight && !overrides[typeKey]) kind = "pila";   // su forma 3D es un fuste recto
   if (/^vig/.test(kind) && raw.foundation && !overrides[typeKey]) kind = "vigacim";   // se apoya en los dados
+  const material = materialOf(raw, type, kind, ifcMaterials, manual[`${typeKey}|${raw.floor}`]);
+  const foreign = kind === "escalera" && !overrides[typeKey] && !material.strength && NOT_CONCRETE.test(plain(material.material)) && !/CONCRET|HORMIGON/.test(plain(material.material));
+  if (foreign) kind = "otro";              // escalera metálica o de madera: no es concreto
   const k = KINDS[kind], dims = size(raw.box);
-  const e = { ...raw, properties: undefined, cls, type, typeKey, kind, name: raw.product?.name || type };
+  const e = { ...raw, properties: undefined, cls, type, typeKey, kind, name: raw.product?.name || type, foreign };
   e.materialKey = `${typeKey}|${raw.floor}`;
-  Object.assign(e, materialOf(raw, type, kind, ifcMaterials, manual[e.materialKey]));
+  Object.assign(e, material);
   const declared = find(raw.properties, "volume"), calculated = find(raw.properties, "volume", { calculated: true });
   e.declared = declared?.value ?? null;
   e.calculated = calculated?.value ?? null;
@@ -220,7 +229,11 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   add("alta", "Sin volumen", "No suman en el total. El IFC no trae volumen y no se pudo calcular con la geometría.", concrete.filter(e => e.volume === undefined));
   add("alta", "Volumen mayor que el espacio que ocupa el elemento", "Es imposible geométricamente: casi siempre es un problema de unidades al exportar.", concrete.filter(e => e.volume > boxVolume(e) * 1.02 + 0.001));
   add("alta", "Posibles duplicados", "Elementos de la misma clase que ocupan exactamente el mismo espacio. Se están sumando todos.", [...same.values()].filter(l => l.length > 1).flat());
-  add("alta", "Por clasificar", "No se reconoció qué son y no suman en el total. Asígnales un grupo en la tabla.", elements.filter(e => e.kind === "otro"));
+  add("alta", "Por clasificar", "No se reconoció qué son y no suman en el total. Asígnales un grupo en la tabla.", elements.filter(e => e.kind === "otro" && !e.foreign));
+  add("media", "Escaleras que no son de concreto", "Su material es acero, madera u otro. Quedaron en «Por clasificar» y no suman. Si alguna es de concreto, cámbiala de grupo.", elements.filter(e => e.foreign));
+  const stairs = elements.filter(e => e.kind === "escalera");
+  add("alta", "Escaleras en más de un modelo", "Pueden ser las mismas, contadas dos veces. Deja solo un modelo con escaleras.", new Set(stairs.map(e => e.modelId)).size > 1 ? stairs : []);
+  add("media", "Escaleras sin concreto confirmado", "El IFC no dice que sean de concreto y se están sumando. Si no lo son, pásalas a «Por clasificar».", stairs.filter(e => !e.strength && !/CONCRET|HORMIGON/.test(plain(e.material))));
   add("media", "El volumen del IFC no coincide con la geometría", "Difieren más de 2 % entre lo que declara el IFC y lo que se mide en la forma 3D. Revisa vacíos, uniones o parámetros editados.", concrete.filter(e => e.declared > 0 && contrast(e) > 0 && Math.abs(e.declared - contrast(e)) > Math.max(0.02 * e.declared, 0.005)));
   const twice = overlaps.reduce((t, o) => t + o.volume, 0);
   add("alta", "Concreto contado dos veces", `Estos elementos se cruzan y el IFC cuenta el cruce en los dos. Son unos ${twice.toFixed(2).replace(".", ",")} m³ que no se han descontado del total.`, [...new Set(overlaps.flatMap(o => o.pair))]);
@@ -242,4 +255,4 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   return out;
 }
 
-if (typeof module !== "undefined") module.exports = { strengthOf, materialOf, contrast, classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };
+if (typeof module !== "undefined") module.exports = { isStair, floorLevels, strengthOf, materialOf, contrast, classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };
