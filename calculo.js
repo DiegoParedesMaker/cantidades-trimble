@@ -65,7 +65,8 @@ function toNumber(value) {
 const NAMES = {
   volume: ["NETVOLUME", "VOLUMENNETO", "VOLUME", "VOLUMEN", "GROSSVOLUME", "VOLUMENBRUTO"],
   length: ["LENGTH", "LONGITUD", "LARGO", "CUTLENGTH", "UNCONNECTEDHEIGHT", "HEIGHT", "ALTURA"],
-  slab:   ["NETAREA", "AREA", "GROSSAREA", "NETFLOORAREA", "GROSSFOOTPRINTAREA"],
+  thickness: ["THICKNESS", "ESPESOR", "GROSOR", "WIDTH"],
+  slab:   ["NETAREA", "AREA", "SUPERFICIE", "GROSSAREA", "NETFLOORAREA", "GROSSFOOTPRINTAREA"],
   wall:   ["NETSIDEAREA", "AREA", "GROSSSIDEAREA"],
   weight: ["NETWEIGHT", "PESO", "WEIGHT", "MASS", "MASA", "GROSSWEIGHT"],
   level:  ["BUILDINGSTOREY", "BASECONSTRAINT", "RESTRICCIONDEBASE", "BASELEVEL", "NIVELBASE", "NIVELDEBASE", "REFERENCELEVEL", "NIVELDEREFERENCIA", "LEVEL", "NIVEL", "PISO"],
@@ -73,7 +74,7 @@ const NAMES = {
 };
 const CALCULATED = /CALCULATEDGEOMETRY/;
 // PropertyType de la API: 0 longitud en mm, 1 m², 2 m³, 3 kg. Con cualquier otro tipo no se conoce la unidad.
-const MEASURE = { length: 0, slab: 1, wall: 1, volume: 2, weight: 3 };
+const MEASURE = { length: 0, thickness: 0, slab: 1, wall: 1, volume: 2, weight: 3 };
 
 function find(properties, what, { calculated = false, text = false } = {}) {
   for (const wanted of NAMES[what])
@@ -86,7 +87,7 @@ function find(properties, what, { calculated = false, text = false } = {}) {
         const n = toNumber(p.value);
         if (n === null || n < 0) continue;
         const known = p.type === MEASURE[what];
-        return { value: what === "length" && known ? n / 1000 : n, source, known, gross: /GROSS|BRUTO/.test(wanted) };
+        return { value: MEASURE[what] === 0 && known ? n / 1000 : n, source, known, gross: /GROSS|BRUTO/.test(wanted) };
       }
     }
   return null;
@@ -94,11 +95,13 @@ function find(properties, what, { calculated = false, text = false } = {}) {
 
 // Lo que declara el IFC se respeta. Donde falta, manda la geometría ya descontada, antes que el volumen informativo de Trimble.
 function applyGeometry(e, geo, k) {
-  if (!geo.hulled) e.measured = geo.own;
+  if (!geo.hulled && !geo.rough && geo.own) e.measured = geo.own;
   if (k.measures.includes("V") && !(e.declared > 0) && geo.net > 0)
-    Object.assign(e, { volume: geo.net, volumeSource: geo.hulled ? "Calculado: forma envolvente, neto" : "Calculado: geometría 3D, neto", gross: false, fromGeometry: false, unitUnknown: false, computed: true, discounted: geo.own - geo.net });
+    Object.assign(e, { volume: geo.net, volumeSource: geo.rough ? "Aproximado: dimensiones, neto" : geo.hulled ? "Calculado: forma envolvente, neto" : "Calculado: geometría 3D, neto", gross: false, fromGeometry: false, unitUnknown: false, computed: true, discounted: geo.own - geo.net });
   if (k.measures.includes("A") && !(e.area > 0) && geo.area > 0) { e.area = geo.area; e.areaComputed = true; }
-  e.form = geo.form;
+  e.faces = geo.faces;
+  e.form = geo.faces?.reduce((t, f) => t + f.free, 0);
+  e.rough = geo.rough;
   e.hulled = geo.hulled;
 }
 
@@ -116,6 +119,8 @@ function measure(raw, overrides = {}, geo) {
   e.calculated = calculated?.value ?? null;
   const volume = declared?.value > 0 ? declared : calculated?.value > 0 ? calculated : null;
   if (k.measures.includes("V") && volume) Object.assign(e, { volume: volume.value, volumeSource: volume.source, gross: !!volume.gross, fromGeometry: volume === calculated, unitUnknown: !volume.known });
+  e.thickness = find(raw.properties, "thickness");
+  e.thickness = e.thickness?.known ? e.thickness.value : undefined;
   if (k.measures.includes("L")) {
     const length = find(raw.properties, "length");
     let value = length?.value;
@@ -149,7 +154,7 @@ function floorOrder(elements) {
 function totals(elements) {
   const all = elements.every(e => KINDS[e.kind].noTotal), own = all ? elements : elements.filter(e => !KINDS[e.kind].noTotal);
   const single = new Set(own.map(e => e.kind)).size === 1, sum = f => own.some(e => e[f] !== undefined) ? own.reduce((t, e) => t + (e[f] || 0), 0) : undefined;
-  return { count: own.length, volume: sum("volume"), form: sum("form"), computed: own.some(e => e.computed), areaComputed: own.some(e => e.areaComputed), length: single ? sum("length") : undefined, area: single ? sum("area") : undefined, weight: single ? sum("weight") : undefined };
+  return { count: own.length, volume: sum("volume"), form: sum("form"), rough: own.some(e => e.rough), computed: own.some(e => e.computed), areaComputed: own.some(e => e.areaComputed), length: single ? sum("length") : undefined, area: single ? sum("area") : undefined, weight: single ? sum("weight") : undefined };
 }
 
 const contrast = e => e.measured ?? e.calculated;
@@ -171,9 +176,10 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   add("media", "El volumen del IFC no coincide con la geometría", "Difieren más de 2 % entre lo que declara el IFC y lo que se mide en la forma 3D. Revisa vacíos, uniones o parámetros editados.", concrete.filter(e => e.declared > 0 && contrast(e) > 0 && Math.abs(e.declared - contrast(e)) > Math.max(0.02 * e.declared, 0.005)));
   const twice = overlaps.reduce((t, o) => t + o.volume, 0);
   add("alta", "Concreto contado dos veces", `Estos elementos se cruzan y el IFC cuenta el cruce en los dos. Son unos ${twice.toFixed(2).replace(".", ",")} m³ que no se han descontado del total.`, [...new Set(overlaps.flatMap(o => o.pair))]);
-  add("media", "Volumen calculado con la geometría", "El IFC no lo traía. Se midió la forma 3D y se descontó lo que ya cuentan las pilas, columnas y demás elementos que la atraviesan.", concrete.filter(e => e.computed && !e.hulled));
+  add("media", "Aproximado con las dimensiones", "No se leyó la geometría exacta. El área y la formaleta salen de la caja que ocupa el elemento, su volumen y su longitud. En elementos girados no se descuentan los contactos.", elements.filter(e => e.rough));
+  add("media", "Volumen calculado con la geometría", "El IFC no lo traía. Se midió la forma 3D y se descontó lo que ya cuentan las pilas, columnas y demás elementos que la atraviesan.", concrete.filter(e => e.computed && !e.hulled && !e.rough));
   add("media", "Volumen calculado con la forma envolvente", "La geometría del IFC viene abierta o defectuosa. Se tomó el sólido regular que la envuelve y se descontó lo que lo atraviesa. Conviene revisar uno a mano.", concrete.filter(e => e.computed && e.hulled));
-  add("media", "Sin geometría utilizable", "No tienen formaleta, y las caras de otros elementos que las tocan se cuentan como libres.", noGeometry);
+  add("media", "Sin geometría utilizable", "No tienen formaleta, y las caras de otros elementos que los tocan se cuentan como libres.", noGeometry);
   add("media", "Columnas o muros que atraviesan varios pisos", "Todo su volumen quedó en el piso de su base. Conviene partirlos por nivel al exportar.", elements.filter(e => (e.kind === "columna" || e.kind === "muro") && e.box && levels.filter(z => z > e.box.min.z + 1 && z < e.box.max.z - 1).length));
   add("media", NO_FLOOR, "El IFC no los relaciona con un nivel.", elements.filter(e => e.floor === NO_FLOOR));
   add("media", "Pila y campana en un solo elemento", "El nombre menciona las dos. El volumen completo quedó en «Campanas» y no se puede separar desde el IFC.", elements.filter(e => /\bPILA/.test(words(e.name + " " + e.type)) && /CAMPANA/.test(words(e.name + " " + e.type))));

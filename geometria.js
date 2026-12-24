@@ -2,8 +2,8 @@
 // Volumen, área y formaleta a partir de la geometría del IFC. Coordenadas en metros con Z hacia arriba.
 // Todo se apoya en rayos verticales: en cada (x, y) se obtienen los tramos de Z que ocupa un elemento.
 
-// Caras que llevan formaleta: L laterales, B fondo. Sin ella: pilas y campanas (vaciadas contra el terreno).
-const FORMWORK = { columna: "L", muro: "L", viga: "LB", vigueta: "LB", losa: "LB", escalera: "LB", vigacim: "L", dado: "L", zapata: "L", losacim: "L" };
+// Caras que llevan formaleta: L laterales, B fondo. En pilas es la superficie del fuste contra el terreno.
+const FORMWORK = { pila: "L", columna: "L", muro: "L", viga: "LB", vigueta: "LB", losa: "LB", escalera: "LB", vigacim: "L", dado: "L", zapata: "L", losacim: "L" };
 // Cuando dos elementos se cruzan y falta el volumen de alguno, el primero de esta lista conserva el concreto.
 const PRIORITY = ["pila", "campana", "columna", "muro", "zapata", "dado", "vigacim", "viga", "vigueta", "losacim", "losa", "escalera"];
 // Elementos de forma regular: si su malla viene defectuosa, sirve el sólido convexo que los envuelve.
@@ -99,8 +99,18 @@ function common(a, lists) {
 
 const near = (a, b, gap) => [0, 1, 2].every(k => a.min[k] < b.max[k] + gap && b.min[k] < a.max[k] + gap);
 
-function formwork(m, faces, neighbours, spacing) {
-  let area = 0;
+// Nombre de la cara según hacia dónde mira, en los ejes del modelo.
+function faceName(kind, nx, ny, nz) {
+  if (nz < -0.7) return "Fondo";
+  if (kind === "pila") return "Superficie del fuste";
+  if (kind === "losa" || kind === "losacim") return "Bordes";
+  const angle = (Math.round(Math.atan2(ny, nx) * 18 / Math.PI) * 10 + 360) % 360;
+  return "Cara " + ({ 0: "+X", 90: "+Y", 180: "−X", 270: "−Y" }[angle] || `a ${angle}°`);
+}
+
+// Área de cada cara y la parte que queda libre de contacto con otro concreto: [{ name, gross, free }]
+function formwork(m, kind, neighbours, spacing) {
+  const faces = FORMWORK[kind], found = new Map();
   const t = m.t;
   for (let i = 0; i < m.n; i++) {
     const nx = m.normals[i * 3], ny = m.normals[i * 3 + 1], nz = m.normals[i * 3 + 2];
@@ -114,9 +124,15 @@ function formwork(m, faces, neighbours, spacing) {
       const x = t[o] + u * e1[0] + v * e2[0] + nx * TOUCH, y = t[o + 1] + u * e1[1] + v * e2[1] + ny * TOUCH, z = t[o + 2] + u * e1[2] + v * e2[2] + nz * TOUCH;
       if (!neighbours.some(q => inside(q, x, y, z))) free++;
     }
-    area += m.areas[i] * free / (k * k);
+    const name = faceName(kind, nx, ny, nz), f = found.get(name) || { name, gross: 0, free: 0 };
+    f.gross += m.areas[i]; f.free += m.areas[i] * free / (k * k);
+    found.set(name, f);
   }
-  return area;
+  const list = [...found.values()];
+  // Una superficie curva da muchas caras pequeñas: se presenta junta.
+  return list.filter(f => f.name !== "Fondo").length > 8
+    ? [{ name: "Superficie curva", gross: 0, free: 0 }, ...list].reduce((out, f) => { if (f.name === "Fondo" || !out.length) out.push(f); else { out[0].gross += f.gross; out[0].free += f.free; } return out; }, [])
+    : list.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function faceArea(m, kind) {
@@ -129,7 +145,50 @@ function faceArea(m, kind) {
   return Math.max(0, ...sides.values());
 }
 
-// items: [{ kind, declared (tiene volumen en el IFC), mesh }]. Devuelve, en el mismo orden, { own, net, area, form, hulled } o undefined, y los cruces.
+// ---- Respaldo sin el IFC: formas simples a partir de la caja que ocupa el elemento en el visor ----
+const triangles = (points, faces) => makeMesh(Float64Array.from(faces.flatMap(f => f.flatMap(i => points[i]))));
+function prism(ring, z0, z1) {             // ring: contorno convexo, en sentido antihorario
+  const n = ring.length, points = [...ring.map(p => [...p, z0]), ...ring.map(p => [...p, z1])], faces = [];
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n; faces.push([i, j, n + j], [i, n + j, n + i]); if (i > 1) faces.push([0, i, i - 1], [n, n + i - 1, n + i]); }
+  return triangles(points, faces);
+}
+const boxMesh = b => prism([[b.min.x, b.min.y], [b.max.x, b.min.y], [b.max.x, b.max.y], [b.min.x, b.max.y]], b.min.z, b.max.z);
+const cylinder = b => prism(Array.from({ length: 64 }, (_, i) => [(b.min.x + b.max.x + (b.max.x - b.min.x) * Math.cos(i * Math.PI / 32)) / 2, (b.min.y + b.max.y + (b.max.y - b.min.y) * Math.sin(i * Math.PI / 32)) / 2]), b.min.z, b.max.z);
+
+// e: { kind, box, volume, length, thickness }. Devuelve { mesh, contactOnly } o { area, faces } con la fórmula, o {}.
+function approximate(e) {
+  if (!e.box || !PRIORITY.includes(e.kind)) return {};
+  const [dx, dy, dz] = ["x", "y", "z"].map(k => e.box.max[k] - e.box.min[k]), v = e.volume, fill = v > 0 ? v / (dx * dy * dz) : undefined;
+  if (!(dx > 0 && dy > 0 && dz > 0)) return {};
+  const round = Math.abs(dx - dy) < 0.02 * dx;
+  if (e.kind === "pila") return round ? { mesh: cylinder(e.box) } : {};
+  if (e.kind === "dado" || e.kind === "zapata") return { mesh: boxMesh(e.box) };
+  if (e.kind === "losa" || e.kind === "losacim") {
+    if (fill > 0.97) return { mesh: boxMesh(e.box) };
+    const area = v > 0 ? v / (e.thickness > 0 && e.thickness <= dz ? e.thickness : dz) : undefined;
+    return { mesh: boxMesh(e.box), contactOnly: true, area, faces: area && e.kind === "losa" ? [{ name: "Fondo", gross: area, free: area }] : undefined };
+  }
+  if (e.kind === "campana" || e.kind === "escalera" || !fill) return {};
+  if (e.kind === "columna" && round && Math.abs(fill - Math.PI / 4) < 0.03) return { mesh: cylinder(e.box) };
+  if (fill >= 0.8 && fill < 1.02) return { mesh: boxMesh(e.box) };
+  if (fill >= 1.02) return {};             // más volumen que caja: las unidades no son confiables
+  const gross = (name, area) => ({ name, gross: area, free: area });
+  if (e.kind === "columna" || e.kind === "muro") {
+    // Rectángulo girado: lados w y d tales que su caja es dx × dy y su sección es v / dz
+    const section = v / dz, sides = a => { const c = Math.cos(a), s = Math.sin(a), q = c * c - s * s; return [(dx * c - dy * s) / q, (dy * c - dx * s) / q]; };
+    let lo = 0, hi = Math.PI / 4 - 1e-4;
+    const product = a => { const [w, d] = sides(a); return w > 0 && d > 0 ? w * d : -1; };
+    if (product(hi) > section) return {};
+    for (let i = 0; i < 50; i++) { const mid = (lo + hi) / 2; if (product(mid) > section) lo = mid; else hi = mid; }
+    const [w, d] = sides(lo);
+    return w > 0 && d > 0 ? { faces: [gross("Dos caras de " + w.toFixed(2) + " m", 2 * w * dz), gross("Dos caras de " + d.toFixed(2) + " m", 2 * d * dz)] } : {};
+  }
+  if (!(e.length > 0)) return {};
+  const width = v / (e.length * dz), sides = gross("Laterales", 2 * dz * e.length);
+  return { faces: e.kind === "vigacim" ? [sides] : [sides, gross("Fondo", width * e.length)] };
+}
+
+// items: [{ kind, declared (tiene volumen en el IFC), mesh, contactOnly }]. Devuelve, en el mismo orden, { own, net, area, faces, hulled } o undefined, y los cruces.
 async function analyse(items, quickhull, progress = async () => {}) {
   const work = items.map((it, index) => {
     if (!it.mesh || !PRIORITY.includes(it.kind)) return null;
@@ -145,7 +204,8 @@ async function analyse(items, quickhull, progress = async () => {}) {
   let done = 0;
   for (const a of work) {
     if (done++ % 10 === 0) await progress(done, work.length);
-    const around = neighbours.get(a), crossing = around.filter(b => near(a.mesh, b.mesh, -0.002));
+    if (a.contactOnly) continue;
+    const around = neighbours.get(a), crossing = around.filter(b => !b.contactOnly && near(a.mesh, b.mesh, -0.002));
     const keeps = b => b.declared || b.rank < a.rank || (b.rank === a.rank && b.index < a.index);
     let removed = 0, measured = 0; const each = crossing.map(() => 0);
     const cell = rays(a.mesh, 4000, (x, y) => {
@@ -163,10 +223,9 @@ async function analyse(items, quickhull, progress = async () => {}) {
       const id = [Math.min(a.index, b.index), Math.max(a.index, b.index)].join(), old = pairs.get(id);
       if (!old || cell < old.cell) pairs.set(id, { cell, volume: each[i] * cell, a, b });
     });
-    const faces = FORMWORK[a.kind];
     results[a.index] = {
       own, net: Math.max(0, own - removed * cell), hulled: a.hulled, area: faceArea(a.mesh, a.kind),
-      form: faces ? formwork(a.mesh, faces, around.map(b => b.mesh), a.kind === "losa" || a.kind === "losacim" ? 0.15 : 0.1) : undefined
+      faces: FORMWORK[a.kind] ? formwork(a.mesh, a.kind, around.map(b => b.mesh), a.kind === "losa" || a.kind === "losacim" ? 0.15 : 0.1) : undefined
     };
   }
   // Solo es doble conteo si los dos volúmenes vienen del IFC: los calculados ya están descontados.
@@ -182,14 +241,14 @@ function longGuid(id) {
   return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 }
 
-// Lee los sólidos del IFC con web-ifc. «wanted» es el conjunto de GUID que interesan.
+// Lee los sólidos del IFC con web-ifc. «wanted» lleva de GUID, o de «tag:» + identificador de Revit, a la clave del elemento.
 function readIfc(api, bytes, wanted, into) {
   const id = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: false, CIRCLE_SEGMENTS: 64 });
   if (id < 0) throw new Error("no se pudo abrir como IFC");
   try {
     api.StreamAllMeshes(id, flat => {
-      const guid = longGuid(api.GetLine(id, flat.expressID)?.GlobalId?.value ?? "");
-      if (!wanted.has(guid)) return;
+      const line = api.GetLine(id, flat.expressID), key = wanted.get(longGuid(line?.GlobalId?.value ?? "")) ?? wanted.get(`tag:${line?.Tag?.value}`);
+      if (!key) return;
       const out = [];
       for (let g = 0; g < flat.geometries.size(); g++) {
         const placed = flat.geometries.get(g), f = placed.flatTransformation, geometry = api.GetGeometry(id, placed.geometryExpressID);
@@ -202,9 +261,9 @@ function readIfc(api, bytes, wanted, into) {
         }
         geometry.delete?.();
       }
-      if (out.length) into.set(guid, makeMesh(Float64Array.from(out)));
+      if (out.length) into.set(key, makeMesh(Float64Array.from(out)));
     });
   } finally { api.CloseModel(id); }
 }
 
-if (typeof module !== "undefined") module.exports = { makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };
+if (typeof module !== "undefined") module.exports = { approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };

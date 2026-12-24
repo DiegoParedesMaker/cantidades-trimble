@@ -27,6 +27,7 @@ tfoot td{font-weight:700;border-top:2px solid #0063a3}
 .name .open{flex:0 0 18px;color:#0063a3}
 td select{max-width:170px;font-size:12px;margin:3px 0 0 22px}
 .alert{border-left:4px solid #6a6e79;padding:6px 8px;margin:0 0 6px;background:#f7f7fa}.alert.alta{border-color:#ab1f26}.alert.media{border-color:#e49325}
+tr.face>td{color:#585c65;font-size:12px}
 #geo{padding:6px 8px;background:#e8f1f8}#geo:empty{display:none}#geo.bad{background:#fdf3e0}
 .alert button{border:0;background:none;padding:0;color:#0063a3;text-decoration:underline;cursor:pointer}
 :focus-visible{outline:3px solid #fbad26;outline-offset:1px}
@@ -40,6 +41,8 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <fieldset><legend>Modelos cargados</legend><div id="models"></div></fieldset>
 <button class="b main" id="read" disabled>Calcular cantidades</button><button class="b" id="reload">Actualizar lista de modelos</button>
 <div id="result" hidden>
+  <p id="geo" role="status"></p>
+  <p id="pick" hidden><label>Archivo IFC de estos modelos <input type="file" id="file" accept=".ifc" multiple></label></p>
   <p><label>Organizar por <select id="view">
     <option value="kind">Grupo › elemento › piso</option>
     <option value="floor">Piso › elemento</option>
@@ -51,9 +54,7 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
     <thead><tr><th scope="col">Concepto</th><th scope="col">Und</th><th scope="col">Long. m</th><th scope="col">Área m²</th><th scope="col">Vol. m³</th><th scope="col">Formaleta m²</th><th scope="col">Peso kg</th></tr></thead>
     <tbody id="rows"></tbody><tfoot id="foot"></tfoot>
   </table></div>
-  <p id="geo" role="status"></p>
-  <p id="pick" hidden><label>Archivo IFC de estos modelos <input type="file" id="file" accept=".ifc" multiple></label></p>
-  <p>«≈» indica que incluye datos calculados con la geometría. Formaleta: caras laterales sin contacto con otro concreto; en vigas, losas y escaleras, también el fondo. No se cuenta en pilas ni campanas, ni en el fondo de las demás fundaciones.</p>
+  <p>«≈» indica que incluye datos calculados con la geometría. Formaleta: caras laterales sin contacto con otro concreto; en vigas, losas y escaleras, también el fondo; en pilas, la superficie del fuste. No se cuenta en campanas ni en el fondo de las demás fundaciones. Abre una columna o viga para ver cada cara.</p>
   <h2>Confiabilidad</h2>
   <p id="check"></p>
   <div id="alerts"></div>
@@ -63,12 +64,12 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=2"></script>
-<script src="geometria.js?v=2"></script>
+<script src="calculo.js?v=3"></script>
+<script src="geometria.js?v=3"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de calculo.js y geometria.js.
-const VERSION = "2";
+const VERSION = "3";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -166,6 +167,14 @@ async function getToken() {
 const geoSay = (text, bad) => { $("geo").textContent = text; $("geo").className = bad ? "bad" : ""; };
 const isIfc = bytes => new TextDecoder().decode(bytes.subarray(0, 200)).includes("ISO-10303-21");
 
+// A veces el visor conserva el archivo original y no hace falta descargarlo.
+async function fromViewer(model) {
+  const blob = (await Promise.race([attempt(() => ws.viewer.getLoadedModel(model.versionId)), new Promise(done => setTimeout(done, 15000))]))?.blob;
+  if (!(blob instanceof Blob)) return;
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return isIfc(bytes) ? bytes : undefined;
+}
+
 // El IFC original del modelo, con el permiso del usuario. La dirección de descarga va firmada: no lleva el acceso.
 async function downloadIfc(model) {
   const token = await getToken(), headers = { Authorization: "Bearer " + token };
@@ -173,9 +182,13 @@ async function downloadIfc(model) {
   const region = (await (await get("https://app.connect.trimble.com/tc/api/2.0/regions", { headers })).json()).find(r => r.location === project?.location);
   const base = new URL(region?.["tc-api"] || "");
   if (base.protocol !== "https:" || !base.hostname.endsWith(".connect.trimble.com")) throw new Error("servidor de región inesperado");
+  geoSay(`Descargando ${model.name}…`);
   const { url } = await (await get(`${base.origin}/tc/api/2.0/files/fs/${encodeURIComponent(model.id)}/downloadurl?versionId=${encodeURIComponent(model.versionId)}`, { headers })).json();
   if (!/^https:/.test(url)) throw new Error("Trimble no entregó la descarga");
-  return new Uint8Array(await (await get(url)).arrayBuffer());
+  let file;
+  try { file = await fetch(url); } catch { throw new Error("Trimble no deja descargar el IFC desde el panel"); }
+  if (!file.ok) throw new Error(`la descarga del IFC respondió ${file.status}`);
+  return new Uint8Array(await file.arrayBuffer());
 }
 
 let engine;
@@ -193,42 +206,56 @@ async function loadEngine() {
 
 // Abre los IFC, empareja por GUID con lo leído del visor y calcula.
 async function addGeometry(files) {
-  const { api } = await loadEngine(), wanted = new Set(raws.map(r => r.guid).filter(Boolean));
+  const { api } = await loadEngine(), wanted = new Map();
+  for (const r of raws) { const tag = r.product?.name?.match(/:(\d+)$/)?.[1]; if (tag) wanted.set(`tag:${tag}`, r.key); if (r.guid) wanted.set(r.guid, r.key); }
   for (const { name, bytes } of files) {
     geoSay(`Leyendo la geometría de ${name}…`);
     await new Promise(done => setTimeout(done, 30));
     if (!isIfc(bytes)) throw new Error(`${name} no es un IFC sin comprimir`);
     readIfc(api, bytes, wanted, meshes);
   }
-  if (!raws.some(r => meshes.has(r.guid))) throw new Error("el archivo no corresponde a los modelos calculados");
+  if (!meshes.size) throw new Error("el archivo no corresponde a los modelos calculados");
   await analyseGeometry();
 }
 
 async function analyseGeometry() {
-  if (!meshes.size) return;
-  const mine = ++run, list = elements;
-  const { results, overlaps: found } = await analyse(list.map(e => ({ kind: e.kind, declared: e.declared > 0, mesh: meshes.get(e.guid) })), engine.quickhull, async (n, total) => {
+  const mine = ++run, list = elements, exact = meshes.size > 0;
+  // Las cajas del visor pueden estar en otro origen que el IFC: las formas aproximadas solo se usan si no hay ninguna exacta.
+  const shapes = list.map(e => {
+    const mesh = meshes.get(e.key), rough = mesh ? {} : approximate({ ...e, volume: e.declared || e.calculated });
+    return { mesh: mesh || (exact ? undefined : rough.mesh), rough: !mesh, contactOnly: rough.contactOnly, area: rough.area, faces: rough.faces };
+  });
+  const { results, overlaps: found } = await analyse(list.map((e, i) => ({ kind: e.kind, declared: e.declared > 0, mesh: shapes[i].mesh, contactOnly: shapes[i].contactOnly })), engine?.quickhull, async (n, total) => {
     geoSay(`Calculando volúmenes y formaleta: ${n} de ${total}…`);
     await new Promise(done => setTimeout(done));
     if (mine !== run) throw new Error("reemplazado");
   });
   if (mine !== run) return;
-  geos = new Map(list.map((e, i) => [e.key, results[i]]));
+  geos = new Map(list.map((e, i) => {
+    const s = shapes[i], own = results[i] || (s.area || s.faces ? { area: s.area, faces: s.faces } : undefined);
+    return [e.key, own && { ...own, rough: s.rough }];
+  }));
   const pairs = found.map(o => ({ volume: o.volume, keys: o.indexes.map(i => list[i].key) }));
   recalculate();
   const byKey = new Map(elements.map(e => [e.key, e]));
   overlaps = pairs.map(o => ({ volume: o.volume, pair: o.keys.map(k => byKey.get(k)) }));
-  noGeometry = elements.filter(e => !geos.get(e.key) && PRIORITY.includes(e.kind));
+  noGeometry = elements.filter(e => (!geos.get(e.key) || (exact && !meshes.has(e.key))) && PRIORITY.includes(e.kind));
   render();
+  if (!exact) return;
   $("pick").hidden = true;
-  geoSay(`Geometría leída en ${elements.length - noGeometry.length} de ${elements.length} elementos. Volumen calculado en ${elements.filter(e => e.computed).length} que no lo traían.`);
+  geoSay(`Geometría leída en ${elements.filter(e => meshes.has(e.key)).length} de ${elements.length} elementos. Volumen calculado en ${elements.filter(e => e.computed).length} que no lo traían.`);
 }
 
+let reason = "";
 const geometryTask = async fn => {
   try { await fn(); } catch (e) {
     if (e.message === "reemplazado") return;
+    if (!meshes.size) {
+      reason = e.message;
+      if (await attempt(async () => { await analyseGeometry(); return true; }) === undefined) return;
+    }
     $("pick").hidden = false;
-    geoSay(`Falta la formaleta y el volumen calculado: ${e.message}. Elige aquí el archivo IFC desde tu computador; se lee en tu navegador y no se envía a ningún lado.`, true);
+    geoSay(meshes.size ? `No se completó el cálculo exacto: ${e.message}.` : `Áreas y formaleta aproximadas, porque no se pudo leer el IFC: ${reason}. Para el cálculo exacto, elige aquí el archivo IFC desde tu computador; se lee en tu navegador y no se envía a ningún lado.`, true);
   }
 };
 
@@ -254,7 +281,7 @@ async function read() {
     say(`${elements.length} elementos leídos de ${models.length} modelo${models.length > 1 ? "s" : ""}.`);
     geometryTask(async () => {
       const files = [];
-      for (const m of models) { geoSay(`Descargando ${m.name} para leer su geometría…`); files.push({ name: m.name, bytes: await downloadIfc(m) }); }
+      for (const m of models) { geoSay(`Descargando ${m.name} para leer su geometría…`); files.push({ name: m.name, bytes: await fromViewer(m) || await downloadIfc(m) }); }
       await addGeometry(files);
     });
   } finally { $("read").disabled = false; }
@@ -277,7 +304,7 @@ function split(list, by) {
   return [...Map.groupBy(list, BY[by])].sort((a, b) => order(a[0], b[0]));
 }
 
-const cells = t => [fmt(t.count, 0), fmt(t.length), approx(t.areaComputed, t.area), approx(t.computed, t.volume), fmt(t.form), fmt(t.weight)].map(x => el("td", {}, x));
+const cells = t => [fmt(t.count, 0), fmt(t.length), approx(t.areaComputed, t.area), approx(t.computed, t.volume), approx(t.rough, t.form), fmt(t.weight)].map(x => el("td", {}, x));
 const approx = (computed, n) => (computed && n !== undefined ? "≈ " : "") + fmt(n);
 
 function rowsFor(list, path, level) {
@@ -288,8 +315,9 @@ function rowsFor(list, path, level) {
     const pick = el("button", { type: "button", title: "Ver en el modelo" }, name);
     pick.setAttribute("aria-pressed", selected.has(id));
     pick.onclick = ev => guarded(() => choose(id, own, ev.ctrlKey || ev.metaKey));
-    const toggle = by ? el("button", { type: "button", className: "open" }, isOpen ? "▾" : "▸") : el("span", { className: "open" });
-    if (by) {
+    const faces = !by && own[0].faces?.length ? own[0].faces : null, opens = by || faces;
+    const toggle = opens ? el("button", { type: "button", className: "open" }, isOpen ? "▾" : "▸") : el("span", { className: "open" });
+    if (opens) {
       toggle.setAttribute("aria-label", `${isOpen ? "Cerrar" : "Abrir"} ${name}`);
       toggle.setAttribute("aria-expanded", isOpen);
       toggle.onclick = () => { isOpen ? open.delete(id) : open.add(id); render(id); };
@@ -299,8 +327,15 @@ function rowsFor(list, path, level) {
     first.style.paddingLeft = `${6 + level * 12}px`;
     if (by === "type") first.append(mover(own));
     const row = el("tr", { className: `l${level}${selected.has(id) ? " on" : ""}` }, first, ...cells(totals(own)));
-    return [row, ...(isOpen ? rowsFor(own, [...path, name], level + 1) : [])];
+    return [row, ...(!isOpen ? [] : faces ? faces.map(faceRow) : rowsFor(own, [...path, name], level + 1))];
   });
+}
+
+// Una cara: lo que mide, lo que se descuenta por contacto y lo que queda como formaleta.
+function faceRow(f) {
+  const first = el("td", {}, `${f.name}: ${fmt(f.gross)} m²${f.gross - f.free > 0.005 ? `, menos ${fmt(f.gross - f.free)} en contacto` : ""}`);
+  first.style.paddingLeft = "86px";
+  return el("tr", { className: "face" }, first, ...["", "", "", "", fmt(f.free), ""].map(x => el("td", {}, x)));
 }
 
 function mover(own) {
@@ -312,7 +347,7 @@ function mover(own) {
     selected.clear();
     overlaps = []; noGeometry = [];
     recalculate();
-    geometryTask(analyseGeometry);     // al cambiar de grupo cambian los descuentos y la formaleta
+    geometryTask(async () => { await analyseGeometry(); if (!meshes.size) throw new Error(reason); });     // al cambiar de grupo cambian los descuentos y la formaleta
     say(`«${own[0].type}» quedó en ${KINDS[s.value].name}. Se recordará en este navegador.`);
   };
   return s;
@@ -425,9 +460,15 @@ async function buildExcel() {
   matrixRows(matrix, inTotal(), "I", "volume");
   matrixRows(formSheet, withForm, "J", "form");
 
+  const faceSheet = sheet("Formaleta por cara", [["Elemento", 22], ["Piso", 20], ["Nombre", 40], ["Cara", 26], ["Área de la cara m²", 14, N], ["En contacto m²", 14, N], ["Formaleta m²", 14, N], ["Cálculo", 14], ["GUID", 26]]);
+  for (const e of elements) for (const f of e.faces || []) {
+    const r = faceSheet.rowCount + 1;
+    faceSheet.addRow([BY.kind(e), e.floor, e.name, f.name, f.gross, f.gross - f.free, { formula: `E${r}-F${r}`, result: f.free }, e.rough ? "Aproximado" : "Geometría 3D", e.ifcId]);
+  }
+
   const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
   for (const x of alerts(elements, overlaps, noGeometry)) for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, e.ifcId]);
-  warn.addRow(["nota", "Límites", "No se detectan elementos sin modelar. No incluye desperdicio. Formaleta: caras laterales sin contacto con otro concreto; en vigas, losas y escaleras también el fondo; no se cuenta en pilas ni campanas."]);
+  warn.addRow(["nota", "Límites", "No se detectan elementos sin modelar. No incluye desperdicio. Formaleta: caras laterales sin contacto con otro concreto; en vigas, losas y escaleras también el fondo; en pilas, la superficie del fuste; no se cuenta en campanas."]);
   const models = [...new Set(elements.map(e => e.model))].join(", ");
   warn.addRow(["nota", "Origen", `Proyecto ${project?.name || ""}. Modelos: ${models}. Generado el ${new Date().toLocaleString("es-CO")}.`]);
   return book.xlsx.writeBuffer();
