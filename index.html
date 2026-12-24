@@ -117,16 +117,16 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=17"></script>
-<script src="geometria.js?v=17"></script>
-<script src="excavacion.js?v=17"></script>
-<script src="acero.js?v=17"></script>
-<script src="nudos.js?v=17"></script>
-<script src="norma.js?v=17"></script>
+<script src="calculo.js?v=18"></script>
+<script src="geometria.js?v=18"></script>
+<script src="excavacion.js?v=18"></script>
+<script src="acero.js?v=18"></script>
+<script src="nudos.js?v=18"></script>
+<script src="norma.js?v=18"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "17";
+const VERSION = "18";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };

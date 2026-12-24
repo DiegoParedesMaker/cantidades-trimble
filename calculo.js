@@ -32,7 +32,7 @@ const STAIR_CLASS = /^IFC(STAIR|RAMP)/, STAIR_SLAB = /ESCALERA|STAIR|DESCANSO|LA
 const isStair = (cls, product) => STAIR_CLASS.test(plain(cls)) || (plain(cls).startsWith("IFCSLAB") && STAIR_SLAB.test(words(`${product?.name || ""} ${product?.objectType || ""}`)));
 // Tramos y descansos que Revit publica además de la escalera completa.
 const STAIR_PART = /\b(ARRANQUE|DESCANSO|TRAMO)\b.*(MONOLITIC|ESCALERA)|\b(MONOLITHIC|CAST IN PLACE)\b.*\b(RUN|LANDING|STAIR)\b/;
-const FINISH = /RELLENO LIVIANO|PORCEL|CERAMIC|ENCHAPE|BARANDA|PASAMANO|PIEDRA/;
+const FINISH = /RELLENO LIVIANO|PORCEL|CERAMIC|ENCHAPE|BARANDA|PASAMANO|PIEDRA|ACABADOS? (DE )?ESCALERA/;
 const NOT_CONCRETE = /ACERO|STEEL|METAL|MADERA|WOOD|ALUMIN|VIDRIO|GLASS/;
 
 // El nombre manda en fundaciones, porque Revit suele exportar pilas y campanas como columna, zapata o genérico.
@@ -63,7 +63,7 @@ function classify(cls, name) {
 
 // «Familia:Tipo:123456» de Revit, a veces con «:parte» al final → «Familia:Tipo». Revit deja en objectType solo BEAM, FLOOR o BASESLAB.
 const typeName = product => {
-  const name = String(product?.name || "").trim(), short = name.replace(/(:\d+)+$/, "");
+  const name = String(product?.name || "").trim(), short = name.replace(/(:\d+)+$/, "").replace(/:\d{5,}(?= )/, "");   // «…:Escalera:1483992 Run 3» → «…:Escalera Run 3»
   // Los modelos publicados desde Revit repiten la clase IFC en objectType: ahí el tipo está en el nombre.
   const given = /^IFC/i.test(product?.objectType || "") ? "" : product?.objectType;
   return (short !== name ? short : given || name) || "Sin nombre";
@@ -260,7 +260,12 @@ function markStairs(raws) {
   const full = own.filter(r => STAIR_CLASS.test(plain(r.cls))), drawn = own.filter(r => r.stairs);
   for (const r of own) {
     if (!STAIR_CLASS.test(plain(r.cls)) && STAIR_PART.test(text(r))) r.part = full.some(s => s.modelId === r.modelId && shared(s.box, r.box) > 0.8 * room(r.box));
-    if (!r.stairs) r.repeated = drawn.reduce((t, s) => t + shared(s.box, r.box), 0) > 0.5 * room(r.box);
+  }
+  // Los tramos y descansos de una escalera se deciden juntos: cada modelo la parte distinto y uno solo puede no coincidir.
+  const stairOf = r => `${r.modelId}|${r.product?.name?.match(/:(\d{5,})\b/)?.[1] || r.id}`;
+  for (const pieces of Map.groupBy(own.filter(r => !r.stairs), stairOf).values()) {
+    const covered = pieces.reduce((t, r) => t + Math.min(room(r.box), drawn.reduce((u, s) => u + shared(s.box, r.box), 0)), 0);
+    if (covered > pieces.reduce((t, r) => t + room(r.box), 0) / 3) for (const r of pieces) r.repeated = true;
   }
 }
 
