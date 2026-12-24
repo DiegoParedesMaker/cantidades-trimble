@@ -254,19 +254,34 @@ function inferFloors(elements) {
 }
 
 const shared = (a, b) => ["x", "y", "z"].reduce((t, k) => t * Math.max(0, Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k])), 1), room = box => size(box).reduce((a, b) => a * b, 1);
-// Marca los tramos ya incluidos en una escalera completa del mismo modelo y las escaleras de estructura que también están en arquitectura: se cuenta la de arquitectura.
+const NEARBY = 0.3;                        // el descanso de arquitectura puede ir un poco más arriba o abajo que el de estructura
+// Marca los tramos ya incluidos en una escalera completa del mismo modelo y las escaleras de arquitectura que también están en estructura: se cuenta la de estructura.
+// En las de estructura, «twin» indica que arquitectura también la tiene: sirve para comparar los volúmenes.
 function markStairs(raws) {
   const text = r => words(`${r.product?.name || ""} ${r.product?.objectType || ""}`), own = raws.filter(r => r.box && (r.stairs || isStair(r.cls, r.product) || STAIR_PART.test(text(r))) && !FINISH.test(text(r)));
-  const full = own.filter(r => STAIR_CLASS.test(plain(r.cls))), drawn = own.filter(r => r.stairs);
-  for (const r of own) {
-    if (!STAIR_CLASS.test(plain(r.cls)) && STAIR_PART.test(text(r))) r.part = full.some(s => s.modelId === r.modelId && shared(s.box, r.box) > 0.8 * room(r.box));
-  }
+  const full = own.filter(r => STAIR_CLASS.test(plain(r.cls)));
+  for (const r of own) if (!STAIR_CLASS.test(plain(r.cls)) && STAIR_PART.test(text(r))) r.part = full.some(s => s.modelId === r.modelId && shared(s.box, r.box) > 0.8 * room(r.box));
   // Los tramos y descansos de una escalera se deciden juntos: cada modelo la parte distinto y uno solo puede no coincidir.
-  const stairOf = r => `${r.modelId}|${r.product?.name?.match(/:(\d{5,})\b/)?.[1] || r.id}`;
-  for (const pieces of Map.groupBy(own.filter(r => !r.stairs), stairOf).values()) {
-    const covered = pieces.reduce((t, r) => t + Math.min(room(r.box), drawn.reduce((u, s) => u + shared(s.box, r.box), 0)), 0);
-    if (covered > pieces.reduce((t, r) => t + room(r.box), 0) / 3) for (const r of pieces) r.repeated = true;
-  }
+  const stairOf = r => `${r.modelId}|${r.product?.name?.match(/:(\d{5,})\b/)?.[1] || r.id}`, grown = b => ({ min: { x: b.min.x - NEARBY, y: b.min.y - NEARBY, z: b.min.z - NEARBY }, max: { x: b.max.x + NEARBY, y: b.max.y + NEARBY, z: b.max.z + NEARBY } });
+  const mark = (list, others, flag) => {
+    const boxes = others.map(s => grown(s.box));
+    for (const pieces of Map.groupBy(list, stairOf).values()) {
+      const covered = pieces.reduce((t, r) => t + Math.min(room(r.box), boxes.reduce((u, b) => u + shared(b, r.box), 0)), 0);
+      if (covered > pieces.reduce((t, r) => t + room(r.box), 0) / 3) for (const r of pieces) r[flag] = true;
+    }
+  };
+  const drawn = own.filter(r => r.stairs), built = own.filter(r => !r.stairs);
+  mark(drawn, built, "repeated");
+  mark(built, drawn, "twin");
+}
+
+// Las mismas escaleras en los dos modelos, antes de descuentos: { built, drawn (m³), text, elements } o undefined.
+function compareStairs(elements) {
+  const whole = e => (e.declared > 0 ? e.declared : e.calculated ?? e.measured ?? e.volume) || 0, sum = l => l.reduce((t, e) => t + whole(e), 0), n = v => v.toFixed(2).replace(".", ",");
+  const drawn = elements.filter(e => e.excluded === "repeated"), own = elements.filter(e => e.twin && e.kind === "escalera");
+  if (!drawn.length) return undefined;
+  const a = sum(own), b = sum(drawn);
+  return { built: a, drawn: b, elements: [...own, ...drawn], text: `Las mismas escaleras suman ${n(a)} m³ en estructura y ${n(b)} m³ en arquitectura: ${n(Math.abs(a - b))} m³ de diferencia${a > 0 ? ` (${n(100 * Math.abs(a - b) / a)} %)` : ""}. En el total van las de estructura.` };
 }
 
 // Cota de cada piso, deducida del modelo: base de verticales, o cara superior de horizontales, o base de lo que haya.
@@ -337,7 +352,8 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   const out_ = "Quedaron en «Por clasificar» y no suman. Si alguno sí debe contar, cámbialo de grupo.";
   add("baja", "Elementos que no son de concreto", "Su material o su nombre es de acero, madera, relleno o acabado. Van aparte, por material, y no suman en el concreto. El peso de los de acero es volumen por 7.850 kg/m³.", elements.filter(e => e.excluded === "material"));
   add("media", "Tramos y descansos de escaleras ya contadas", `Revit publica la escalera completa y también sus partes. Se cuenta solo la completa. ${out_}`, elements.filter(e => e.excluded === "part"));
-  add("media", "Escaleras de estructura que también están en arquitectura", `Se cuentan solo las de arquitectura. ${out_}`, elements.filter(e => e.excluded === "repeated"));
+  const stairPair = compareStairs(elements);
+  if (stairPair) add(Math.abs(stairPair.built - stairPair.drawn) > 0.05 * stairPair.built ? "alta" : "media", "Revisar escaleras: estructura y arquitectura", `${stairPair.text} Comprueba cuál de los dos modelos está completo, por ejemplo en los descansos.`, stairPair.elements);
   const stairs = elements.filter(e => e.kind === "escalera");
   add("media", "Escaleras en más de un modelo", "No ocupan el mismo sitio, así que se suman todas. Comprueba que no sean las mismas en modelos con distinta ubicación.", new Set(stairs.map(e => e.modelId)).size > 1 ? stairs : []);
   add("media", "Escaleras sin concreto confirmado", "El IFC no dice que sean de concreto y se están sumando. Si no lo son, pásalas a «Por clasificar».", stairs.filter(e => !e.strength && !/CONCRET|HORMIGON/.test(plain(e.material))));
@@ -368,4 +384,4 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   return out;
 }
 
-if (typeof module !== "undefined") module.exports = { isFloor, inferFloors, markStairs, jointElement, settleCaps, sectionOf, isStair, floorLevels, strengthOf, materialOf, contrast, classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };
+if (typeof module !== "undefined") module.exports = { isFloor, inferFloors, markStairs, compareStairs, jointElement, settleCaps, sectionOf, isStair, floorLevels, strengthOf, materialOf, contrast, classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };
