@@ -27,7 +27,7 @@ function sliceBell(mesh, volume, from, zero, step, total) {
 
 const covers = (mesh, x, y, gap = 0) => x > mesh.min[0] - gap && x < mesh.max[0] + gap && y > mesh.min[1] - gap && y < mesh.max[1] + gap;
 
-// items: [{ ref, kind, mesh, own, net, block }]. options: { ring (m), strip (m, 0 = total), extra (%), zero (cota desde la que se mide; sin ella, el tope de cada pila) }
+// items: [{ ref, kind, mesh, own, net, block }]. options: { ring (m), strip (m, 0 = total), extra (%), zero: (tope, x, y) => cota desde la que se mide cada pila; sin ella, su tope }
 function excavation(items, options) {
   const { ring, strip, extra } = options, total = !(strip > 0);
   // Cabezote y fuste sobre el mismo eje forman una sola pila.
@@ -51,7 +51,7 @@ function excavation(items, options) {
   const result = piles.map(p => {
     const main = p.parts.reduce((a, b) => b.top - b.bottom > a.top - a.bottom ? b : a);
     const cap = caps.find(c => covers(c.mesh, main.x, main.y) && c.mesh.min[2] < Math.max(...p.parts.map(q => q.top)) + 0.05 && c.mesh.max[2] > Math.min(...p.parts.map(q => q.bottom)));
-    const zero = options.zero ?? Math.max(...p.parts.map(q => q.top)), top = Math.min(zero, Math.max(...p.parts.map(q => q.top)));
+    const start = Math.max(...p.parts.map(q => q.top)), zero = options.zero?.(start, main.x, main.y) ?? start, top = Math.min(zero, start);
     let bottom = Math.min(...p.parts.map(q => q.bottom));
     // El fuste llega hasta donde empieza la campana, se crucen un poco o quede una separación pequeña en el modelo.
     if (p.bells.length) bottom = Math.max(...p.bells.map(b => b.mesh.max[2]));
@@ -78,7 +78,7 @@ function excavation(items, options) {
     const deepest = Math.min(bottom, ...p.parts.map(q => q.mesh.min[2]), ...p.bells.map(b => b.mesh.min[2]));
     // Criterio de presupuesto: pila y dado se cuentan completos; el cruce solo se informa.
     const capHeight = cap ? Math.max(0, Math.min(top, cap.mesh.max[2]) - cap.mesh.min[2]) : 0;
-    return { refs: [...p.parts.map(q => q.ref), ...p.bells.map(b => b.ref)], main: main.ref, at: main, d: main.d, zero, depth: zero - deepest, strips, inCap: circle(main.d + 2 * ring) * capHeight,
+    return { refs: [...p.parts.map(q => q.ref), ...p.bells.map(b => b.ref)], main: main.ref, at: main, d: main.d, start, zero, depth: zero - deepest, strips, inCap: circle(main.d + 2 * ring) * capHeight,
       volume: strips.reduce((t, s) => t + s.volume, 0) };
   });
 
@@ -86,7 +86,7 @@ function excavation(items, options) {
   // Campanas que no quedaron bajo ninguna pila: también van, netas y en su profundidad, medida desde el tope de la pila más cercana.
   for (const l of loose) {
     const volume = l.own || l.net || 0, away = p => { const s = shaftShape(l.mesh), q = p.at; return Math.hypot(q.x - s.x, q.y - s.y); };
-    const zero = options.zero ?? (l.mesh && [...result].sort((a, b) => away(a) - away(b))[0]?.zero);
+    const zero = l.mesh && [...result].sort((a, b) => away(a) - away(b))[0]?.zero;
     if (l.mesh && zero !== undefined) result.push({ refs: [l.ref], main: l.ref, loose: true, zero, depth: zero - l.mesh.min[2], strips: sliceBell(l.mesh, volume, l.mesh.max[2], zero, strip, total), inCap: 0, volume, at: shaftShape(l.mesh) });
     else simple.push({ ref: l.ref, kind: "campana", element: volume, volume });
   }

@@ -154,17 +154,25 @@ function shaftOf(m) {
   return { length, volume: sum * cell };
 }
 
-// Largo de una viga: su extensión a lo largo de las caras laterales mayores.
-function beamLength(m) {
+// Dirección de las caras laterales mayores, en planta.
+const sideAxis = m => m.axis === undefined ? m.axis = findAxis(m) : m.axis;
+function findAxis(m) {
   let best = 0, axis = null; const sides = new Map();
   for (let i = 0; i < m.n; i++) if (Math.abs(m.normals[i * 3 + 2]) < 0.3) {
     const angle = Math.round(((Math.atan2(m.normals[i * 3 + 1], m.normals[i * 3]) + 2 * Math.PI) % Math.PI) * 180 / Math.PI) % 180, s = sides.get(angle) || { area: 0, i };
     s.area += m.areas[i]; sides.set(angle, s);
     if (s.area > best) { best = s.area; axis = [-m.normals[s.i * 3 + 1], m.normals[s.i * 3]]; }
   }
+  const l = axis && Math.hypot(...axis);
+  return l ? axis.map(v => v / l) : null;
+}
+
+// Largo de una viga: su extensión a lo largo de esas caras.
+function beamLength(m) {
+  const axis = sideAxis(m);
   if (!axis) return undefined;
-  const l = Math.hypot(...axis); let lo = Infinity, hi = -Infinity;
-  for (let i = 0; i < m.t.length; i += 3) { const d = (m.t[i] * axis[0] + m.t[i + 1] * axis[1]) / l; if (d < lo) lo = d; if (d > hi) hi = d; }
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < m.t.length; i += 3) { const d = m.t[i] * axis[0] + m.t[i + 1] * axis[1]; if (d < lo) lo = d; if (d > hi) hi = d; }
   return hi - lo;
 }
 
@@ -277,13 +285,32 @@ function approximate(e) {
   return { faces: e.kind === "vigacim" ? [sides] : [sides, gross("Fondo", width * e.length)] };
 }
 
-// items: [{ kind, declared (tiene volumen en el IFC), mesh, contactOnly }]. Devuelve, en el mismo orden, { own, net, area, faces, hulled } o undefined, y los cruces.
+// Malla con la que se puede medir: la del IFC o, si viene defectuosa y la forma es regular, el sólido que la envuelve.
+function usable(mesh, kind, quickhull) {
+  if (!mesh || !PRIORITY.includes(kind)) return null;
+  return (mesh.ok ??= healthy(mesh)) ? mesh : REGULAR.has(kind) ? mesh.hull ??= hullMesh(mesh, quickhull) : null;
+}
+
+// Triángulos de la malla que quedan dentro o fuera de unos tramos de altura, partidos exactamente en sus bordes.
+function slice(m, ranges, within) {
+  let list = Array.from({ length: m.n }, (_, i) => [0, 3, 6].map(k => [m.t[i * 9 + k], m.t[i * 9 + k + 1], m.t[i * 9 + k + 2]]));
+  for (const z of ranges.flat()) list = list.flatMap(tri => {
+    const up = tri.filter(p => p[2] > z + 1e-6).length, down = tri.filter(p => p[2] < z - 1e-6).length;
+    if (!up || !down) return [tri];
+    return [1, -1].flatMap(side => {
+      const poly = tri.flatMap((p, i) => { const q = tri[(i + 1) % 3], a = (p[2] - z) * side, b = (q[2] - z) * side; return [...(a >= 0 ? [p] : []), ...(a * b < 0 ? [p.map((v, k) => v + (q[k] - v) * a / (a - b))] : [])]; });
+      return poly.slice(2).map((p, i) => [poly[0], poly[i + 1], p]);
+    });
+  });
+  const inside = tri => { const z = (tri[0][2] + tri[1][2] + tri[2][2]) / 3; return ranges.some(([lo, hi]) => z > lo && z < hi); };
+  return makeMesh(Float64Array.from(list.filter(t => inside(t) === within).flat(2)));
+}
+
+// items: [{ kind, declared (tiene volumen en el IFC), mesh, contactOnly, cuts (tramos de altura que pasan a otro grupo) }]. Devuelve, en el mismo orden, { own, net, area, faces, hulled } o undefined, y los cruces.
 async function analyse(items, quickhull, progress = async () => {}) {
   const work = items.map((it, index) => {
-    if (!it.mesh || !PRIORITY.includes(it.kind)) return null;
-    const ok = it.mesh.ok ??= healthy(it.mesh);
-    const mesh = ok ? it.mesh : REGULAR.has(it.kind) ? it.mesh.hull ??= hullMesh(it.mesh, quickhull) : null;
-    return mesh && { ...it, index, mesh, hulled: !ok, rank: PRIORITY.indexOf(it.kind) };
+    const mesh = usable(it.mesh, it.kind, quickhull);
+    return mesh && { ...it, index, mesh, hulled: mesh !== it.mesh, rank: PRIORITY.indexOf(it.kind) };
   }).filter(Boolean).sort((a, b) => a.mesh.min[0] - b.mesh.min[0]);
   const neighbours = new Map(work.map(w => [w, []]));
   for (let i = 0; i < work.length; i++) for (let j = i + 1; j < work.length && work[j].mesh.min[0] < work[i].mesh.max[0] + TOUCH; j++)
@@ -296,11 +323,13 @@ async function analyse(items, quickhull, progress = async () => {}) {
     if (a.contactOnly) continue;
     const around = neighbours.get(a), crossing = around.filter(b => !b.contactOnly && near(a.mesh, b.mesh, -0.002));
     const keeps = b => b.declared || b.rank < a.rank || (b.rank === a.rank && b.index < a.index);
+    const parts = (a.cuts || []).map(() => 0);
     let removed = 0, measured = 0; const each = crossing.map(() => 0);
     const cell = rays(a.mesh, 4000, (x, y) => {
       const own = spans(a.mesh, x, y);
       if (!own?.length) return;
       for (let i = 0; i < own.length; i += 2) measured += own[i + 1] - own[i];
+      a.cuts?.forEach(([lo, hi], k) => { for (let i = 0; i < own.length; i += 2) parts[k] += Math.max(0, Math.min(own[i + 1], hi) - Math.max(own[i], lo)); });
       const lists = crossing.map(b => spans(b.mesh, x, y) || NONE), taken = lists.filter((l, i) => l.length && keeps(crossing[i]));
       lists.forEach((l, i) => { if (l.length) each[i] += common(own, [l]); });
       if (taken.length) removed += common(own, taken);
@@ -313,11 +342,13 @@ async function analyse(items, quickhull, progress = async () => {}) {
       if (!old || cell < old.cell) pairs.set(id, { cell, volume: each[i] * cell, a, b });
     });
     const round = a.kind === "pila" && !a.hulled ? facet(a.mesh) : 1, shaft = a.kind === "campana" || (a.kind === "pila" && !isStraight(a.mesh)) ? shaftOf(a.mesh) : undefined;
+    const faces = m => formwork(m, a.kind, around.map(b => b.mesh), a.kind === "losa" || a.kind === "losacim" ? 0.15 : 0.1);
     results[a.index] = {
       own: own * round, net: Math.max(0, own - removed * cell) * round, round, hulled: a.hulled, area: faceArea(a.mesh, a.kind), shaft: shaft && { ...shaft, volume: shaft.volume * round },
       block: a.kind === "dado" ? outer(a.mesh, quickhull).volume : undefined,
       length: /^vig/.test(a.kind) ? beamLength(a.mesh) : a.kind === "pila" || a.kind === "columna" ? a.mesh.max[2] - a.mesh.min[2] : undefined,
-      faces: a.kind === "dado" ? outerFaces(a.mesh, quickhull) : FORMWORK[a.kind] ? formwork(a.mesh, a.kind, around.map(b => b.mesh), a.kind === "losa" || a.kind === "losacim" ? 0.15 : 0.1) : undefined
+      faces: a.kind === "dado" ? outerFaces(a.mesh, quickhull) : FORMWORK[a.kind] ? faces(a.mesh) : undefined,
+      cut: a.cuts?.length ? { faces: faces(slice(a.mesh, a.cuts, false)), parts: a.cuts.map((c, k) => ({ volume: parts[k] * cell * own / measured, height: c[1] - c[0], faces: faces(slice(a.mesh, [c], true)) })) } : undefined
     };
   }
   // Solo es doble conteo si los dos volúmenes vienen del IFC: los calculados ya están descontados.
@@ -386,4 +417,4 @@ function readIfc(api, bytes, wanted, into, materials = new Map(), codes = {}, ty
   } finally { api.CloseModel(id); }
 }
 
-if (typeof module !== "undefined") module.exports = { facet, shaftShape, spans, rays, isStraight, shaftOf, onFoundation, approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };
+if (typeof module !== "undefined") module.exports = { common, near, sideAxis, slice, usable, NONE, beamLength, facet, shaftShape, spans, rays, isStraight, shaftOf, onFoundation, approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };

@@ -18,6 +18,7 @@ const KINDS = {
   viga:      { group: "3. Elementos horizontales", name: "Vigas", measures: "LV" },
   vigueta:   { group: "3. Elementos horizontales", name: "Viguetas", measures: "LV" },
   losa:      { group: "3. Elementos horizontales", name: "Losas", measures: "AV" },
+  nudo:      { group: "3. Elementos horizontales", name: "Nudos de columna", measures: "V", derived: true },
   escalera:  { group: "4. Escaleras y rampas", name: "Escaleras y rampas", measures: "V" },
   refuerzo:  { group: "5. Acero de refuerzo", name: "Acero de refuerzo", measures: "W", noTotal: true },
   otro:      { group: "6. Por clasificar", name: "Por clasificar", measures: "V", noTotal: true }
@@ -116,6 +117,14 @@ function applyGeometry(e, geo, k) {
   e.built = geo.built;
   e.faces = geo.faces;
   e.form = geo.faces?.reduce((t, f) => t + f.free, 0);
+  // Presupuesto: la columna llega hasta debajo de la viga más profunda; lo de más arriba se carga al entrepiso.
+  if (geo.trim) {
+    e.trimmed = geo.trim.parts.map(p => ({ ...p, volume: Math.min(p.volume, e.volume || 0) }));
+    e.volume -= e.trimmed.reduce((t, p) => t + p.volume, 0);
+    if (e.length > 0) e.length = Math.max(0, e.length - geo.trim.parts.reduce((t, p) => t + p.height, 0));
+    e.faces = geo.trim.faces;
+    e.form = e.faces.reduce((t, f) => t + f.free, 0);
+  }
   e.rough = geo.rough;
   e.hulled = geo.hulled;
 }
@@ -218,6 +227,13 @@ function totals(elements) {
   return { count: own.length, volume: sum("volume"), form: sum("form"), rough: own.some(e => e.rough), computed: own.some(e => e.computed), areaComputed: own.some(e => e.areaComputed), length: single ? sum("length") : undefined, area: single ? sum("area") : undefined, weight: single ? sum("weight") : undefined };
 }
 
+// Parte de una columna que queda dentro del entrepiso, como elemento propio del piso de esa losa.
+function jointElement(column, part, index, joint, material) {
+  const { modelId, model, id, ifcId } = column, type = `Nudo de ${column.type}`;
+  return { modelId, model, id, ifcId, key: `${column.key}|nudo${index}`, cls: "NUDO", type, typeKey: `NUDO|${type}`, name: type, kind: "nudo", floor: joint.floor, column, joint, volume: part.volume, volumeSource: "Parte de la columna dentro del entrepiso", computed: true,
+    faces: part.faces, form: part.faces.reduce((t, f) => t + f.free, 0), ...material };
+}
+
 const contrast = e => e.measured ?? e.calculated;
 
 function alerts(elements, overlaps = [], noGeometry = []) {
@@ -261,4 +277,4 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   return out;
 }
 
-if (typeof module !== "undefined") module.exports = { isStair, floorLevels, strengthOf, materialOf, contrast, classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };
+if (typeof module !== "undefined") module.exports = { jointElement, isStair, floorLevels, strengthOf, materialOf, contrast, classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };
