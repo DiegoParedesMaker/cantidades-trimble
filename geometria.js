@@ -1,0 +1,210 @@
+"use strict";
+// Volumen, área y formaleta a partir de la geometría del IFC. Coordenadas en metros con Z hacia arriba.
+// Todo se apoya en rayos verticales: en cada (x, y) se obtienen los tramos de Z que ocupa un elemento.
+
+// Caras que llevan formaleta: L laterales, B fondo. Sin ella: pilas y campanas (vaciadas contra el terreno).
+const FORMWORK = { columna: "L", muro: "L", viga: "LB", vigueta: "LB", losa: "LB", escalera: "LB", vigacim: "L", dado: "L", zapata: "L", losacim: "L" };
+// Cuando dos elementos se cruzan y falta el volumen de alguno, el primero de esta lista conserva el concreto.
+const PRIORITY = ["pila", "campana", "columna", "muro", "zapata", "dado", "vigacim", "viga", "vigueta", "losacim", "losa", "escalera"];
+// Elementos de forma regular: si su malla viene defectuosa, sirve el sólido convexo que los envuelve.
+const REGULAR = new Set(["pila", "columna", "dado", "zapata", "vigacim", "viga", "vigueta"]);
+const TOUCH = 0.01;                        // separación máxima, en metros, para considerar que dos caras se tocan
+
+// t: 9 números por triángulo
+function makeMesh(t) {
+  const n = t.length / 9, min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < t.length; i++) { const k = i % 3; if (t[i] < min[k]) min[k] = t[i]; if (t[i] > max[k]) max[k] = t[i]; }
+  const mesh = { t, n, min, max, normals: new Float64Array(n * 3), areas: new Float64Array(n) };
+  let volume = 0, total = 0, flat = 0; const sum = [0, 0, 0];
+  for (let i = 0; i < n; i++) {
+    const o = i * 9, a = [0, 1, 2].map(k => t[o + 3 + k] - t[o + k]), b = [0, 1, 2].map(k => t[o + 6 + k] - t[o + k]);
+    const c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], l = Math.hypot(...c);
+    mesh.areas[i] = l / 2; total += l / 2; flat += Math.abs(c[2]) / 4;
+    for (let k = 0; k < 3; k++) { mesh.normals[i * 3 + k] = l ? c[k] / l : 0; sum[k] += c[k] / 2; volume += (t[o + k] - min[k]) * c[k] / 6; }
+  }
+  if (volume < 0) { volume = -volume; for (let i = 0; i < mesh.normals.length; i++) mesh.normals[i] *= -1; }
+  mesh.volume = volume;
+  mesh.flat = flat;                        // área aproximada en planta
+  mesh.open = Math.hypot(...sum) > 0.02 * total;
+  // Índice en planta para no recorrer todos los triángulos en cada rayo.
+  const dx = max[0] - min[0], dy = max[1] - min[1], side = Math.max(1, Math.min(64, Math.round(Math.sqrt(n / 4))));
+  mesh.nx = side; mesh.ny = side; mesh.sx = dx / side || 1; mesh.sy = dy / side || 1;
+  mesh.cells = Array.from({ length: side * side }, () => []);
+  const cell = (v, k, s) => Math.max(0, Math.min(side - 1, Math.floor((v - min[k]) / s)));
+  for (let i = 0; i < n; i++) {
+    if (Math.abs(mesh.normals[i * 3 + 2]) < 1e-6) continue;
+    const o = i * 9, xs = [t[o], t[o + 3], t[o + 6]], ys = [t[o + 1], t[o + 4], t[o + 7]];
+    for (let x = cell(Math.min(...xs), 0, mesh.sx); x <= cell(Math.max(...xs), 0, mesh.sx); x++)
+      for (let y = cell(Math.min(...ys), 1, mesh.sy); y <= cell(Math.max(...ys), 1, mesh.sy); y++) mesh.cells[y * side + x].push(i);
+  }
+  return mesh;
+}
+
+const NONE = [];
+// Tramos [z0, z1, z0, z1…] ocupados en (x, y); null si el rayo delata una malla abierta.
+function spans(m, x, y) {
+  if (x < m.min[0] || x > m.max[0] || y < m.min[1] || y > m.max[1]) return NONE;
+  const cx = Math.min(m.nx - 1, Math.floor((x - m.min[0]) / m.sx)), cy = Math.min(m.ny - 1, Math.floor((y - m.min[1]) / m.sy)), t = m.t, hits = [];
+  for (const i of m.cells[cy * m.nx + cx]) {
+    const o = i * 9, ax = t[o] - x, ay = t[o + 1] - y, bx = t[o + 3] - x, by = t[o + 4] - y, cx2 = t[o + 6] - x, cy2 = t[o + 7] - y;
+    const u = bx * cy2 - by * cx2, v = cx2 * ay - cy2 * ax, w = ax * by - ay * bx;
+    if (!((u >= 0 && v >= 0 && w >= 0) || (u <= 0 && v <= 0 && w <= 0))) continue;
+    const d = u + v + w;
+    if (d) hits.push([(u * t[o + 2] + v * t[o + 5] + w * t[o + 8]) / d, m.normals[i * 3 + 2] < 0 ? 1 : -1]);
+  }
+  if (!hits.length) return NONE;
+  hits.sort((a, b) => a[0] - b[0]);
+  const out = []; let wind = 0;
+  for (const [z, s] of hits) { const before = wind; wind += s; if (!before) out.push(z); else if (!wind) out.push(z); }
+  return wind || out.length % 2 ? null : out;
+}
+
+const inside = (m, x, y, z) => z > m.min[2] && z < m.max[2] && (s => { if (s) for (let i = 0; i < s.length; i += 2) if (z > s[i] && z < s[i + 1]) return true; return false; })(spans(m, x, y));
+
+// Rayos repartidos en la planta de la malla. El pequeño corrimiento evita caer justo sobre las aristas.
+function rays(m, count, visit) {
+  const dx = m.max[0] - m.min[0], dy = m.max[1] - m.min[1], total = Math.min(60000, count * Math.max(1, dx * dy / Math.max(m.flat, 1e-9)));
+  const step = Math.sqrt(dx * dy / total), nx = Math.max(1, Math.ceil(dx / step)), ny = Math.max(1, Math.ceil(dy / step));
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) visit(m.min[0] + (i + 0.5003) * dx / nx, m.min[1] + (j + 0.4996) * dy / ny);
+  return dx * dy / (nx * ny);
+}
+
+const healthy = m => {
+  if (m.open || !(m.volume > 1e-6)) return false;
+  let hit = 0, broken = 0;
+  rays(m, 300, (x, y) => { const s = spans(m, x, y); if (s === null) broken++; else if (s.length) hit++; });
+  return hit > 0 && broken <= 0.02 * (hit + broken);
+};
+
+function hullMesh(m, quickhull) {
+  const seen = new Set(), points = [];
+  for (let i = 0; i < m.t.length; i += 3) {
+    const p = [m.t[i], m.t[i + 1], m.t[i + 2]], id = p.map(v => Math.round(v * 1e4)).join();
+    if (!seen.has(id)) { seen.add(id); points.push(p); }
+  }
+  if (points.length < 4) return null;
+  try { return makeMesh(Float64Array.from(quickhull(points).flatMap(f => f.flatMap(i => points[i])))); } catch { return null; }
+}
+
+// Suma de tramos comunes entre a y la unión de varias listas b
+function common(a, lists) {
+  const b = lists.flatMap(l => { const p = []; for (let i = 0; i < l.length; i += 2) p.push([l[i], l[i + 1]]); return p; }).sort((p, q) => p[0] - q[0]);
+  let total = 0;
+  for (let i = 0; i < a.length; i += 2) {
+    let from = a[i];
+    for (const [z0, z1] of b) { const lo = Math.max(from, z0), hi = Math.min(a[i + 1], z1); if (hi > lo) { total += hi - lo; from = hi; } }
+  }
+  return total;
+}
+
+const near = (a, b, gap) => [0, 1, 2].every(k => a.min[k] < b.max[k] + gap && b.min[k] < a.max[k] + gap);
+
+function formwork(m, faces, neighbours, spacing) {
+  let area = 0;
+  const t = m.t;
+  for (let i = 0; i < m.n; i++) {
+    const nx = m.normals[i * 3], ny = m.normals[i * 3 + 1], nz = m.normals[i * 3 + 2];
+    if (nz > 0.7 || (nz < -0.7 && !faces.includes("B")) || !m.areas[i]) continue;
+    const o = i * 9, e1 = [0, 1, 2].map(k => t[o + 3 + k] - t[o + k]), e2 = [0, 1, 2].map(k => t[o + 6 + k] - t[o + k]);
+    const longest = Math.max(Math.hypot(...e1), Math.hypot(...e2), Math.hypot(...[0, 1, 2].map(k => e1[k] - e2[k])));
+    const k = Math.max(1, Math.min(120, Math.ceil(longest / spacing)));
+    let free = 0;
+    for (let a = 0; a < k; a++) for (let b = 0; b < k - a; b++) for (let up = 0; up < (a + b < k - 1 ? 2 : 1); up++) {
+      const u = (a + (up ? 0.6667 : 0.3334)) / k, v = (b + (up ? 0.6666 : 0.3332)) / k;
+      const x = t[o] + u * e1[0] + v * e2[0] + nx * TOUCH, y = t[o + 1] + u * e1[1] + v * e2[1] + ny * TOUCH, z = t[o + 2] + u * e1[2] + v * e2[2] + nz * TOUCH;
+      if (!neighbours.some(q => inside(q, x, y, z))) free++;
+    }
+    area += m.areas[i] * free / (k * k);
+  }
+  return area;
+}
+
+function faceArea(m, kind) {
+  if (kind !== "muro") { let up = 0; for (let i = 0; i < m.n; i++) if (m.normals[i * 3 + 2] > 0.7) up += m.areas[i]; return up; }
+  const sides = new Map();                 // muro: una cara, la mayor entre las direcciones verticales
+  for (let i = 0; i < m.n; i++) if (Math.abs(m.normals[i * 3 + 2]) < 0.3) {
+    const angle = Math.round(((Math.atan2(m.normals[i * 3 + 1], m.normals[i * 3]) + 2 * Math.PI) % Math.PI) * 36 / Math.PI) % 36;
+    sides.set(angle, (sides.get(angle) || 0) + m.areas[i] / 2);
+  }
+  return Math.max(0, ...sides.values());
+}
+
+// items: [{ kind, declared (tiene volumen en el IFC), mesh }]. Devuelve, en el mismo orden, { own, net, area, form, hulled } o undefined, y los cruces.
+async function analyse(items, quickhull, progress = async () => {}) {
+  const work = items.map((it, index) => {
+    if (!it.mesh || !PRIORITY.includes(it.kind)) return null;
+    const ok = it.mesh.ok ??= healthy(it.mesh);
+    const mesh = ok ? it.mesh : REGULAR.has(it.kind) ? it.mesh.hull ??= hullMesh(it.mesh, quickhull) : null;
+    return mesh && { ...it, index, mesh, hulled: !ok, rank: PRIORITY.indexOf(it.kind) };
+  }).filter(Boolean).sort((a, b) => a.mesh.min[0] - b.mesh.min[0]);
+  const neighbours = new Map(work.map(w => [w, []]));
+  for (let i = 0; i < work.length; i++) for (let j = i + 1; j < work.length && work[j].mesh.min[0] < work[i].mesh.max[0] + TOUCH; j++)
+    if (near(work[i].mesh, work[j].mesh, TOUCH)) { neighbours.get(work[i]).push(work[j]); neighbours.get(work[j]).push(work[i]); }
+
+  const results = new Array(items.length), pairs = new Map();
+  let done = 0;
+  for (const a of work) {
+    if (done++ % 10 === 0) await progress(done, work.length);
+    const around = neighbours.get(a), crossing = around.filter(b => near(a.mesh, b.mesh, -0.002));
+    const keeps = b => b.declared || b.rank < a.rank || (b.rank === a.rank && b.index < a.index);
+    let removed = 0, measured = 0; const each = crossing.map(() => 0);
+    const cell = rays(a.mesh, 4000, (x, y) => {
+      const own = spans(a.mesh, x, y);
+      if (!own?.length) return;
+      for (let i = 0; i < own.length; i += 2) measured += own[i + 1] - own[i];
+      const lists = crossing.map(b => spans(b.mesh, x, y) || NONE), taken = lists.filter((l, i) => l.length && keeps(crossing[i]));
+      lists.forEach((l, i) => { if (l.length) each[i] += common(own, [l]); });
+      if (taken.length) removed += common(own, taken);
+    });
+    measured *= cell;
+    // El volumen exacto de la malla, salvo que tenga cuerpos internos superpuestos.
+    const own = Math.abs(a.mesh.volume - measured) < 0.02 * measured ? a.mesh.volume : measured;
+    crossing.forEach((b, i) => {
+      const id = [Math.min(a.index, b.index), Math.max(a.index, b.index)].join(), old = pairs.get(id);
+      if (!old || cell < old.cell) pairs.set(id, { cell, volume: each[i] * cell, a, b });
+    });
+    const faces = FORMWORK[a.kind];
+    results[a.index] = {
+      own, net: Math.max(0, own - removed * cell), hulled: a.hulled, area: faceArea(a.mesh, a.kind),
+      form: faces ? formwork(a.mesh, faces, around.map(b => b.mesh), a.kind === "losa" || a.kind === "losacim" ? 0.15 : 0.1) : undefined
+    };
+  }
+  // Solo es doble conteo si los dos volúmenes vienen del IFC: los calculados ya están descontados.
+  const overlaps = [...pairs.values()].filter(p => p.a.declared && p.b.declared && !p.a.hulled && !p.b.hulled && p.volume > 0.005).map(p => ({ volume: p.volume, indexes: [p.a.index, p.b.index] }));
+  return { results, overlaps };
+}
+
+// GUID de IFC (22 caracteres) a su forma larga, para comparar los dos formatos que usa Trimble.
+function longGuid(id) {
+  const chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
+  if (!/^[0-3][0-9A-Za-z_$]{21}$/.test(id)) return String(id).toLowerCase();
+  const hex = [...id].reduce((n, c) => n * 64n + BigInt(chars.indexOf(c)), 0n).toString(16).padStart(32, "0");
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+}
+
+// Lee los sólidos del IFC con web-ifc. «wanted» es el conjunto de GUID que interesan.
+function readIfc(api, bytes, wanted, into) {
+  const id = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: false, CIRCLE_SEGMENTS: 64 });
+  if (id < 0) throw new Error("no se pudo abrir como IFC");
+  try {
+    api.StreamAllMeshes(id, flat => {
+      const guid = longGuid(api.GetLine(id, flat.expressID)?.GlobalId?.value ?? "");
+      if (!wanted.has(guid)) return;
+      const out = [];
+      for (let g = 0; g < flat.geometries.size(); g++) {
+        const placed = flat.geometries.get(g), f = placed.flatTransformation, geometry = api.GetGeometry(id, placed.geometryExpressID);
+        const v = api.GetVertexArray(geometry.GetVertexData(), geometry.GetVertexDataSize()), index = api.GetIndexArray(geometry.GetIndexData(), geometry.GetIndexDataSize());
+        const mirrored = f[0] * (f[5] * f[10] - f[6] * f[9]) - f[4] * (f[1] * f[10] - f[2] * f[9]) + f[8] * (f[1] * f[6] - f[2] * f[5]) < 0;
+        for (let i = 0; i < index.length; i += 3) for (const c of mirrored ? [0, 2, 1] : [0, 1, 2]) {
+          const p = index[i + c] * 6, x = v[p], y = v[p + 1], z = v[p + 2];
+          // web-ifc entrega Y hacia arriba
+          out.push(f[0] * x + f[4] * y + f[8] * z + f[12], -(f[2] * x + f[6] * y + f[10] * z + f[14]), f[1] * x + f[5] * y + f[9] * z + f[13]);
+        }
+        geometry.delete?.();
+      }
+      if (out.length) into.set(guid, makeMesh(Float64Array.from(out)));
+    });
+  } finally { api.CloseModel(id); }
+}
+
+if (typeof module !== "undefined") module.exports = { makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };

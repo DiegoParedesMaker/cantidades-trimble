@@ -27,9 +27,10 @@ tfoot td{font-weight:700;border-top:2px solid #0063a3}
 .name .open{flex:0 0 18px;color:#0063a3}
 td select{max-width:170px;font-size:12px;margin:3px 0 0 22px}
 .alert{border-left:4px solid #6a6e79;padding:6px 8px;margin:0 0 6px;background:#f7f7fa}.alert.alta{border-color:#ab1f26}.alert.media{border-color:#e49325}
+#geo{padding:6px 8px;background:#e8f1f8}#geo:empty{display:none}#geo.bad{background:#fdf3e0}
 .alert button{border:0;background:none;padding:0;color:#0063a3;text-decoration:underline;cursor:pointer}
 :focus-visible{outline:3px solid #fbad26;outline-offset:1px}
-table:not(.weight) :is(th,td):nth-child(6){display:none}
+table:not(.weight) :is(th,td):nth-child(7){display:none}
 #version{color:#585c65;font-size:11px}
 </style>
 </head>
@@ -47,23 +48,27 @@ table:not(.weight) :is(th,td):nth-child(6){display:none}
   <p>Pulsa un nombre para verlo en el modelo. Con Ctrl sumas varias filas.</p>
   <button class="b" id="reveal">Mostrar todo</button><button class="b" id="native">Ver selección en la Tabla de datos</button><button class="b" id="excel">Descargar Excel</button><button class="b" id="copy">Copiar tabla</button>
   <div class="scroll"><table>
-    <thead><tr><th scope="col">Concepto</th><th scope="col">Und</th><th scope="col">Long. m</th><th scope="col">Área m²</th><th scope="col">Vol. m³</th><th scope="col">Peso kg</th></tr></thead>
+    <thead><tr><th scope="col">Concepto</th><th scope="col">Und</th><th scope="col">Long. m</th><th scope="col">Área m²</th><th scope="col">Vol. m³</th><th scope="col">Formaleta m²</th><th scope="col">Peso kg</th></tr></thead>
     <tbody id="rows"></tbody><tfoot id="foot"></tfoot>
   </table></div>
+  <p id="geo" role="status"></p>
+  <p id="pick" hidden><label>Archivo IFC de estos modelos <input type="file" id="file" accept=".ifc" multiple></label></p>
+  <p>«≈» indica que incluye datos calculados con la geometría. Formaleta: caras laterales sin contacto con otro concreto; en vigas, losas y escaleras, también el fondo. No se cuenta en pilas ni campanas, ni en el fondo de las demás fundaciones.</p>
   <h2>Confiabilidad</h2>
   <p id="check"></p>
   <div id="alerts"></div>
-  <p>Esta revisión no detecta concreto contado dos veces donde se cruzan vigas, columnas y losas, ni elementos que nadie modeló. Tampoco incluye desperdicio.</p>
+  <p>Esta revisión no detecta elementos que nadie modeló ni incluye desperdicio.</p>
   <button class="b" id="diagnostic">Copiar diagnóstico</button>
 </div>
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=1"></script>
+<script src="calculo.js?v=2"></script>
+<script src="geometria.js?v=2"></script>
 <script>
 "use strict";
-// Subir a la vez aquí, en version.json y en «calculo.js?v=».
-const VERSION = "1";
+// Subir a la vez aquí, en version.json y en los «?v=» de calculo.js y geometria.js.
+const VERSION = "2";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -72,6 +77,7 @@ const attempt = async fn => { try { return await fn(); } catch { return undefine
 const fmt = (n, d = 2) => n === undefined ? "" : n.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
 
 let ws, project, raws = [], elements = [], selected = new Map(), open = new Set(), skipped = {}, samples = {}, turn = 0;
+let geos = new Map(), overlaps = [], noGeometry = [], meshes = new Map(), run = 0;
 const STORE = "cantidades.tipos";
 let overrides = {};
 try { overrides = JSON.parse(localStorage.getItem(STORE)) || {}; } catch { /* sin almacenamiento, las reclasificaciones duran la sesión */ }
@@ -147,6 +153,85 @@ async function readModel(model) {
   return list;
 }
 
+let tokenWaiters = [];
+async function getToken() {
+  const asked = new Promise((done, fail) => { tokenWaiters.push(done); setTimeout(() => fail(new Error("no se autorizó el acceso")), 60000); });
+  asked.catch(() => {});
+  let value = await ws.extension.requestPermission("accesstoken");
+  if (value === "pending") { geoSay("Autoriza el acceso cuando Trimble Connect lo pida: se usa para leer la geometría del IFC."); value = await asked; }
+  if (!/^[^.\s]+\.[^.\s]+\.[^.\s]+$/.test(value)) throw new Error("no se autorizó el acceso");
+  return value;
+}
+
+const geoSay = (text, bad) => { $("geo").textContent = text; $("geo").className = bad ? "bad" : ""; };
+const isIfc = bytes => new TextDecoder().decode(bytes.subarray(0, 200)).includes("ISO-10303-21");
+
+// El IFC original del modelo, con el permiso del usuario. La dirección de descarga va firmada: no lleva el acceso.
+async function downloadIfc(model) {
+  const token = await getToken(), headers = { Authorization: "Bearer " + token };
+  const get = async (url, options) => { const r = await fetch(url, options); if (!r.ok) throw new Error(`Trimble respondió ${r.status}`); return r; };
+  const region = (await (await get("https://app.connect.trimble.com/tc/api/2.0/regions", { headers })).json()).find(r => r.location === project?.location);
+  const base = new URL(region?.["tc-api"] || "");
+  if (base.protocol !== "https:" || !base.hostname.endsWith(".connect.trimble.com")) throw new Error("servidor de región inesperado");
+  const { url } = await (await get(`${base.origin}/tc/api/2.0/files/fs/${encodeURIComponent(model.id)}/downloadurl?versionId=${encodeURIComponent(model.versionId)}`, { headers })).json();
+  if (!/^https:/.test(url)) throw new Error("Trimble no entregó la descarga");
+  return new Uint8Array(await (await get(url)).arrayBuffer());
+}
+
+let engine;
+const CDN = "https://cdn.jsdelivr.net/npm/web-ifc@0.0.81/";
+async function loadEngine() {
+  if (engine) return engine;
+  geoSay("Cargando el lector de geometría…");
+  if (!window.WebIFC) await new Promise((done, fail) => document.head.append(el("script", { src: CDN + "web-ifc-api-iife.js", integrity: "sha384-kveyHS7k1MNyqwJKViJJYMRJO5Gcv2Pj8+Ia5Yd0scqLwHGcJA7lOr2uvNovWSbQ", crossOrigin: "anonymous", onload: done, onerror: () => fail(new Error("no se pudo cargar el lector de geometría")) })));
+  const api = new WebIFC.IfcAPI();
+  api.SetWasmPath(CDN, true);
+  await api.Init(undefined, true);
+  const { default: quickhull } = await import("./quickhull3d.js");
+  return engine = { api, quickhull };
+}
+
+// Abre los IFC, empareja por GUID con lo leído del visor y calcula.
+async function addGeometry(files) {
+  const { api } = await loadEngine(), wanted = new Set(raws.map(r => r.guid).filter(Boolean));
+  for (const { name, bytes } of files) {
+    geoSay(`Leyendo la geometría de ${name}…`);
+    await new Promise(done => setTimeout(done, 30));
+    if (!isIfc(bytes)) throw new Error(`${name} no es un IFC sin comprimir`);
+    readIfc(api, bytes, wanted, meshes);
+  }
+  if (!raws.some(r => meshes.has(r.guid))) throw new Error("el archivo no corresponde a los modelos calculados");
+  await analyseGeometry();
+}
+
+async function analyseGeometry() {
+  if (!meshes.size) return;
+  const mine = ++run, list = elements;
+  const { results, overlaps: found } = await analyse(list.map(e => ({ kind: e.kind, declared: e.declared > 0, mesh: meshes.get(e.guid) })), engine.quickhull, async (n, total) => {
+    geoSay(`Calculando volúmenes y formaleta: ${n} de ${total}…`);
+    await new Promise(done => setTimeout(done));
+    if (mine !== run) throw new Error("reemplazado");
+  });
+  if (mine !== run) return;
+  geos = new Map(list.map((e, i) => [e.key, results[i]]));
+  const pairs = found.map(o => ({ volume: o.volume, keys: o.indexes.map(i => list[i].key) }));
+  recalculate();
+  const byKey = new Map(elements.map(e => [e.key, e]));
+  overlaps = pairs.map(o => ({ volume: o.volume, pair: o.keys.map(k => byKey.get(k)) }));
+  noGeometry = elements.filter(e => !geos.get(e.key) && PRIORITY.includes(e.kind));
+  render();
+  $("pick").hidden = true;
+  geoSay(`Geometría leída en ${elements.length - noGeometry.length} de ${elements.length} elementos. Volumen calculado en ${elements.filter(e => e.computed).length} que no lo traían.`);
+}
+
+const geometryTask = async fn => {
+  try { await fn(); } catch (e) {
+    if (e.message === "reemplazado") return;
+    $("pick").hidden = false;
+    geoSay(`Falta la formaleta y el volumen calculado: ${e.message}. Elige aquí el archivo IFC desde tu computador; se lee en tu navegador y no se envía a ningún lado.`, true);
+  }
+};
+
 async function read() {
   const models = [...$("models").querySelectorAll("input:checked")].map(i => i.model);
   if (!models.length) throw new Error("Marca al menos un modelo.");
@@ -155,16 +240,28 @@ async function read() {
     skipped = {}; samples = {};
     const found = [];
     for (const m of models) found.push(...await readModel(m));
+    for (const [modelId, own] of Map.groupBy(found, r => r.modelId))
+      for (let i = 0; i < own.length; i += 500) {
+        const part = own.slice(i, i + 500), ids = await attempt(() => ws.viewer.convertToObjectIds(modelId, part.map(r => r.id)));
+        part.forEach((r, j) => { r.ifcId = ids?.[j] || ""; r.guid = r.ifcId && longGuid(r.ifcId); });
+      }
+    found.forEach(r => { r.key = `${r.modelId}|${r.id}`; });
+    run++; geos = new Map(); overlaps = []; noGeometry = []; meshes = new Map();
     raws = found;
     selected.clear(); open.clear();
     recalculate();
     $("result").hidden = false;
     say(`${elements.length} elementos leídos de ${models.length} modelo${models.length > 1 ? "s" : ""}.`);
+    geometryTask(async () => {
+      const files = [];
+      for (const m of models) { geoSay(`Descargando ${m.name} para leer su geometría…`); files.push({ name: m.name, bytes: await downloadIfc(m) }); }
+      await addGeometry(files);
+    });
   } finally { $("read").disabled = false; }
 }
 
 function recalculate() {
-  elements = raws.map(r => measure(r, overrides));
+  elements = raws.map(r => measure(r, overrides, geos.get(r.key)));
   raws.forEach((r, i) => { samples[elements[i].kind] ??= { clase: r.cls, producto: r.product, propiedades: r.properties }; });
   render();
 }
@@ -180,7 +277,8 @@ function split(list, by) {
   return [...Map.groupBy(list, BY[by])].sort((a, b) => order(a[0], b[0]));
 }
 
-const cells = t => [fmt(t.count, 0), fmt(t.length), fmt(t.area), fmt(t.volume), fmt(t.weight)].map(x => el("td", {}, x));
+const cells = t => [fmt(t.count, 0), fmt(t.length), approx(t.areaComputed, t.area), approx(t.computed, t.volume), fmt(t.form), fmt(t.weight)].map(x => el("td", {}, x));
+const approx = (computed, n) => (computed && n !== undefined ? "≈ " : "") + fmt(n);
 
 function rowsFor(list, path, level) {
   const view = VIEWS[$("view").value], by = view[level];
@@ -212,7 +310,9 @@ function mover(own) {
     for (const t of new Set(own.map(e => e.typeKey))) overrides[t] = s.value;
     try { localStorage.setItem(STORE, JSON.stringify(overrides)); } catch { /* dura la sesión */ }
     selected.clear();
+    overlaps = []; noGeometry = [];
     recalculate();
+    geometryTask(analyseGeometry);     // al cambiar de grupo cambian los descuentos y la formaleta
     say(`«${own[0].type}» quedó en ${KINDS[s.value].name}. Se recordará en este navegador.`);
   };
   return s;
@@ -225,12 +325,12 @@ function render(focus) {
   $("foot").replaceChildren(el("tr", {}, el("td", {}, "Total (sin acero ni «Por clasificar»)"), ...cells({ ...t, length: undefined, area: undefined, weight: undefined })));
   if (focus) [...$("rows").querySelectorAll("button.open")].find(b => b.dataset.id === focus)?.focus();
 
-  const both = elements.filter(e => e.declared > 0 && e.calculated > 0 && KINDS[e.kind].measures.includes("V"));
-  const a = both.reduce((s, e) => s + e.declared, 0), b = both.reduce((s, e) => s + e.calculated, 0);
+  const both = elements.filter(e => e.declared > 0 && contrast(e) > 0 && KINDS[e.kind].measures.includes("V"));
+  const a = both.reduce((s, e) => s + e.declared, 0), b = both.reduce((s, e) => s + contrast(e), 0);
   $("check").textContent = both.length
-    ? `En ${both.length} elementos se pudo comparar: el IFC declara ${fmt(a)} m³ y Trimble mide ${fmt(b)} m³ en la forma 3D (diferencia ${fmt(100 * (b - a) / a)} %).`
+    ? `En ${both.length} elementos se pudo comparar: el IFC declara ${fmt(a)} m³ y la forma 3D mide ${fmt(b)} m³ (diferencia ${fmt(100 * (b - a) / a)} %).`
     : "No hay dos volúmenes independientes para comparar, así que el total no tiene contraste.";
-  $("alerts").replaceChildren(...alerts(elements).map(x => {
+  $("alerts").replaceChildren(...alerts(elements, overlaps, noGeometry).map(x => {
     const see = el("button", { type: "button" }, "Ver en el modelo");
     see.onclick = () => guarded(() => choose(`alerta:${x.title}`, x.elements));
     return el("div", { className: `alert ${x.level}` }, el("strong", {}, `${x.title}: ${x.elements.length}. `), `${x.help} `, see);
@@ -278,12 +378,6 @@ async function loadExcel() {
 async function buildExcel() {
   await loadExcel();
   say("Preparando el Excel…");
-  const guids = new Map();
-  for (const [modelId, own] of Map.groupBy(elements, e => e.modelId))
-    for (let i = 0; i < own.length; i += 500) {
-      const part = own.slice(i, i + 500), ids = await attempt(() => ws.viewer.convertToObjectIds(modelId, part.map(e => e.id)));
-      part.forEach((e, j) => guids.set(e, ids?.[j] || ""));
-    }
   const book = new ExcelJS.Workbook(), bold = { bold: true }, fill = argb => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
   const sheet = (name, columns) => {
     const s = book.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] });
@@ -292,12 +386,25 @@ async function buildExcel() {
     return s;
   };
   const N = "#,##0.00", last = elements.length + 1, range = c => `Detalle!$${c}$2:$${c}$${last}`;
-  const memo = sheet("Memoria", [["Grupo", 26], ["Elemento", 24], ["Piso", 24], ["Und", 9, "#,##0"], ["Longitud m", 13, N], ["Área m²", 13, N], ["Volumen m³", 13, N], ["Peso kg", 13, N]]);
+  const memo = sheet("Memoria", [["Grupo", 26], ["Elemento", 24], ["Piso", 24], ["Und", 9, "#,##0"], ["Longitud m", 13, N], ["Área m²", 13, N], ["Volumen m³", 13, N], ["Formaleta m²", 13, N], ["Peso kg", 13, N]]);
   const matrix = sheet("Resumen por piso", [["Piso", 26], ...inTotal().map(m => [`${m.kind} m³`, 15, N]), ["Total m³", 14, N]]);
-  const detail = sheet("Detalle", [["Grupo", 24], ["Elemento", 22], ["Piso", 20], ["Tipo", 36], ["Nombre", 36], ["Material", 24], ["Longitud m", 12, N], ["Área m²", 12, N], ["Volumen m³", 12, "#,##0.000"], ["Peso kg", 12, N], ["Volumen medido por Trimble m³", 16, "#,##0.000"], ["Fuente del volumen", 34], ["Clase IFC", 18], ["Modelo", 34], ["GUID", 26]]);
+  const withForm = inTotal().filter(m => m.form !== undefined);
+  const formSheet = sheet("Formaleta por piso", [["Piso", 26], ...withForm.map(m => [`${m.kind} m²`, 15, N]), ["Total m²", 14, N]]);
+  const detail = sheet("Detalle", [["Grupo", 24], ["Elemento", 22], ["Piso", 20], ["Tipo", 36], ["Nombre", 36], ["Material", 24], ["Longitud m", 12, N], ["Área m²", 12, N], ["Volumen m³", 12, "#,##0.000"], ["Formaleta m²", 12, N], ["Peso kg", 12, N], ["Volumen de la forma 3D m³", 16, "#,##0.000"], ["Descontado por cruces m³", 14, "#,##0.000"], ["Fuente del volumen", 34], ["Clase IFC", 18], ["Modelo", 34], ["GUID", 26]]);
   for (const [, own] of split(elements, "kind")) for (const [, list] of split(own, "floor")) for (const e of list)
-    detail.addRow([BY.group(e), BY.kind(e), e.floor, e.type, e.name, e.material, e.length, e.area, e.volume, e.weight, e.calculated, e.volumeSource, e.cls, e.model, guids.get(e)]);
-  detail.autoFilter = { from: "A1", to: "O1" };
+    detail.addRow([BY.group(e), BY.kind(e), e.floor, e.type, e.name, e.material, e.length, e.area, e.volume, e.form, e.weight, contrast(e), e.discounted, e.volumeSource, e.cls, e.model, e.ifcId]);
+  detail.autoFilter = { from: "A1", to: "Q1" };
+
+  const matrixRows = (target, kinds, column, field) => {
+    const letter = n => target.getColumn(n).letter;
+    for (const [floor, own] of kinds.length ? split(elements, "floor") : []) {
+      const r = target.rowCount + 1;
+      const values = kinds.map(m => ({ formula: `SUMIFS(${range(column)},${range("B")},"${m.kind}",${range("C")},$A${r})`, result: own.filter(e => BY.kind(e) === m.kind).reduce((s, e) => s + (e[field] || 0), 0) }));
+      target.addRow([floor, ...values, { formula: `SUM(B${r}:${letter(kinds.length + 1)}${r})`, result: values.reduce((s, v) => s + v.result, 0) }]);
+    }
+    const rows = target.rowCount;
+    if (rows > 1) target.addRow(["Total", ...[...kinds, 0].map((_, i) => ({ formula: `SUM(${letter(i + 2)}2:${letter(i + 2)}${rows})`, result: target.getColumn(i + 2).values.slice(2).reduce((s, v) => s + (v?.result || 0), 0) }))]).font = bold;
+  };
 
   // Las hojas de resumen suman el detalle con fórmulas: si se corrige una fila, se actualizan.
   const subtotalRows = [];
@@ -306,27 +413,21 @@ async function buildExcel() {
     for (const f of m.floors) {
       const r = memo.rowCount + 1, where = `${range("B")},$B${r},${range("C")},$C${r}`;
       const sum = (c, v) => v === undefined ? null : { formula: `SUMIFS(${range(c)},${where})`, result: v };
-      memo.addRow([m.group, m.kind, f.floor, { formula: `COUNTIFS(${where})`, result: f.count }, sum("G", f.length), sum("H", f.area), sum("I", f.volume), sum("J", f.weight)]);
+      memo.addRow([m.group, m.kind, f.floor, { formula: `COUNTIFS(${where})`, result: f.count }, sum("G", f.length), sum("H", f.area), sum("I", f.volume), sum("J", f.form), sum("K", f.weight)]);
     }
     const end = memo.rowCount, sub = (c, v) => v === undefined ? null : { formula: `SUM(${c}${start}:${c}${end})`, result: v };
-    const row = memo.addRow([m.group, `Total ${m.kind}`, "", sub("D", m.count), sub("E", m.length), sub("F", m.area), sub("G", m.volume), sub("H", m.weight)]);
+    const row = memo.addRow([m.group, `Total ${m.kind}`, "", sub("D", m.count), sub("E", m.length), sub("F", m.area), sub("G", m.volume), sub("H", m.form), sub("I", m.weight)]);
     row.eachCell({ includeEmpty: true }, c => { c.font = bold; c.fill = fill("FFE8F1F8"); });
     if (inTotal().some(t => t.kind === m.kind)) subtotalRows.push(row.number);
   }
-  if (subtotalRows.length) memo.addRow(["", "Total sin acero ni «Por clasificar»", "", null, null, null, { formula: subtotalRows.map(r => `G${r}`).join("+"), result: totals(elements).volume }]).font = bold;
+  if (subtotalRows.length) memo.addRow(["", "Total sin acero ni «Por clasificar»", "", null, null, null, { formula: subtotalRows.map(r => `G${r}`).join("+"), result: totals(elements).volume }, { formula: subtotalRows.map(r => `H${r}`).join("+"), result: totals(elements).form }]).font = bold;
 
-  const kinds = inTotal(), letter = n => matrix.getColumn(n).letter;
-  for (const [floor, own] of split(elements, "floor")) {
-    const r = matrix.rowCount + 1;
-    const values = kinds.map((m, i) => ({ formula: `SUMIFS(${range("I")},${range("B")},"${m.kind}",${range("C")},$A${r})`, result: own.filter(e => BY.kind(e) === m.kind).reduce((s, e) => s + (e.volume || 0), 0) }));
-    matrix.addRow([floor, ...values, kinds.length ? { formula: `SUM(B${r}:${letter(kinds.length + 1)}${r})`, result: values.reduce((s, v) => s + v.result, 0) } : null]);
-  }
-  const rows = matrix.rowCount;
-  matrix.addRow(["Total", ...[...kinds, 0].map((_, i) => ({ formula: `SUM(${letter(i + 2)}2:${letter(i + 2)}${rows})`, result: matrix.getColumn(i + 2).values.slice(2).reduce((s, v) => s + (v?.result || 0), 0) }))]).font = bold;
+  matrixRows(matrix, inTotal(), "I", "volume");
+  matrixRows(formSheet, withForm, "J", "form");
 
   const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
-  for (const x of alerts(elements)) for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, guids.get(e)]);
-  warn.addRow(["nota", "Límites", "No se detecta concreto contado dos veces en los cruces de vigas, columnas y losas, ni elementos sin modelar. No incluye desperdicio."]);
+  for (const x of alerts(elements, overlaps, noGeometry)) for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, e.ifcId]);
+  warn.addRow(["nota", "Límites", "No se detectan elementos sin modelar. No incluye desperdicio. Formaleta: caras laterales sin contacto con otro concreto; en vigas, losas y escaleras también el fondo; no se cuenta en pilas ni campanas."]);
   const models = [...new Set(elements.map(e => e.model))].join(", ");
   warn.addRow(["nota", "Origen", `Proyecto ${project?.name || ""}. Modelos: ${models}. Generado el ${new Date().toLocaleString("es-CO")}.`]);
   return book.xlsx.writeBuffer();
@@ -343,6 +444,12 @@ async function copyText(text, done) {
 $("read").onclick = () => guarded(read);
 $("reload").onclick = () => guarded(async () => { if (ws) await listModels(); });
 $("view").onchange = () => { selected.clear(); open.clear(); render(); };
+$("file").onchange = ev => geometryTask(async () => {
+  const files = [];
+  for (const f of ev.target.files) files.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+  ev.target.value = "";
+  if (files.length) await addGeometry(files);
+});
 $("reveal").onclick = () => guarded(reveal);
 $("native").onclick = () => guarded(async () => {
   if (!selected.size) return say("Primero pulsa una fila de la tabla.", true);
@@ -355,20 +462,22 @@ $("excel").onclick = () => guarded(async () => {
   say("Excel listo. Si no se descargó, usa «Copiar tabla» y pégala en Excel.");
 });
 $("copy").onclick = () => guarded(() => copyText(
-  [["Grupo", "Elemento", "Piso", "Und", "Longitud m", "Área m²", "Volumen m³", "Peso kg"], ...memory().flatMap(m => [...m.floors, { ...m, floor: "TOTAL" }].map(f => [m.group, m.kind, f.floor, f.count, ...[f.length, f.area, f.volume, f.weight].map(n => n === undefined ? "" : n.toFixed(3).replace(".", ","))]))]
+  [["Grupo", "Elemento", "Piso", "Und", "Longitud m", "Área m²", "Volumen m³", "Formaleta m²", "Peso kg"], ...memory().flatMap(m => [...m.floors, { ...m, floor: "TOTAL" }].map(f => [m.group, m.kind, f.floor, f.count, ...[f.length, f.area, f.volume, f.form, f.weight].map(n => n === undefined ? "" : n.toFixed(3).replace(".", ","))]))]
     .map(r => r.join("\t")).join("\n"), "Tabla copiada. Pégala en Excel."));
 $("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
   version: VERSION, elementos: elements.length, omitidos: skipped,
   tipos: [...Map.groupBy(elements, e => `${e.kind} | ${e.typeKey}`)].map(([k, l]) => `${k}: ${l.length}`).slice(0, 150),
   pisos: split(elements, "floor").map(([f, l]) => `${f}: ${l.length}`),
   fuentes: [...Map.groupBy(elements, e => `${e.kind}: ${e.volumeSource}`)].map(([k, l]) => `${k} (${l.length})`),
-  alertas: alerts(elements).map(x => `${x.title}: ${x.elements.length}`), muestras: samples
+  geometria: $("geo").textContent, alertas: alerts(elements, overlaps, noGeometry).map(x => `${x.title}: ${x.elements.length}`), muestras: samples
 }, (k, v) => typeof v === "bigint" ? String(v) : v, 1), "Diagnóstico copiado. Pégalo en el chat con Claude."));
 
 guarded(async () => {
   if (!await checkVersion()) return;
   if (window.parent === window) return say("Abre esta página desde el visor 3D de Trimble Connect.", true);
-  ws = await TrimbleConnectWorkspace.connect(window.parent, () => {}, 30000);
+  ws = await TrimbleConnectWorkspace.connect(window.parent, (event, arg) => {
+    if (event === "extension.accessToken" && arg.data !== "pending") { tokenWaiters.forEach(done => done(arg.data)); tokenWaiters = []; }
+  }, 30000);
   project = await attempt(() => ws.project.getProject());
   await listModels();
 });

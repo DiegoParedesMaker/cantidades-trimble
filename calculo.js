@@ -92,10 +92,20 @@ function find(properties, what, { calculated = false, text = false } = {}) {
   return null;
 }
 
+// Lo que declara el IFC se respeta. Donde falta, manda la geometría ya descontada, antes que el volumen informativo de Trimble.
+function applyGeometry(e, geo, k) {
+  if (!geo.hulled) e.measured = geo.own;
+  if (k.measures.includes("V") && !(e.declared > 0) && geo.net > 0)
+    Object.assign(e, { volume: geo.net, volumeSource: geo.hulled ? "Calculado: forma envolvente, neto" : "Calculado: geometría 3D, neto", gross: false, fromGeometry: false, unitUnknown: false, computed: true, discounted: geo.own - geo.net });
+  if (k.measures.includes("A") && !(e.area > 0) && geo.area > 0) { e.area = geo.area; e.areaComputed = true; }
+  e.form = geo.form;
+  e.hulled = geo.hulled;
+}
+
 const size = box => box && ["x", "y", "z"].map(k => box.max[k] - box.min[k]);
 
 // raw: { modelId, model, id, cls, product, properties, box, floor }
-function measure(raw, overrides = {}) {
+function measure(raw, overrides = {}, geo) {
   const type = typeName(raw.product), cls = plain(raw.cls) || "SIN CLASE";
   const typeKey = `${cls}|${type}`;
   const kind = KINDS[overrides[typeKey]] ? overrides[typeKey] : classify(cls, `${raw.product?.name || ""} ${raw.product?.objectType || ""} ${raw.product?.description || ""}`);
@@ -114,6 +124,7 @@ function measure(raw, overrides = {}) {
     else if (k.standing && dims) { e.length = dims[2]; e.lengthFromBox = true; }
   }
   if (k.measures.includes("A")) e.area = find(raw.properties, kind === "muro" ? "wall" : "slab")?.value || undefined;
+  if (geo) applyGeometry(e, geo, k);
   if (k.measures.includes("W")) e.weight = find(raw.properties, "weight")?.value || undefined;
   return e;
 }
@@ -138,10 +149,12 @@ function floorOrder(elements) {
 function totals(elements) {
   const all = elements.every(e => KINDS[e.kind].noTotal), own = all ? elements : elements.filter(e => !KINDS[e.kind].noTotal);
   const single = new Set(own.map(e => e.kind)).size === 1, sum = f => own.some(e => e[f] !== undefined) ? own.reduce((t, e) => t + (e[f] || 0), 0) : undefined;
-  return { count: own.length, volume: sum("volume"), length: single ? sum("length") : undefined, area: single ? sum("area") : undefined, weight: single ? sum("weight") : undefined };
+  return { count: own.length, volume: sum("volume"), form: sum("form"), computed: own.some(e => e.computed), areaComputed: own.some(e => e.areaComputed), length: single ? sum("length") : undefined, area: single ? sum("area") : undefined, weight: single ? sum("weight") : undefined };
 }
 
-function alerts(elements) {
+const contrast = e => e.measured ?? e.calculated;
+
+function alerts(elements, overlaps = [], noGeometry = []) {
   const out = [], add = (level, title, help, list) => { if (list.length) out.push({ level, title, help, elements: list }); };
   const concrete = elements.filter(e => KINDS[e.kind].measures.includes("V"));
   const boxVolume = e => e.box ? size(e.box).reduce((a, b) => a * b, 1) : undefined;
@@ -151,11 +164,16 @@ function alerts(elements) {
     const id = [e.kind, ...["x", "y", "z"].flatMap(k => [e.box.min[k], e.box.max[k]].map(v => Math.round(v * 100)))].join();
     same.set(id, [...(same.get(id) || []), e]);
   }
-  add("alta", "Sin volumen", "No suman en el total. El IFC no trae volumen y Trimble tampoco lo calculó.", concrete.filter(e => e.volume === undefined));
+  add("alta", "Sin volumen", "No suman en el total. El IFC no trae volumen y no se pudo calcular con la geometría.", concrete.filter(e => e.volume === undefined));
   add("alta", "Volumen mayor que el espacio que ocupa el elemento", "Es imposible geométricamente: casi siempre es un problema de unidades al exportar.", concrete.filter(e => e.volume > boxVolume(e) * 1.02 + 0.001));
   add("alta", "Posibles duplicados", "Elementos de la misma clase que ocupan exactamente el mismo espacio. Se están sumando todos.", [...same.values()].filter(l => l.length > 1).flat());
   add("alta", "Por clasificar", "No se reconoció qué son y no suman en el total. Asígnales un grupo en la tabla.", elements.filter(e => e.kind === "otro"));
-  add("media", "El volumen del IFC no coincide con la geometría", "Difieren más de 2 % entre lo que declara el IFC y lo que Trimble mide en la forma 3D. Revisa vacíos, uniones o parámetros editados.", concrete.filter(e => e.declared > 0 && e.calculated > 0 && Math.abs(e.declared - e.calculated) > Math.max(0.02 * e.declared, 0.005)));
+  add("media", "El volumen del IFC no coincide con la geometría", "Difieren más de 2 % entre lo que declara el IFC y lo que se mide en la forma 3D. Revisa vacíos, uniones o parámetros editados.", concrete.filter(e => e.declared > 0 && contrast(e) > 0 && Math.abs(e.declared - contrast(e)) > Math.max(0.02 * e.declared, 0.005)));
+  const twice = overlaps.reduce((t, o) => t + o.volume, 0);
+  add("alta", "Concreto contado dos veces", `Estos elementos se cruzan y el IFC cuenta el cruce en los dos. Son unos ${twice.toFixed(2).replace(".", ",")} m³ que no se han descontado del total.`, [...new Set(overlaps.flatMap(o => o.pair))]);
+  add("media", "Volumen calculado con la geometría", "El IFC no lo traía. Se midió la forma 3D y se descontó lo que ya cuentan las pilas, columnas y demás elementos que la atraviesan.", concrete.filter(e => e.computed && !e.hulled));
+  add("media", "Volumen calculado con la forma envolvente", "La geometría del IFC viene abierta o defectuosa. Se tomó el sólido regular que la envuelve y se descontó lo que lo atraviesa. Conviene revisar uno a mano.", concrete.filter(e => e.computed && e.hulled));
+  add("media", "Sin geometría utilizable", "No tienen formaleta, y las caras de otros elementos que las tocan se cuentan como libres.", noGeometry);
   add("media", "Columnas o muros que atraviesan varios pisos", "Todo su volumen quedó en el piso de su base. Conviene partirlos por nivel al exportar.", elements.filter(e => (e.kind === "columna" || e.kind === "muro") && e.box && levels.filter(z => z > e.box.min.z + 1 && z < e.box.max.z - 1).length));
   add("media", NO_FLOOR, "El IFC no los relaciona con un nivel.", elements.filter(e => e.floor === NO_FLOOR));
   add("media", "Pila y campana en un solo elemento", "El nombre menciona las dos. El volumen completo quedó en «Campanas» y no se puede separar desde el IFC.", elements.filter(e => /\bPILA/.test(words(e.name + " " + e.type)) && /CAMPANA/.test(words(e.name + " " + e.type))));
@@ -166,4 +184,4 @@ function alerts(elements) {
   return out;
 }
 
-if (typeof module !== "undefined") module.exports = { classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };
+if (typeof module !== "undefined") module.exports = { contrast, classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };
