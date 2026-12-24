@@ -19,7 +19,7 @@ function planOf(m) {
   })();
 }
 
-// items: [{ kind, mesh, floor }]. Un nudo por cada entrepiso que toca una columna:
+// items: [{ kind, mesh, floor, loose (losa de la que solo se conoce la caja) }]. Un nudo por cada entrepiso que toca una columna:
 // { column, decks, top, soffit, lo, hi (tramo de la columna dentro del entrepiso), floor, core, faces: [{ beams, near, spill, off }], ring, sides }
 function joints(items) {
   const decks = items.map((it, index) => ({ ...it, index })).filter(i => i.mesh && isDeck(i.kind)), out = [];
@@ -32,14 +32,16 @@ function joints(items) {
       const zs = [];
       for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12; j++) { const s = spans(d.mesh, ...at((i / 12 - 0.5) * (p.a + 0.05), (j / 12 - 0.5) * (p.b + 0.05))) || NONE; if (s.length) zs.push(s[0], s.at(-1)); }
       return zs.length && { ...d, low: Math.min(...zs), high: Math.max(...zs) };
-    }).filter(Boolean).sort((a, b) => b.high - a.high);
+    }).filter(Boolean).sort((a, b) => b.high - a.high)
+      // De una losa sin forma exacta solo se conoce la caja: cuenta donde alguna viga confirma que llega hasta la columna.
+      .filter((d, _, all) => !d.loose || all.some(b => !b.loose && Math.abs(b.high - d.high) < FLOOR_GAP));
     const levels = [];
     for (const d of touching) { const l = levels.at(-1); if (l && l[0].high - d.high < FLOOR_GAP) l.push(d); else levels.push([d]); }
     for (const own of levels) {
       const level = own[0].high, slab = own.find(d => d.kind === "losa"), soffit = Math.min(...own.map(d => d.low));
       // El entrepiso donde nace la columna es el nudo de la columna de abajo. Una viga suelta a media altura no es entrepiso.
       if (level < bottom + Math.min(1.5, (top - bottom) / 2) || (!slab && Math.abs(level - top) > FLOOR_GAP)) continue;
-      const height = level - soffit, faces = [], beams = own.filter(d => d.kind !== "losa");
+      const height = level - soffit, faces = [], reached = [], beams = own.filter(d => d.kind !== "losa");
       for (const [dx, dy, half, wide] of [[1, 0, p.a / 2, p.b / 2], [-1, 0, p.a / 2, p.b / 2], [0, 1, p.b / 2, p.a / 2], [0, -1, p.b / 2, p.a / 2]]) {
         // Cada viga se asigna a las caras hacia las que corre.
         const mine = beams.filter(d => { const axis = sideAxis(d.mesh), n = [dx * p.ux - dy * p.uy, dx * p.uy + dy * p.ux]; return axis && Math.abs(axis[0] * n[0] + axis[1] * n[1]) > 0.71; });
@@ -52,14 +54,17 @@ function joints(items) {
           const v = common([soffit, Math.min(level, level - (s - REACH))], lists) * step * thin;
           if (s < REACH) { face.near += v; weight += v; shift += v * t; } else face.spill += v;
         }
+        if (face.near > 0.002) reached.push([dx, dy]);
         if (face.near > 0.002) faces.push({ ...face, beams: [...face.beams].map(d => d.index), off: Math.abs(shift / weight), width: 2 * wide });
       }
-      // Todo el entrepiso a menos de 60 cm de la columna. Lo que no es de las vigas que le llegan son las esquinas de losa.
+      // Todo el entrepiso a menos de 60 cm de la columna. Lo que no es de las vigas que le llegan es la loseta.
       let ring = 0; const cell = 0.025, sides = [0, 0, 0, 0], lines = [0, 0, 0, 0], nx = Math.ceil((p.a + 2 * REACH) / cell), ny = Math.ceil((p.b + 2 * REACH) / cell), cx = (p.a + 2 * REACH) / nx, cy = (p.b + 2 * REACH) / ny;
       for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
         const s = (i + 0.5003) * cx - p.a / 2 - REACH, t = (j + 0.4996) * cy - p.b / 2 - REACH;
         if (Math.abs(s) < p.a / 2 && Math.abs(t) < p.b / 2) continue;
-        const v = common([soffit, level], own.map(d => spans(d.mesh, ...at(s, t)) || NONE).filter(z => z.length));
+        // Con una losa sin forma exacta, la loseta existe entre las caras a las que llegan vigas.
+        const has = (dx, dy) => reached.some(r => r[0] === dx && r[1] === dy), solid = !slab?.loose || ((Math.abs(s) < p.a / 2 || has(Math.sign(s), 0)) && (Math.abs(t) < p.b / 2 || has(0, Math.sign(t))));
+        const v = common([soffit, level], own.filter(d => solid || !d.loose).map(d => spans(d.mesh, ...at(s, t)) || NONE).filter(z => z.length));
         ring += v * cx * cy;
         const k = Math.abs(t) < p.b / 2 ? (s > 0 ? 0 : 1) : Math.abs(s) < p.a / 2 ? (t > 0 ? 2 : 3) : -1;
         if (k >= 0) { lines[k]++; if (v > 0) sides[k]++; }

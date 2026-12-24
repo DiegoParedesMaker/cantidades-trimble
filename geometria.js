@@ -252,37 +252,118 @@ function prism(ring, z0, z1) {             // ring: contorno convexo, en sentido
 const boxMesh = b => prism([[b.min.x, b.min.y], [b.max.x, b.min.y], [b.max.x, b.max.y], [b.min.x, b.max.y]], b.min.z, b.max.z);
 const cylinder = b => prism(Array.from({ length: 64 }, (_, i) => [(b.min.x + b.max.x + (b.max.x - b.min.x) * Math.cos(i * Math.PI / 32)) / 2, (b.min.y + b.max.y + (b.max.y - b.min.y) * Math.sin(i * Math.PI / 32)) / 2]), b.min.z, b.max.z);
 
-// e: { kind, box, volume, length, thickness }. Devuelve { mesh, contactOnly } o { area, faces } con la fórmula, o {}.
+// e: { kind, box, volume, length, thickness, pair (dos lados de la sección), sizes (otras medidas), surface (área de toda la superficie), perimeter }.
+// Devuelve { rect, fill } si se conoce el rectángulo en planta, { mesh, contactOnly, area, faces } o {}.
 function approximate(e) {
   if (!e.box || !PRIORITY.includes(e.kind)) return {};
   const [dx, dy, dz] = ["x", "y", "z"].map(k => e.box.max[k] - e.box.min[k]), v = e.volume, fill = v > 0 ? v / (dx * dy * dz) : undefined;
   if (!(dx > 0 && dy > 0 && dz > 0)) return {};
+  const gross = (name, area) => ({ name, gross: area, free: area }), box = { rect: { a: 0, w: dx, d: dy }, fill };
+  // En un sólido de altura constante, lo que no es tapa ni fondo es perímetro por altura.
+  const around = e.surface > 0 && v > 0 ? e.surface - 2 * v / dz : undefined;
   const round = Math.abs(dx - dy) < 0.02 * dx;
   if (e.kind === "pila") return round ? { mesh: cylinder(e.box) } : {};
-  if (e.kind === "dado" || e.kind === "zapata") return { mesh: boxMesh(e.box) };
   if (e.kind === "losa" || e.kind === "losacim") {
     if (fill > 0.97) return { mesh: boxMesh(e.box) };
-    const area = v > 0 ? v / (e.thickness > 0 && e.thickness <= dz ? e.thickness : dz) : undefined;
-    return { mesh: boxMesh(e.box), contactOnly: true, area, faces: area && e.kind === "losa" ? [{ name: "Fondo", gross: area, free: area }] : undefined };
+    const thick = e.thickness > 0 && e.thickness <= dz ? e.thickness : dz, area = v > 0 ? v / thick : undefined;
+    const edge = e.surface > 0 && area ? Math.max(0, e.surface - 2 * area) : e.perimeter > 0 ? e.perimeter * thick : undefined;
+    const faces = [...(e.kind === "losa" ? [gross("Fondo", area)] : []), ...(edge ? [gross("Bordes", edge)] : [])];
+    // Si la losa tiene desniveles, su caja no dice dónde está el concreto.
+    return { mesh: thick > dz / 1.5 ? boxMesh(e.box) : undefined, contactOnly: true, area, faces: area && faces.length ? faces : undefined };
   }
   if (e.kind === "campana" || e.kind === "escalera" || !fill) return {};
+  const cap = e.kind === "dado" || e.kind === "zapata", standing = e.kind === "columna" || cap;
   if (e.kind === "columna" && round && Math.abs(fill - Math.PI / 4) < 0.03) return { mesh: cylinder(e.box) };
-  if (fill >= 0.8 && fill < 1.02) return { mesh: boxMesh(e.box) };
+  const matches = r => !(around > 0) || Math.abs(around / (2 * (r.w + r.d) * dz) - 1) < 0.05;
+  const known = [...(e.pair || []), ...(e.sizes || []), ...(!standing && e.length > 0 ? [v / (e.length * dz)] : [])].map(d => rectangles(dx, dy, d)
+    .map(rect => ({ rect, fill: v / (rect.w * rect.d * dz) })).filter(r => r.fill > 0.5 && r.fill < 1.03 && (!standing || !e.pair || e.pair.some(s => Math.abs(s - r.rect.w) < 0.03))).sort((a, b) => Math.abs(a.fill - 1) - Math.abs(b.fill - 1))[0]).filter(Boolean);
+  if (known.length) return known.find(r => r.fill > 0.9) || known.reduce((a, b) => b.fill > a.fill ? b : a);
+  if (cap) return around > 0 && !matches(box.rect) ? { mesh: boxMesh(e.box), contactOnly: true, faces: [gross("Perímetro exterior", around)] } : box;
   if (fill >= 1.02) return {};             // más volumen que caja: las unidades no son confiables
-  const gross = (name, area) => ({ name, gross: area, free: area });
+  if (fill >= 0.8 && (e.kind !== "columna" || matches(box.rect))) return box;
   if (e.kind === "columna" || e.kind === "muro") {
     // Rectángulo girado: lados w y d tales que su caja es dx × dy y su sección es v / dz
     const section = v / dz, sides = a => { const c = Math.cos(a), s = Math.sin(a), q = c * c - s * s; return [(dx * c - dy * s) / q, (dy * c - dx * s) / q]; };
     let lo = 0, hi = Math.PI / 4 - 1e-4;
     const product = a => { const [w, d] = sides(a); return w > 0 && d > 0 ? w * d : -1; };
-    if (product(hi) > section) return {};
-    for (let i = 0; i < 50; i++) { const mid = (lo + hi) / 2; if (product(mid) > section) lo = mid; else hi = mid; }
-    const [w, d] = sides(lo);
-    return w > 0 && d > 0 ? { faces: [gross("Dos caras de " + w.toFixed(2) + " m", 2 * w * dz), gross("Dos caras de " + d.toFixed(2) + " m", 2 * d * dz)] } : {};
+    if (product(hi) <= section) {
+      for (let i = 0; i < 50; i++) { const mid = (lo + hi) / 2; if (product(mid) > section) lo = mid; else hi = mid; }
+      const [w, d] = sides(lo), rect = { a: lo, w, d };
+      if (w > 0 && d > 0 && (e.kind === "muro" || matches(rect))) return { rect, fill: 1 };
+    }
+    return around > 0 && e.kind === "columna" ? { mesh: boxMesh(e.box), contactOnly: true, faces: [gross("Perímetro", around)] } : {};
   }
   if (!(e.length > 0)) return {};
   const width = v / (e.length * dz), sides = gross("Laterales", 2 * dz * e.length);
   return { faces: e.kind === "vigacim" ? [sides] : [sides, gross("Fondo", width * e.length)] };
+}
+
+// Rectángulos con un lado conocido d cuya caja en planta es dx × dy: { a: ángulo del lado w con X, entre 0° y 90° }
+function rectangles(dx, dy, d) {
+  const out = [], turn = Math.PI / 360, miss = a => dx * Math.sin(a) - dy * Math.cos(a) + d * Math.cos(2 * a);
+  if (!(d > 0.02)) return out;
+  if (Math.abs(dy - d) < 0.01) out.push({ a: 0, w: dx, d: dy });
+  if (Math.abs(dx - d) < 0.01) out.push({ a: Math.PI / 2, w: dy, d: dx });
+  for (let i = 1; i < 179; i++) {
+    let lo = i * turn, hi = (i + 1) * turn;
+    if (miss(lo) * miss(hi) > 0) continue;
+    for (let k = 0, up = miss(hi) > miss(lo); k < 40; k++) { const mid = (lo + hi) / 2; if (miss(mid) > 0 === up) hi = mid; else lo = mid; }
+    const c = Math.cos(lo), s = Math.sin(lo), w = c > s ? (dx - d * s) / c : (dy - d * c) / s;
+    if (w > 0.02) out.push({ a: lo, w, d });
+  }
+  return out;
+}
+
+const flipped = r => ({ ...r, a: Math.PI - r.a });
+const within = (r, x, y, gap) => { const c = Math.cos(r.a), s = Math.sin(r.a), u = (x - r.x) * c + (y - r.y) * s, v = (y - r.y) * c - (x - r.x) * s; return Math.abs(u) < r.w / 2 + gap && Math.abs(v) < r.d / 2 + gap; };
+
+// Formas de todos los elementos a partir de sus dimensiones. La caja de un rectángulo girado es la misma a un lado y al otro:
+// se elige el giro con el que vigas y muros terminan en sus apoyos, y lo demás sigue a lo que lo toca.
+function rebuild(items) {
+  const shapes = items.map(approximate), all = [];
+  shapes.forEach((s, i) => {
+    if (!s.rect) return;
+    const { min, max } = items[i].box, r = { ...s.rect, x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 };
+    const tilt = Math.min(r.a, Math.PI / 2 - r.a) * 180 / Math.PI, long = !["columna", "dado", "zapata"].includes(items[i].kind);
+    all.push({ s, r, long, tilt, open: tilt > 0.3, box: { min: [min.x, min.y, min.z], max: [max.x, max.y, max.z] } });
+  });
+  all.sort((a, b) => a.box.min[0] - b.box.min[0]);
+  const touching = new Map(all.map(a => [a, []]));
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length && all[j].box.min[0] < all[i].box.max[0] + 0.05; j++)
+    if (near(all[i].box, all[j].box, 0.05)) { touching.get(all[i]).push(all[j]); touching.get(all[j]).push(all[i]); }
+  const pending = all.filter(a => a.open), settle = (a, r) => { a.r = r; a.open = false; };
+  const tip = (r, k, out) => [r.x + k * (r.w / 2 + out) * Math.cos(r.a), r.y + k * (r.w / 2 + out) * Math.sin(r.a)];
+  const ends = (a, r) => [1, -1].filter(k => { const [x, y] = tip(r, k, 0.03); return touching.get(a).some(b => within(b.r, x, y, 0.03) || (b.open && within(flipped(b.r), x, y, 0.03))); }).length;
+  const chosen = pending.filter(a => a.long).map(a => [a, ends(a, a.r) - ends(a, flipped(a.r))]).filter(c => c[1]);
+  for (const [a, d] of chosen) settle(a, d > 0 ? a.r : flipped(a.r));
+  // Una columna: el giro con el que las vigas terminan justo en su cara.
+  const met = (a, r) => touching.get(a).filter(b => b.long && !b.open).flatMap(b => [1, -1].map(k => within(r, ...tip(b.r, k, 0.03), 0) && !within(r, ...tip(b.r, k, -0.03), 0))).filter(Boolean).length;
+  for (const a of pending) if (!a.long) { const d = met(a, a.r) - met(a, flipped(a.r)); if (d) settle(a, d > 0 ? a.r : flipped(a.r)); }
+  // Votos a favor del giro actual y en contra del contrario, comparando con la retícula de otros ya definidos (un eje y su perpendicular son lo mismo).
+  const apart = (r, q) => { const d = Math.abs(r.a - q.a) % (Math.PI / 2); return Math.min(d, Math.PI / 2 - d); };
+  const votes = (a, list) => list.reduce((t, b) => Math.abs(b.tilt - a.tilt) > 1.5 ? t : t + Math.sign(Math.round(1e3 * (apart(flipped(a.r), b.r) - apart(a.r, b.r)))), 0);
+  for (let more = true; more;) {
+    const next = pending.filter(a => a.open).map(a => [a, votes(a, touching.get(a).filter(b => !b.open))]).filter(c => c[1]);
+    for (const [a, d] of next) settle(a, d > 0 ? a.r : flipped(a.r));
+    more = next.length > 0;
+  }
+  const settled = pending.filter(a => !a.open);
+  for (const a of pending) if (a.open) settle(a, votes(a, settled) >= 0 ? a.r : flipped(a.r));
+  // Si casi todo lo que tiene la misma inclinación sigue una retícula, el resto se decidió mal por una coincidencia.
+  for (const a of pending) { const same = pending.filter(b => b !== a && Math.abs(b.tilt - a.tilt) <= 1.5); if (votes(a, same) < -0.6 * same.length) settle(a, flipped(a.r)); }
+  for (const { s, r, box } of all) {
+    const c = Math.cos(r.a), n = Math.sin(r.a), at = (u, v) => [r.x + u * r.w / 2 * c - v * r.d / 2 * n, r.y + u * r.w / 2 * n + v * r.d / 2 * c];
+    s.mesh = prism([at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)], box.min[2], box.max[2]);
+  }
+  // El fondo de una losa no lleva formaleta donde se apoya en vigas, columnas o muros.
+  const slabs = shapes.map((s, i) => ({ s, kind: items[i].kind })).filter(x => x.kind === "losa" && x.s.contactOnly && x.s.mesh);
+  shapes.forEach((b, i) => {
+    if (!b.mesh || b.contactOnly || !["viga", "vigueta", "columna", "muro"].includes(items[i].kind)) return;
+    const under = slabs.filter(({ s: { mesh: m } }) => [0, 1].every(k => (b.mesh.min[k] + b.mesh.max[k]) / 2 > m.min[k] && (b.mesh.min[k] + b.mesh.max[k]) / 2 < m.max[k]) && b.mesh.min[2] < m.min[2] - 0.02 && b.mesh.max[2] > m.min[2] - 0.03);
+    const sum = under.reduce((t, u) => t + u.s.area, 0);
+    for (const u of under) { const f = u.s.faces[0]; f.free = Math.max(0, f.free - b.mesh.flat * u.s.area / sum); }
+  });
+  return shapes;
 }
 
 // Malla con la que se puede medir: la del IFC o, si viene defectuosa y la forma es regular, el sólido que la envuelve.
@@ -352,8 +433,22 @@ async function analyse(items, quickhull, progress = async () => {}) {
     };
   }
   // Solo es doble conteo si los dos volúmenes vienen del IFC: los calculados ya están descontados.
-  const overlaps = [...pairs.values()].filter(p => p.a.declared && p.b.declared && !p.a.hulled && !p.b.hulled && p.volume > 0.005).map(p => ({ volume: p.volume, indexes: [p.a.index, p.b.index] }));
+  const DEEP = ["pila", "campana"], CAPS = ["dado", "zapata", "vigacim"], settled = (a, b) => DEEP.includes(a.kind) && CAPS.includes(b.kind);   // ver «embedded»
+  const overlaps = [...pairs.values()].filter(p => !settled(p.a, p.b) && !settled(p.b, p.a) && p.a.declared && p.b.declared && !p.a.hulled && !p.b.hulled && p.volume > 0.005).map(p => ({ volume: p.volume, indexes: [p.a.index, p.b.index] }));
   return { results, overlaps };
+}
+
+// Concreto de cada pila dentro de los dados, zapatas y vigas de fundación que la rodean: [{ pile, cap, volume, block (volumen exterior del dado) }]
+function embedded(items, quickhull) {
+  const at = kinds => items.map((it, index) => ({ kind: it.kind, index, mesh: usable(it.mesh, it.kind, quickhull) })).filter(i => i.mesh && kinds.includes(i.kind)), out = [], caps = at(["dado", "zapata", "vigacim"]);
+  for (const p of at(["pila", "campana"])) for (const c of caps) {
+    const block = outer(c.mesh, quickhull);
+    if (!near(p.mesh, block, -0.002)) continue;
+    let volume = 0;
+    const cell = rays(p.mesh, 2000, (x, y) => { volume += common(spans(p.mesh, x, y) || NONE, [spans(block, x, y) || NONE]); });
+    if (volume * cell > 0.005) out.push({ pile: p.index, cap: c.index, volume: volume * cell * (p.kind === "pila" ? facet(p.mesh) : 1), block: items[c.index].contactOnly ? undefined : block.volume });
+  }
+  return out;
 }
 
 // GUID de IFC (22 caracteres) a su forma larga, para comparar los dos formatos que usa Trimble.
@@ -417,4 +512,4 @@ function readIfc(api, bytes, wanted, into, materials = new Map(), codes = {}, ty
   } finally { api.CloseModel(id); }
 }
 
-if (typeof module !== "undefined") module.exports = { common, near, sideAxis, slice, usable, NONE, beamLength, facet, shaftShape, spans, rays, isStraight, shaftOf, onFoundation, approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };
+if (typeof module !== "undefined") module.exports = { embedded, common, near, sideAxis, slice, usable, NONE, beamLength, facet, shaftShape, spans, rays, isStraight, shaftOf, onFoundation, rebuild, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };
