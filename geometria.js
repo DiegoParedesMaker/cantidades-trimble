@@ -132,6 +132,14 @@ function shaftShape(m) {
   })();
 }
 
+// Revit a veces exporta el círculo como un polígono de pocos lados, con menos área que la real. Factor para corregir el volumen.
+function facet(m) {
+  let cap = 0;
+  for (let i = 0; i < m.n; i++) if (Math.abs(m.normals[i * 3 + 2]) > 0.98 && m.t[i * 9 + 2] > m.max[2] - 0.02) cap += m.areas[i];
+  const share = cap / (Math.PI * shaftShape(m).d ** 2 / 4);
+  return share > 0.89 && share < 0.99 ? 1 / share : 1;
+}
+
 // Campana que nunca ensancha: es un tramo de fuste.
 const isStraight = m => shaftShape(m).from === undefined;
 
@@ -301,8 +309,9 @@ async function analyse(items, quickhull, progress = async () => {}) {
       const id = [Math.min(a.index, b.index), Math.max(a.index, b.index)].join(), old = pairs.get(id);
       if (!old || cell < old.cell) pairs.set(id, { cell, volume: each[i] * cell, a, b });
     });
+    const round = a.kind === "pila" && !a.hulled ? facet(a.mesh) : 1, shaft = a.kind === "campana" || (a.kind === "pila" && !isStraight(a.mesh)) ? shaftOf(a.mesh) : undefined;
     results[a.index] = {
-      own, net: Math.max(0, own - removed * cell), hulled: a.hulled, area: faceArea(a.mesh, a.kind), shaft: a.kind === "campana" || (a.kind === "pila" && !isStraight(a.mesh)) ? shaftOf(a.mesh) : undefined,
+      own: own * round, net: Math.max(0, own - removed * cell) * round, round, hulled: a.hulled, area: faceArea(a.mesh, a.kind), shaft: shaft && { ...shaft, volume: shaft.volume * round },
       block: a.kind === "dado" ? outer(a.mesh, quickhull).volume : undefined,
       length: /^vig/.test(a.kind) ? beamLength(a.mesh) : a.kind === "pila" || a.kind === "columna" ? a.mesh.max[2] - a.mesh.min[2] : undefined,
       faces: a.kind === "dado" ? outerFaces(a.mesh, quickhull) : FORMWORK[a.kind] ? formwork(a.mesh, a.kind, around.map(b => b.mesh), a.kind === "losa" || a.kind === "losacim" ? 0.15 : 0.1) : undefined
@@ -374,4 +383,4 @@ function readIfc(api, bytes, wanted, into, materials = new Map(), codes = {}, ty
   } finally { api.CloseModel(id); }
 }
 
-if (typeof module !== "undefined") module.exports = { shaftShape, spans, rays, isStraight, shaftOf, foundationBeams, approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };
+if (typeof module !== "undefined") module.exports = { facet, shaftShape, spans, rays, isStraight, shaftOf, foundationBeams, approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };

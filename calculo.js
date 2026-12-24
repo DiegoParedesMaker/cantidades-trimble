@@ -43,6 +43,7 @@ function classify(cls, name) {
   if (c.startsWith("IFCFOOTING")) return has(/LOSA|PLACA|SLAB|RAFT/) ? "losacim" : has(/VIGA|BEAM/) ? "vigacim" : "zapata";
   if (has(/\bZAPATA/)) return "zapata";
   if (STAIR_CLASS.test(c) || (c.startsWith("IFCSLAB") && has(STAIR_SLAB))) return "escalera";
+  if (c.startsWith("IFCSLAB") && has(/\bVIGA/) && !has(/LOSA|PLACA/)) return foundation || has(/BASESLAB/) ? "vigacim" : "viga";   // viga modelada como suelo
   if (c.startsWith("IFCSLAB")) return foundation || has(/CONTRAPISO|BASESLAB/) ? "losacim" : "losa";
   if (c.startsWith("IFCCOLUMN")) return "columna";
   if (c.startsWith("IFCWALL")) return "muro";
@@ -105,7 +106,8 @@ function find(properties, what, { calculated = false, text = false } = {}) {
 
 // Lo que declara el IFC se respeta. Donde falta, manda la geometría ya descontada, antes que el volumen informativo de Trimble.
 function applyGeometry(e, geo, k) {
-  if (!geo.hulled && !geo.rough && geo.own) e.measured = geo.own;
+  if (!geo.hulled && !geo.rough && geo.own) e.measured = geo.own / (geo.round || 1);
+  e.rounded = geo.round > 1 && !(e.declared > 0) ? geo.net * (1 - 1 / geo.round) : 0;
   if (k.measures.includes("V") && !(e.declared > 0) && geo.net > 0)
     Object.assign(e, { volume: geo.net, volumeSource: geo.rough ? "Aproximado: dimensiones, neto" : geo.hulled ? "Calculado: forma envolvente, neto" : "Calculado: geometría 3D, neto", gross: false, fromGeometry: false, unitUnknown: false, computed: true, discounted: geo.own - geo.net });
   if (k.measures.includes("A") && !(e.area > 0) && geo.area > 0) { e.area = geo.area; e.areaComputed = true; }
@@ -240,6 +242,8 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   add("media", "Aproximado con las dimensiones", "No se leyó la geometría exacta. El área y la formaleta salen de la caja que ocupa el elemento, su volumen y su longitud. En elementos girados no se descuentan los contactos.", elements.filter(e => e.rough));
   add("media", "Volumen calculado con la geometría", "El IFC no lo traía. Se midió la forma 3D y se descontó lo que ya cuentan las pilas, columnas y demás elementos que la atraviesan.", concrete.filter(e => e.computed && !e.hulled && !e.rough));
   add("media", "Volumen calculado con la forma envolvente", "La geometría del IFC viene abierta o defectuosa. Se tomó el sólido regular que la envuelve y se descontó lo que lo atraviesa. Conviene revisar uno a mano.", concrete.filter(e => e.computed && e.hulled));
+  const rounded = concrete.filter(e => e.rounded > 0);
+  add("baja", "Pilas con el círculo simplificado", `El IFC trae el círculo como un polígono de pocos lados, con menos volumen que el real. Se corrigió con el diámetro: ${rounded.reduce((t, e) => t + e.rounded, 0).toFixed(2).replace(".", ",")} m³ más.`, rounded);
   add("media", "Sin geometría utilizable", "No tienen formaleta, y las caras de otros elementos que los tocan se cuentan como libres.", noGeometry);
   add("media", "Columnas o muros que atraviesan varios pisos", "Todo su volumen quedó en el piso de su base. Conviene partirlos por nivel al exportar.", elements.filter(e => (e.kind === "columna" || e.kind === "muro") && e.box && levels.filter(z => z > e.box.min.z + 1 && z < e.box.max.z - 1).length));
   add("media", NO_MATERIAL, "El IFC no les asocia material. Asígnales la resistencia en la tabla.", concrete.filter(e => e.material === NO_MATERIAL));

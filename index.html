@@ -62,6 +62,7 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
     <label>Medir las pilas <select id="xmode"><option value="strip">Por franjas</option><option value="total">Total</option></select></label>
     <label>Franja (m) <input type="number" id="xstrip" min="0.1" max="50" step="0.5" value="2"></label>
     <label>Anillo (cm) <input type="number" id="xring" min="0" max="100" step="1" value="10"></label>
+    <label>Nivel cero (cota m; vacío: tope de cada pila) <input type="number" id="xzero" min="-1000" max="6000" step="any"></label>
     <label>Desmoronamiento o taludes en dados, vigas y demás (%) <input type="number" id="xextra" min="0" max="300" step="1" value="0"></label>
   </div>
   <p id="xnote"></p>
@@ -94,14 +95,14 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=11"></script>
-<script src="geometria.js?v=11"></script>
-<script src="excavacion.js?v=11"></script>
-<script src="acero.js?v=11"></script>
+<script src="calculo.js?v=12"></script>
+<script src="geometria.js?v=12"></script>
+<script src="excavacion.js?v=12"></script>
+<script src="acero.js?v=12"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "11";
+const VERSION = "12";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -414,20 +415,22 @@ function faceRow(f) {
   return el("tr", { className: "face" }, first, ...["", "", "", "", fmt(f.free), ""].map(x => el("td", {}, x)));
 }
 
-const XFIELDS = ["xmode", "xstrip", "xring", "xextra"], xstore = () => `cantidades.excavacion.${project?.id || ""}`;
+const XFIELDS = ["xmode", "xstrip", "xring", "xzero", "xextra"], xstore = () => `cantidades.excavacion.${project?.id || ""}`;
 function digOptions() {
   const number = id => { const i = $(id), n = Number(i.value); return i.value !== "" && Number.isFinite(n) && n >= Number(i.min) && n <= Number(i.max) ? n : null; };
-  const strip = $("xmode").value === "total" ? 0 : number("xstrip"), ring = number("xring"), extra = number("xextra");
-  return strip === null || ring === null || extra === null ? null : { strip, ring: ring / 100, extra };
+  const strip = $("xmode").value === "total" ? 0 : number("xstrip"), ring = number("xring"), extra = number("xextra"), zero = $("xzero").value === "" ? undefined : number("xzero");
+  return zero === null || strip === null || ring === null || extra === null ? null : { strip, ring: ring / 100, extra, zero };
 }
 const dig = options => excavation(elements.map(e => ({ ref: e, kind: e.kind, mesh: solids.get(e.key), own: geos.get(e.key)?.own || 0, net: e.volume, block: geos.get(e.key)?.block })), options);
 
-const stripName = (s, options) => options.strip ? `De ${fmt(s.a, 1)} a ${fmt(s.b, 1)} m` : "Fuste completo";
-// Acumula por franja los tramos de una o varias pilas, sin separar por diámetro.
+const stripName = (s, options) => options.strip ? `De ${fmt(s.a, 1)} a ${fmt(s.b, 1)} m` : "Profundidad completa";
+// Acumula por franja el fuste, con anillo, y la parte de campana que cae en ella, neta.
 function stripTotals(piles, options) {
-  const groups = Map.groupBy(piles.flatMap(pile => pile.strips.map(s => ({ ...s, pile }))), s => s.a.toFixed(3));
+  const add = l => ({ count: new Set(l.map(s => s.pile)).size, element: l.reduce((t, s) => t + s.concrete, 0), volume: l.reduce((t, s) => t + s.volume, 0) });
+  const groups = Map.groupBy(piles.flatMap(pile => pile.strips.map(s => ({ ...s, pile }))), s => options.strip ? s.a.toFixed(3) : "");
   return [...groups.values()].sort((a, b) => a[0].a - b[0].a).map(l => ({
-    name: stripName(l[0], options), count: new Set(l.map(s => s.pile)).size, depth: l.reduce((t, s) => t + s.to - s.from, 0), element: l.reduce((t, s) => t + s.concrete, 0), volume: l.reduce((t, s) => t + s.volume, 0)
+    name: stripName(l[0], options), ...add(l),
+    parts: [["Fuste, con anillo", l.filter(s => !s.bell)], ["Campana, neta", l.filter(s => s.bell)]].filter(p => p[1].length).map(([name, own]) => ({ name, ...add(own), depth: own.reduce((t, s) => t + s.to - s.from, 0) }))
   }));
 }
 
@@ -450,17 +453,18 @@ function renderExcavation() {
     out.push(el("tr", { className: `l${level}${selected.has(id) ? " on" : ""}` }, first, ...[fmt(t.count, 0), fmt(t.depth), fmt(t.element), fmt(t.volume - t.element), fmt(t.volume)].map(x => el("td", {}, x))));
     if (isOpen && children) children();
   };
-  const bells = list => ({ name: "Campanas (volumen neto)", count: list.filter(p => p.bell > 0).length, element: list.reduce((t, p) => t + p.bell, 0), volume: list.reduce((t, p) => t + p.bell, 0) });
   const add = list => list.reduce((t, x) => ({ element: t.element + x.element, volume: t.volume + x.volume }), { element: 0, volume: 0 });
-  const parts = list => [...stripTotals(list, options), ...(list.some(p => p.bell > 0) ? [bells(list)] : [])];
+  const parts = list => stripTotals(list, options);
+  const strips = (level, list, id) => parts(list).forEach(x => line(level, x.name, x, { id: `${id}|${x.name}`, children: () => x.parts.forEach(y => line(level + 1, y.name, y)) }));
   let all = { element: 0, volume: 0 };
   if (piles.length) {
     const t = add(parts(piles)); all = add([all, t]);
-    line(0, "Pilas", { count: piles.length, depth: piles.reduce((s, p) => s + p.depth, 0), ...t }, { id: "x|pilas", refs: piles.flatMap(p => p.refs), children: () => {
-      parts(piles).forEach(x => line(1, x.name, x));
-      line(1, "Pila por pila", { count: piles.length, depth: piles.reduce((s, p) => s + p.depth, 0), ...t }, { id: "x|una", children: () => piles.forEach(p => {
+    const real = piles.filter(p => !p.loose).length;
+    line(0, "Pilas y campanas", { count: real, depth: piles.reduce((s, p) => s + p.depth, 0), ...t }, { id: "x|pilas", refs: piles.flatMap(p => p.refs), children: () => {
+      strips(1, piles, "x|todas");
+      line(1, "Pila por pila", { count: real, depth: piles.reduce((s, p) => s + p.depth, 0), ...t }, { id: "x|una", children: () => piles.forEach(p => {
         const own = add(parts([p]));
-        line(2, `${p.main.type} (${p.main.id}), ø${fmt(p.d)}`, { count: 1, depth: p.depth, ...own }, { id: `x|${p.main.key}`, refs: p.refs, children: () => parts([p]).forEach(x => line(3, x.name, x)) });
+        line(2, `${p.main.type} (${p.main.id})${p.loose ? ", campana sin pila" : `, ø${fmt(p.d)}`}`, { count: 1, depth: p.depth, ...own }, { id: `x|${p.main.key}`, refs: p.refs, children: () => strips(3, [p], `x|${p.main.key}`) });
       }) });
     } });
   }
@@ -470,16 +474,17 @@ function renderExcavation() {
   }
   $("xrows").replaceChildren(...out);
   $("xfoot").replaceChildren(el("tr", {}, el("td", {}, "Total excavación"), ...["", "", fmt(all.element), fmt(all.volume - all.element), fmt(all.volume)].map(x => el("td", {}, x))));
+  const rings = piles.reduce((t, p) => t + p.strips.filter(s => !s.bell).reduce((u, s) => u + Math.PI * (s.d + options.ring) * (s.to - s.from), 0), 0);
   const shared = piles.reduce((t, p) => t + p.inCap, 0);
   // El concreto de esta tabla debe ser el mismo de la principal: si no, alguna pila quedó mal leída.
-  const here = add([...parts(piles), ...simple.filter(s => s.kind === "campana")]).element, main = elements.filter(e => e.kind === "pila" || e.kind === "campana").reduce((t, e) => t + (e.volume || 0), 0), off = main > 0 && Math.abs(here / main - 1) > 0.03;
+  const here = add([...parts(piles), ...simple.filter(s => s.kind === "campana")]).element, main = elements.filter(e => e.kind === "pila" || e.kind === "campana").reduce((t, e) => t + (e.volume || 0), 0), off = main > 0 && options.zero === undefined && Math.abs(here / main - 1) > 0.03;
   $("xnote").className = off ? "alert alta" : "";
   $("xnote").textContent = [
     off ? `Revisa las pilas antes de usar este total: aquí suman ${fmt(here)} m³ de concreto y en la tabla principal ${fmt(main)} m³.` : main > 0 ? `Concreto de pilas y campanas: ${fmt(here)} m³ aquí y ${fmt(main)} m³ en la tabla principal.` : "",
-    `Pilas con anillo de ${fmt(options.ring * 100, 0)} cm a cada lado, medidas desde el tope del cabezote.`,
+    `Pilas con anillo de ${fmt(options.ring * 100, 0)} cm a cada lado, medidas desde ${options.zero === undefined ? "el tope del cabezote de cada una" : `la cota ${fmt(options.zero)} m`}. Las campanas van netas, en la franja donde están. Anillos: ${fmt(options.ring ? rings : 0)} m², al diámetro medio.`,
     shared > 0 ? `El dado también se cuenta completo: ${fmt(shared)} m³ de pila quedan dentro de los dados y se suman en ambos.` : "",
     options.extra ? `Dados, vigas y demás con ${fmt(options.extra, 0)} % adicional.` : "Falta definir el porcentaje por desmoronamiento: dados, vigas y demás van con 0 %.",
-    loose ? `${loose} campanas no se pudieron unir a una pila: van aparte, con su volumen neto.` : "",
+    loose ? `${loose} campanas no se pudieron unir a una pila: aparecen solas en «Pila por pila».` : "",
     unread ? `${unread} pilas no tienen geometría legible y NO están en este total.` : ""
   ].filter(Boolean).join(" ");
 }
@@ -629,6 +634,20 @@ async function loadExcel() {
   await new Promise((done, fail) => document.head.append(el("script", { src: "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js", integrity: "sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz", crossOrigin: "anonymous", onload: done, onerror: () => fail(new Error("No se pudo cargar el generador de Excel. Usa «Copiar tabla».")) })));
 }
 
+// Una fila por pila y una columna por franja, como se presenta una memoria de excavación.
+function pileSheet(sheet, bold, N, piles, options, last) {
+  const names = parts => parts.map(s => `Pilas: ${stripName(s, options).toLowerCase()}`), strips = [...new Set(names(piles.flatMap(p => p.strips).sort((a, b) => a.a - b.a)))];
+  const s = sheet("Excavación por pila", [["Pila", 50], ["Piso", 14], ["Profundidad total m", 13, N], ["Hasta la campana m", 13, N], ["Diámetro fuste m", 11, N], ["Concreto m³", 12, N], ["Anillos m²", 12, N], ...strips.map(n => [n, 13, N]), ["Excavación total m³", 14, N]]);
+  const letter = n => s.getColumn(n).letter, end = strips.length + 8, D = c => `'Excavación detalle'!$${c}$2:$${c}$${last}`, sum = (l, f) => l.reduce((t, x) => t + f(x), 0);
+  for (const p of piles) {
+    const r = s.rowCount + 1, shaft = p.strips.filter(x => !x.bell), of = (c, result, extra = "") => ({ formula: `SUMIFS(${D(c)},${D("B")},$A${r}${extra})`, result });
+    s.addRow([`${p.main.type} (${p.main.id})`, p.main.floor, p.depth, shaft.length ? Math.max(...shaft.map(x => x.to)) : null, p.d ?? null, of("G", sum(p.strips, x => x.concrete)), of("K", options.ring ? sum(shaft, x => Math.PI * (x.d + options.ring) * (x.to - x.from)) : 0),
+      ...strips.map((n, i) => of("H", sum(p.strips.filter(x => names([x])[0] === n), x => x.volume), `,${D("A")},${letter(i + 8)}$1`)), { formula: `SUM(H${r}:${letter(end - 1)}${r})`, result: p.volume }]);
+  }
+  const rows = s.rowCount, total = c => ({ formula: `SUM(${letter(c)}2:${letter(c)}${rows})`, result: sum(s.getColumn(c).values.slice(2), v => v?.result || 0) });
+  s.addRow(["Total", null, null, null, null, ...Array.from({ length: end - 5 }, (_, i) => total(i + 6))]).font = bold;
+}
+
 // Las fórmulas leen anillo y porcentaje de «Parámetros»: cambiarlos ahí recalcula la excavación.
 function digSheets(sheet, bold, N) {
   const options = digOptions();
@@ -636,20 +655,21 @@ function digSheets(sheet, bold, N) {
   const { piles, simple } = dig(options);
   if (!piles.length && !simple.length) return;
   const params = sheet("Parámetros excavación", [["Parámetro", 46], ["Valor", 26]]);
-  params.addRows([["Espesor del anillo, m", options.ring], ["Desmoronamiento o taludes en dados, vigas y demás, %", options.extra], ["Franja, m (0 = total)", options.strip], ["Pila dentro de los dados, contada en ambos, m³", piles.reduce((t, p) => t + p.inCap, 0)], ["Para cambiar la franja, vuelve a descargar desde el panel", ""]]);
-  const detail = sheet("Excavación detalle", [["Concepto", 30], ["Elemento", 50], ["Piso", 18], ["Desde m", 10, N], ["Hasta m", 10, N], ["Diámetro m", 11, N], ["Volumen del elemento m³", 16, "#,##0.000"], ["Excavación m³", 14, "#,##0.000"], ["GUID", 40]]);
+  params.addRows([["Espesor del anillo, m", options.ring], ["Desmoronamiento o taludes en dados, vigas y demás, %", options.extra], ["Franja, m (0 = total)", options.strip], ["Nivel cero", options.zero ?? "Tope de cada pila"], ["Pila dentro de los dados, contada en ambos, m³", piles.reduce((t, p) => t + p.inCap, 0)], ["Para cambiar la franja o el nivel cero, vuelve a descargar desde el panel", ""]]);
+  const detail = sheet("Excavación detalle", [["Concepto", 30], ["Elemento", 50], ["Piso", 18], ["Desde m", 10, N], ["Hasta m", 10, N], ["Diámetro m", 11, N], ["Volumen del elemento m³", 16, "#,##0.000"], ["Excavación m³", 14, "#,##0.000"], ["GUID", 40], ["Parte", 18], ["Anillos m² (diámetro medio)", 14, N]]);
   const RING = "'Parámetros excavación'!$B$2", EXTRA = "'Parámetros excavación'!$B$3", sums = new Map();
-  const put = (name, ref, cells, volume, formula, refs = [ref]) => {
+  const put = (name, ref, cells, volume, formula, refs = [ref], part = "", ring) => {
     const r = detail.rowCount + 1, s = sums.get(name) || { element: 0, volume: 0 };
-    detail.addRow([name, `${ref.type} (${ref.id})`, ref.floor, ...cells, formula ? { formula: formula(r), result: volume } : volume, refs.map(e => e.ifcId).join(" ")]);
+    detail.addRow([name, `${ref.type} (${ref.id})`, ref.floor, ...cells, formula ? { formula: formula(r), result: volume } : volume, refs.map(e => e.ifcId).join(" "), part, ring === undefined ? null : { formula: `IF(${RING}>0,PI()*(F${r}+${RING})*(E${r}-D${r}),0)`, result: ring }]);
     s.volume += volume; s.element += cells[3]; sums.set(name, s);
   };
   for (const p of piles) {
-    for (const s of p.strips) put(`Pilas: ${stripName(s, options).toLowerCase()}`, p.main, [s.from, s.to, s.d, s.concrete], s.volume, r => `PI()/4*(F${r}+2*${RING})^2*(E${r}-D${r})`, p.refs);
-    if (p.bell > 0) put("Pilas: campanas, neto", p.main, [null, null, null, p.bell], p.bell, r => `G${r}`, p.refs);
+    for (const s of p.strips) put(`Pilas: ${stripName(s, options).toLowerCase()}`, p.main, [s.from, s.to, s.bell ? null : s.d, s.concrete], s.volume, r => s.bell ? `G${r}` : `PI()/4*(F${r}+2*${RING})^2*(E${r}-D${r})`, p.refs, s.bell ? "Campana, neta" : "Fuste, con anillo", s.bell ? undefined : options.ring && Math.PI * (s.d + options.ring) * (s.to - s.from));
   }
   for (const s of simple) put(KINDS[s.kind].name, s.ref, [null, null, null, s.element], s.volume, r => s.kind === "campana" ? `G${r}` : `G${r}*(1+${EXTRA}/100)`);
-  const last = detail.rowCount, total = sheet("Excavación resumen", [["Concepto", 34], ["Volumen del elemento m³", 18, N], ["Excavación m³", 16, N]]);
+  const last = detail.rowCount;
+  if (piles.length) pileSheet(sheet, bold, N, piles, options, last);
+  const total = sheet("Excavación resumen", [["Concepto", 34], ["Volumen del elemento m³", 18, N], ["Excavación m³", 16, N]]);
   for (const [name, s] of [...sums].sort((a, b) => a[0].startsWith("Pilas") && b[0].startsWith("Pilas") ? a[0].localeCompare(b[0], "es", { numeric: true }) : 0)) {
     const r = total.rowCount + 1, sum = (c, result) => ({ formula: `SUMIFS('Excavación detalle'!$${c}$2:$${c}$${last},'Excavación detalle'!$A$2:$A$${last},$A${r})`, result });
     total.addRow([name, sum("G", s.element), sum("H", s.volume)]);
