@@ -143,6 +143,9 @@ function formwork(m, kind, neighbours, spacing) {
     : list.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// Dados: perímetro exterior por altura, sin descontar vigas ni contar el hueco de la pila (criterio de presupuesto).
+const outerFaces = (m, quickhull) => formwork((quickhull && (m.hull ??= hullMesh(m, quickhull))) || m, "dado", [], Infinity);
+
 function faceArea(m, kind) {
   if (kind !== "muro") { let up = 0; for (let i = 0; i < m.n; i++) if (m.normals[i * 3 + 2] > 0.7) up += m.areas[i]; return up; }
   const sides = new Map();                 // muro: una cara, la mayor entre las direcciones verticales
@@ -233,7 +236,7 @@ async function analyse(items, quickhull, progress = async () => {}) {
     });
     results[a.index] = {
       own, net: Math.max(0, own - removed * cell), hulled: a.hulled, area: faceArea(a.mesh, a.kind),
-      faces: FORMWORK[a.kind] ? formwork(a.mesh, a.kind, around.map(b => b.mesh), a.kind === "losa" || a.kind === "losacim" ? 0.15 : 0.1) : undefined
+      faces: a.kind === "dado" ? outerFaces(a.mesh, quickhull) : FORMWORK[a.kind] ? formwork(a.mesh, a.kind, around.map(b => b.mesh), a.kind === "losa" || a.kind === "losacim" ? 0.15 : 0.1) : undefined
     };
   }
   // Solo es doble conteo si los dos volúmenes vienen del IFC: los calculados ya están descontados.

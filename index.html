@@ -54,7 +54,7 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
     <thead><tr><th scope="col">Concepto</th><th scope="col">Und</th><th scope="col">Long. m</th><th scope="col">Área m²</th><th scope="col">Vol. m³</th><th scope="col">Formaleta m²</th><th scope="col">Peso kg</th></tr></thead>
     <tbody id="rows"></tbody><tfoot id="foot"></tfoot>
   </table></div>
-  <p>«≈» indica que incluye datos calculados con la geometría. Formaleta: caras laterales sin contacto con otro concreto; en vigas, losas y escaleras, también el fondo; en pilas y campanas, la superficie contra el terreno. No se cuenta el fondo de ninguna fundación. Abre una columna o viga para ver cada cara.</p>
+  <p>«≈» indica que incluye datos calculados con la geometría. Formaleta: caras laterales sin contacto con otro concreto; en vigas, losas y escaleras, también el fondo; en pilas y campanas, la superficie contra el terreno. En dados, todo el perímetro exterior por la altura, sin descuentos. No se cuenta el fondo de ninguna fundación. Abre una columna o viga para ver cada cara.</p>
   <h2>Confiabilidad</h2>
   <p id="check"></p>
   <div id="alerts"></div>
@@ -64,12 +64,12 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=4"></script>
-<script src="geometria.js?v=4"></script>
+<script src="calculo.js?v=5"></script>
+<script src="geometria.js?v=5"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de calculo.js y geometria.js.
-const VERSION = "4";
+const VERSION = "5";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -471,7 +471,7 @@ async function buildExcel() {
 
   const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
   for (const x of alerts(elements, overlaps, noGeometry)) for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, e.ifcId]);
-  warn.addRow(["nota", "Límites", "No se detectan elementos sin modelar. No incluye desperdicio. Formaleta: caras laterales sin contacto con otro concreto; en vigas, losas y escaleras también el fondo; en pilas y campanas, la superficie contra el terreno. No se cuenta el fondo de las fundaciones."]);
+  warn.addRow(["nota", "Límites", "No se detectan elementos sin modelar. No incluye desperdicio. Formaleta: caras laterales sin contacto con otro concreto; en vigas, losas y escaleras también el fondo; en pilas y campanas, la superficie contra el terreno. En dados, el perímetro exterior por la altura, sin descuentos. No se cuenta el fondo de las fundaciones."]);
   const models = [...new Set(elements.map(e => e.model))].join(", ");
   warn.addRow(["nota", "Origen", `Proyecto ${project?.name || ""}. Modelos: ${models}. Generado el ${new Date().toLocaleString("es-CO")}.`]);
   return book.xlsx.writeBuffer();
