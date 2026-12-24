@@ -49,8 +49,11 @@ function classify(cls, name) {
   return "otro";
 }
 
-// «Familia:Tipo:123456» de Revit → «Familia:Tipo»
-const typeName = product => (product?.objectType || String(product?.name || "").replace(/:\d+$/, "") || "Sin nombre").trim();
+// «Familia:Tipo:123456» de Revit, a veces con «:parte» al final → «Familia:Tipo». Revit deja en objectType solo BEAM, FLOOR o BASESLAB.
+const typeName = product => {
+  const name = String(product?.name || "").trim(), short = name.replace(/(:\d+)+$/, "");
+  return (short !== name ? short : product?.objectType || name) || "Sin nombre";
+};
 
 function toNumber(value) {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -64,13 +67,13 @@ function toNumber(value) {
 
 const NAMES = {
   volume: ["NETVOLUME", "VOLUMENNETO", "VOLUME", "VOLUMEN", "GROSSVOLUME", "VOLUMENBRUTO"],
-  length: ["LENGTH", "LONGITUD", "LARGO", "CUTLENGTH", "UNCONNECTEDHEIGHT", "HEIGHT", "ALTURA"],
+  length: ["LENGTH", "LONGITUD", "LARGO", "CUTLENGTH", "UNCONNECTEDHEIGHT", "HEIGHT", "ALTURA", "SPAN"],
   thickness: ["THICKNESS", "ESPESOR", "GROSOR", "WIDTH"],
   slab:   ["NETAREA", "AREA", "SUPERFICIE", "GROSSAREA", "NETFLOORAREA", "GROSSFOOTPRINTAREA"],
   wall:   ["NETSIDEAREA", "AREA", "GROSSSIDEAREA"],
   weight: ["NETWEIGHT", "PESO", "WEIGHT", "MASS", "MASA", "GROSSWEIGHT"],
   level:  ["BUILDINGSTOREY", "BASECONSTRAINT", "RESTRICCIONDEBASE", "BASELEVEL", "NIVELBASE", "NIVELDEBASE", "REFERENCELEVEL", "NIVELDEREFERENCIA", "LEVEL", "NIVEL", "PISO"],
-  material: ["STRUCTURALMATERIAL", "MATERIALESTRUCTURAL", "MATERIAL", "TIPODECONCRETO", "TIPOCONCRETO", "CONCRETO"],
+  material: ["STRUCTURALMATERIAL", "MATERIALESTRUCTURAL", "MATERIAL", "LAYER1MATERIAL", "TIPODECONCRETO", "TIPOCONCRETO", "CONCRETO"],
   strength: ["RESISTENCIADELCONCRETO", "RESISTENCIACONCRETO", "RESISTENCIA", "FC", "CONCRETESTRENGTH", "STRENGTHCLASS", "COMPRESSIVESTRENGTH", "RESISTENCIAALACOMPRESION"]
 };
 const CALCULATED = /CALCULATEDGEOMETRY/;
@@ -100,6 +103,8 @@ function applyGeometry(e, geo, k) {
   if (k.measures.includes("V") && !(e.declared > 0) && geo.net > 0)
     Object.assign(e, { volume: geo.net, volumeSource: geo.rough ? "Aproximado: dimensiones, neto" : geo.hulled ? "Calculado: forma envolvente, neto" : "Calculado: geometría 3D, neto", gross: false, fromGeometry: false, unitUnknown: false, computed: true, discounted: geo.own - geo.net });
   if (k.measures.includes("A") && !(e.area > 0) && geo.area > 0) { e.area = geo.area; e.areaComputed = true; }
+  if (k.measures.includes("L") && geo.length > 0 && (e.length === undefined || e.lengthFromBox || e.lengthFromSpan)) { e.length = geo.length; e.lengthFromBox = false; e.lengthFromSpan = false; e.lengthFromShape = true; }
+  e.shaft = geo.shaft;
   e.faces = geo.faces;
   e.form = geo.faces?.reduce((t, f) => t + f.free, 0);
   e.rough = geo.rough;
@@ -148,8 +153,9 @@ const size = box => box && ["x", "y", "z"].map(k => box.max[k] - box.min[k]);
 // raw: { modelId, model, id, cls, product, properties, box, floor }
 function measure(raw, overrides = {}, geo, ifcMaterials, manual = {}) {
   const type = typeName(raw.product), cls = plain(raw.cls) || "SIN CLASE";
-  const typeKey = `${cls}|${type}`;
-  const kind = KINDS[overrides[typeKey]] ? overrides[typeKey] : classify(cls, `${raw.product?.name || ""} ${raw.product?.objectType || ""} ${raw.product?.description || ""}`);
+  const typeKey = `${cls}|${raw.product?.objectType || ""}|${type}`;
+  let kind = KINDS[overrides[typeKey]] ? overrides[typeKey] : classify(cls, `${raw.product?.name || ""} ${raw.product?.objectType || ""} ${raw.product?.description || ""}`);
+  if (kind === "campana" && raw.straight && !overrides[typeKey]) kind = "pila";   // su forma 3D es un fuste recto
   const k = KINDS[kind], dims = size(raw.box);
   const e = { ...raw, properties: undefined, cls, type, typeKey, kind, name: raw.product?.name || type };
   e.materialKey = `${typeKey}|${raw.floor}`;
@@ -165,7 +171,7 @@ function measure(raw, overrides = {}, geo, ifcMaterials, manual = {}) {
     const length = find(raw.properties, "length");
     let value = length?.value;
     if (length && !length.known && dims) value = [value, value / 1000].find(v => v <= Math.hypot(...dims) * 1.05);
-    if (value > 0) e.length = value;
+    if (value > 0) { e.length = value; e.lengthFromSpan = /SPAN$/.test(key(length.source)); }
     else if (k.standing && dims) { e.length = dims[2]; e.lengthFromBox = true; }
   }
   if (k.measures.includes("A")) e.area = find(raw.properties, kind === "muro" ? "wall" : "slab")?.value || undefined;
@@ -226,11 +232,11 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   add("baja", "Resistencia tomada del nombre del tipo", "El material del IFC no la dice. Comprueba que el nombre esté al día.", concrete.filter(e => e.source === "Nombre del tipo"));
   add("baja", "Resistencia asignada a mano", "No viene del IFC.", concrete.filter(e => e.source === "Asignado a mano"));
   add("media", NO_FLOOR, "El IFC no los relaciona con un nivel.", elements.filter(e => e.floor === NO_FLOOR));
-  add("media", "Pila y campana en un solo elemento", "El nombre menciona las dos. El volumen completo quedó en «Campanas» y no se puede separar desde el IFC.", elements.filter(e => /\bPILA/.test(words(e.name + " " + e.type)) && /CAMPANA/.test(words(e.name + " " + e.type))));
+  add("media", "Pila y campana en un solo elemento", "La pieza trae fuste además de campana. Todo su volumen está en «Campanas»; el del fuste se indica al abrirla.", elements.filter(e => e.shaft));
   add("media", "Volumen medido por Trimble", "El IFC no traía volumen. Se usó el que Trimble calcula con la forma 3D, que Trimble advierte como informativo.", concrete.filter(e => e.fromGeometry));
   add("media", "Volumen bruto", "No descuenta vacíos ni recortes.", concrete.filter(e => e.gross));
   add("media", "Unidad del volumen sin confirmar", "La propiedad llegó sin unidad; se leyó como m³.", concrete.filter(e => e.unitUnknown && !e.fromGeometry && e.volume !== undefined));
-  add("baja", "Longitud medida en el modelo", "El IFC no trae longitud; se usó la altura del elemento.", elements.filter(e => e.lengthFromBox));
+  add("baja", "Longitud medida en el modelo", "El IFC no trae longitud; se midió en la forma 3D.", elements.filter(e => e.lengthFromBox || e.lengthFromShape));
   return out;
 }
 

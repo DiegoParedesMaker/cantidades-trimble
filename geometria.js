@@ -108,6 +108,38 @@ function faceName(kind, nx, ny, nz) {
   return "Cara " + ({ 0: "+X", 90: "+Y", 180: "−X", 270: "−Y" }[angle] || `a ${angle}°`);
 }
 
+// Campana sin superficie inclinada apreciable: es un tramo de fuste.
+const isStraight = m => {
+  let sloped = 0, vertical = 0;
+  for (let i = 0; i < m.n; i++) { const z = Math.abs(m.normals[i * 3 + 2]); if (z <= 0.1) vertical += m.areas[i]; else if (z < 0.98) sloped += m.areas[i]; }
+  return vertical > 0 && sloped < 0.03 * (sloped + vertical);
+};
+
+// Fuste incluido en la pieza de la campana: lo que queda por encima del tramo inclinado.
+function shaftOf(m) {
+  const name = bellFaces(m); let from = -Infinity;
+  for (let i = 0; i < m.n; i++) if (name(i) === "Superficie inclinada") from = Math.max(from, m.t[i * 9 + 2], m.t[i * 9 + 5], m.t[i * 9 + 8]);
+  const length = m.max[2] - from;
+  if (!Number.isFinite(from) || length < 0.05) return undefined;
+  let sum = 0;
+  const cell = rays(m, 4000, (x, y) => { const s = spans(m, x, y) || NONE; for (let i = 0; i < s.length; i += 2) sum += Math.max(0, s[i + 1] - Math.max(s[i], from)); });
+  return { length, volume: sum * cell };
+}
+
+// Largo de una viga: su extensión a lo largo de las caras laterales mayores.
+function beamLength(m) {
+  let best = 0, axis = null; const sides = new Map();
+  for (let i = 0; i < m.n; i++) if (Math.abs(m.normals[i * 3 + 2]) < 0.3) {
+    const angle = Math.round(((Math.atan2(m.normals[i * 3 + 1], m.normals[i * 3]) + 2 * Math.PI) % Math.PI) * 180 / Math.PI) % 180, s = sides.get(angle) || { area: 0, i };
+    s.area += m.areas[i]; sides.set(angle, s);
+    if (s.area > best) { best = s.area; axis = [-m.normals[s.i * 3 + 1], m.normals[s.i * 3]]; }
+  }
+  if (!axis) return undefined;
+  const l = Math.hypot(...axis); let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < m.t.length; i += 3) { const d = (m.t[i] * axis[0] + m.t[i + 1] * axis[1]) / l; if (d < lo) lo = d; if (d > hi) hi = d; }
+  return hi - lo;
+}
+
 // Campana: el tramo inclinado va aparte; lo vertical es fuste si queda por encima de él, o borde de la base si queda por debajo.
 function bellFaces(m) {
   const middle = i => (m.t[i * 9 + 2] + m.t[i * 9 + 5] + m.t[i * 9 + 8]) / 3, sloped = i => Math.abs(m.normals[i * 3 + 2]) > 0.1;
@@ -235,7 +267,8 @@ async function analyse(items, quickhull, progress = async () => {}) {
       if (!old || cell < old.cell) pairs.set(id, { cell, volume: each[i] * cell, a, b });
     });
     results[a.index] = {
-      own, net: Math.max(0, own - removed * cell), hulled: a.hulled, area: faceArea(a.mesh, a.kind),
+      own, net: Math.max(0, own - removed * cell), hulled: a.hulled, area: faceArea(a.mesh, a.kind), shaft: a.kind === "campana" ? shaftOf(a.mesh) : undefined,
+      length: /^vig/.test(a.kind) ? beamLength(a.mesh) : a.kind === "pila" || a.kind === "columna" ? a.mesh.max[2] - a.mesh.min[2] : undefined,
       faces: a.kind === "dado" ? outerFaces(a.mesh, quickhull) : FORMWORK[a.kind] ? formwork(a.mesh, a.kind, around.map(b => b.mesh), a.kind === "losa" || a.kind === "losacim" ? 0.15 : 0.1) : undefined
     };
   }

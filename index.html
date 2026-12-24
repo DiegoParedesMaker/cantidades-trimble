@@ -65,12 +65,12 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=6"></script>
-<script src="geometria.js?v=6"></script>
+<script src="calculo.js?v=7"></script>
+<script src="geometria.js?v=7"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de calculo.js y geometria.js.
-const VERSION = "6";
+const VERSION = "7";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -220,6 +220,8 @@ async function addGeometry(files) {
     readIfc(api, bytes, wanted, meshes, materials, WebIFC);
   }
   if (!meshes.size) throw new Error("el archivo no corresponde a los modelos calculados");
+  for (const r of raws) r.straight = meshes.has(r.key) && isStraight(meshes.get(r.key));
+  elements = raws.map(r => measure(r, overrides, undefined, materials.get(r.key), manual));
   await analyseGeometry();
 }
 
@@ -336,12 +338,20 @@ function rowsFor(list, path, level) {
     if (by === "type") first.append(mover(own), assigner(own));
     if (by === "material" && level > 0) first.append(assigner(own));
     const row = el("tr", { className: `l${level}${selected.has(id) ? " on" : ""}` }, first, ...cells(totals(own)));
-    return [row, ...(!isOpen ? [] : faces ? faces.map(faceRow) : [...(by === "kind" && own[0].kind === "campana" ? sumFaces(own).map(faceRow) : []), ...rowsFor(own, [...path, name], level + 1)])];
+    return [row, ...(!isOpen ? [] : faces ? [...faces.map(faceRow), ...shaftRow(own)] : [...(by === "kind" && own[0].kind === "campana" ? [...sumFaces(own).map(faceRow), ...shaftRow(own)] : []), ...rowsFor(own, [...path, name], level + 1)])];
   });
 }
 
 // Las campanas muestran desde el primer nivel cuánto es inclinado y cuánto es fuste.
 const sumFaces = own => [...Map.groupBy(own.flatMap(e => e.faces || []), f => f.name)].map(([name, l]) => ({ name, gross: l.reduce((s, f) => s + f.gross, 0), free: l.reduce((s, f) => s + f.free, 0) }));
+
+function shaftRow(own) {
+  const with_ = own.filter(e => e.shaft);
+  if (!with_.length) return [];
+  const sum = f => with_.reduce((t, e) => t + e.shaft[f], 0), first = el("td", {}, "Volumen que corresponde al fuste, ya incluido arriba");
+  first.style.paddingLeft = "86px";
+  return [el("tr", { className: "face" }, first, ...["", fmt(sum("length")), "", fmt(sum("volume")), "", ""].map(x => el("td", {}, x)))];
+}
 
 // Una cara: lo que mide, lo que se descuenta por contacto y lo que queda como formaleta.
 function faceRow(f) {
@@ -363,6 +373,14 @@ function mover(own) {
     say(`«${own[0].type}» quedó en ${KINDS[s.value].name}. Se recordará en este navegador.`);
   };
   return s;
+}
+
+// Sin volúmenes en el IFC, el contraste es entre dos lecturas de la misma forma 3D: la nuestra y la de Trimble.
+function againstTrimble() {
+  const list = elements.filter(e => e.measured > 0 && e.calculated > 0 && KINDS[e.kind].measures.includes("V")), sum = f => list.reduce((t, e) => t + (e[f] || 0), 0);
+  if (!list.length) return "No hay dos volúmenes independientes para comparar, así que el total no tiene contraste.";
+  const mine = sum("measured"), theirs = sum("calculated"), cut = elements.reduce((t, e) => t + (e.discounted || 0), 0);
+  return `El IFC no declara volúmenes. En ${list.length} elementos, este panel mide ${fmt(mine)} m³ y Trimble ${fmt(theirs)} m³ (diferencia ${fmt(100 * (mine - theirs) / theirs)} %), antes de descuentos. Por cruces entre elementos se descontaron ${fmt(cut)} m³ para no contarlos dos veces.`;
 }
 
 // Resistencia para todos los elementos de la fila. «Según el IFC» quita lo asignado.
@@ -391,7 +409,7 @@ function render(focus) {
   const a = both.reduce((s, e) => s + e.declared, 0), b = both.reduce((s, e) => s + contrast(e), 0);
   $("check").textContent = both.length
     ? `En ${both.length} elementos se pudo comparar: el IFC declara ${fmt(a)} m³ y la forma 3D mide ${fmt(b)} m³ (diferencia ${fmt(100 * (b - a) / a)} %).`
-    : "No hay dos volúmenes independientes para comparar, así que el total no tiene contraste.";
+    : againstTrimble();
   $("alerts").replaceChildren(...alerts(elements, overlaps, noGeometry).map(x => {
     const see = el("button", { type: "button" }, "Ver en el modelo");
     see.onclick = () => guarded(() => choose(`alerta:${x.title}`, x.elements));
@@ -540,7 +558,9 @@ $("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
   pisos: split(elements, "floor").map(([f, l]) => `${f}: ${l.length}`),
   materiales: [...Map.groupBy(elements, e => `${e.kind}: ${e.material} | IFC: ${e.original} | ${e.source}`)].map(([k, l]) => `${k} (${l.length})`).slice(0, 100),
   fuentes: [...Map.groupBy(elements, e => `${e.kind}: ${e.volumeSource}`)].map(([k, l]) => `${k} (${l.length})`),
-  geometria: $("geo").textContent, alertas: alerts(elements, overlaps, noGeometry).map(x => `${x.title}: ${x.elements.length}`), muestras: samples
+  geometria: $("geo").textContent, alertas: alerts(elements, overlaps, noGeometry).map(x => `${x.title}: ${x.elements.length}`), contraste: $("check").textContent,
+  fundaciones: elements.filter(e => KINDS[e.kind].group.startsWith("1")).map(e => [e.kind, e.name, e.floor, e.material, `${fmt(e.volume)} m³`, e.box ? `alto ${fmt(e.box.max.z - e.box.min.z)} m, z ${fmt(e.box.min.z)}` : "", ...(e.faces || []).map(f => `${f.name} ${fmt(f.free)} m²`), e.shaft ? `fuste ${fmt(e.shaft.length)} m, ${fmt(e.shaft.volume)} m³` : ""].filter(Boolean).join(" | ")),
+  sinClasificar: samples.otro
 }, (k, v) => typeof v === "bigint" ? String(v) : v, 1), "Diagnóstico copiado. Pégalo en el chat con Claude."));
 
 guarded(async () => {
