@@ -94,14 +94,14 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=9"></script>
-<script src="geometria.js?v=9"></script>
-<script src="excavacion.js?v=9"></script>
-<script src="acero.js?v=9"></script>
+<script src="calculo.js?v=10"></script>
+<script src="geometria.js?v=10"></script>
+<script src="excavacion.js?v=10"></script>
+<script src="acero.js?v=10"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "9";
+const VERSION = "10";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -423,11 +423,11 @@ function digOptions() {
 const dig = options => excavation(elements.map(e => ({ ref: e, kind: e.kind, mesh: solids.get(e.key), own: geos.get(e.key)?.own || 0, net: e.volume, block: geos.get(e.key)?.block })), options);
 
 const stripName = (s, options) => options.strip ? `De ${fmt(s.a, 1)} a ${fmt(s.b, 1)} m` : "Fuste completo";
-// Agrupa los tramos de una o varias pilas: franja › diámetro.
+// Acumula por franja los tramos de una o varias pilas, sin separar por diámetro.
 function stripTotals(piles, options) {
-  const groups = Map.groupBy(piles.flatMap(p => p.strips), s => `${s.a.toFixed(3)}|${s.d.toFixed(2)}`), several = new Set(piles.flatMap(p => p.strips.map(s => s.d.toFixed(2)))).size > 1;
-  return [...groups.values()].sort((a, b) => a[0].a - b[0].a || a[0].d - b[0].d).map(l => ({
-    name: stripName(l[0], options) + (several ? `, ø${fmt(l[0].d)}` : ""), count: l.length, depth: l.reduce((t, s) => t + s.to - s.from, 0), element: l.reduce((t, s) => t + s.concrete, 0), volume: l.reduce((t, s) => t + s.volume, 0)
+  const groups = Map.groupBy(piles.flatMap(pile => pile.strips.map(s => ({ ...s, pile }))), s => s.a.toFixed(3));
+  return [...groups.values()].sort((a, b) => a[0].a - b[0].a).map(l => ({
+    name: stripName(l[0], options), count: new Set(l.map(s => s.pile)).size, depth: l.reduce((t, s) => t + s.to - s.from, 0), element: l.reduce((t, s) => t + s.concrete, 0), volume: l.reduce((t, s) => t + s.volume, 0)
   }));
 }
 
