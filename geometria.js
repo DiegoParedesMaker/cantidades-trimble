@@ -2,8 +2,8 @@
 // Volumen, área y formaleta a partir de la geometría del IFC. Coordenadas en metros con Z hacia arriba.
 // Todo se apoya en rayos verticales: en cada (x, y) se obtienen los tramos de Z que ocupa un elemento.
 
-// Caras que llevan formaleta: L laterales, B fondo. En pilas es la superficie del fuste contra el terreno.
-const FORMWORK = { pila: "L", columna: "L", muro: "L", viga: "LB", vigueta: "LB", losa: "LB", escalera: "LB", vigacim: "L", dado: "L", zapata: "L", losacim: "L" };
+// Caras que llevan formaleta: L laterales, B fondo. En pilas y campanas es la superficie contra el terreno, sin el fondo.
+const FORMWORK = { pila: "L", campana: "L", columna: "L", muro: "L", viga: "LB", vigueta: "LB", losa: "LB", escalera: "LB", vigacim: "L", dado: "L", zapata: "L", losacim: "L" };
 // Cuando dos elementos se cruzan y falta el volumen de alguno, el primero de esta lista conserva el concreto.
 const PRIORITY = ["pila", "campana", "columna", "muro", "zapata", "dado", "vigacim", "viga", "vigueta", "losacim", "losa", "escalera"];
 // Elementos de forma regular: si su malla viene defectuosa, sirve el sólido convexo que los envuelve.
@@ -108,13 +108,21 @@ function faceName(kind, nx, ny, nz) {
   return "Cara " + ({ 0: "+X", 90: "+Y", 180: "−X", 270: "−Y" }[angle] || `a ${angle}°`);
 }
 
+// Campana: el tramo inclinado va aparte; lo vertical es fuste si queda por encima de él, o borde de la base si queda por debajo.
+function bellFaces(m) {
+  const middle = i => (m.t[i * 9 + 2] + m.t[i * 9 + 5] + m.t[i * 9 + 8]) / 3, sloped = i => Math.abs(m.normals[i * 3 + 2]) > 0.1;
+  let area = 0, z = 0;
+  for (let i = 0; i < m.n; i++) if (sloped(i) && Math.abs(m.normals[i * 3 + 2]) < 0.98) { area += m.areas[i]; z += m.areas[i] * middle(i); }
+  return i => Math.abs(m.normals[i * 3 + 2]) >= 0.98 ? null : sloped(i) ? "Superficie inclinada" : area && middle(i) < z / area ? "Borde vertical de la base" : "Superficie del fuste";
+}
+
 // Área de cada cara y la parte que queda libre de contacto con otro concreto: [{ name, gross, free }]
 function formwork(m, kind, neighbours, spacing) {
-  const faces = FORMWORK[kind], found = new Map();
+  const faces = FORMWORK[kind], found = new Map(), bell = kind === "campana" ? bellFaces(m) : null;
   const t = m.t;
   for (let i = 0; i < m.n; i++) {
     const nx = m.normals[i * 3], ny = m.normals[i * 3 + 1], nz = m.normals[i * 3 + 2];
-    if (nz > 0.7 || (nz < -0.7 && !faces.includes("B")) || !m.areas[i]) continue;
+    if (!m.areas[i] || (bell ? !bell(i) : nz > 0.7 || (nz < -0.7 && !faces.includes("B")))) continue;
     const o = i * 9, e1 = [0, 1, 2].map(k => t[o + 3 + k] - t[o + k]), e2 = [0, 1, 2].map(k => t[o + 6 + k] - t[o + k]);
     const longest = Math.max(Math.hypot(...e1), Math.hypot(...e2), Math.hypot(...[0, 1, 2].map(k => e1[k] - e2[k])));
     const k = Math.max(1, Math.min(120, Math.ceil(longest / spacing)));
@@ -124,7 +132,7 @@ function formwork(m, kind, neighbours, spacing) {
       const x = t[o] + u * e1[0] + v * e2[0] + nx * TOUCH, y = t[o + 1] + u * e1[1] + v * e2[1] + ny * TOUCH, z = t[o + 2] + u * e1[2] + v * e2[2] + nz * TOUCH;
       if (!neighbours.some(q => inside(q, x, y, z))) free++;
     }
-    const name = faceName(kind, nx, ny, nz), f = found.get(name) || { name, gross: 0, free: 0 };
+    const name = bell ? bell(i) : faceName(kind, nx, ny, nz), f = found.get(name) || { name, gross: 0, free: 0 };
     f.gross += m.areas[i]; f.free += m.areas[i] * free / (k * k);
     found.set(name, f);
   }
