@@ -29,6 +29,9 @@ const NOT_PHYSICAL = /^IFC(PROJECT|SITE|BUILDING|BUILDINGSTOREY|SPACE|ZONE|GROUP
 // Los descansos llegan como losa, con el nombre de su escalera.
 const STAIR_CLASS = /^IFC(STAIR|RAMP)/, STAIR_SLAB = /ESCALERA|STAIR|DESCANSO|LANDING|\bRAMPA?\b/;
 const isStair = (cls, product) => STAIR_CLASS.test(plain(cls)) || (plain(cls).startsWith("IFCSLAB") && STAIR_SLAB.test(words(`${product?.name || ""} ${product?.objectType || ""}`)));
+// Tramos y descansos que Revit publica además de la escalera completa.
+const STAIR_PART = /\b(ARRANQUE|DESCANSO|TRAMO)\b.*(MONOLITIC|ESCALERA)|\b(MONOLITHIC|CAST IN PLACE)\b.*\b(RUN|LANDING|STAIR)\b/;
+const FINISH = /RELLENO LIVIANO|PORCEL|CERAMIC|ENCHAPE|BARANDA|PASAMANO|PIEDRA/;
 const NOT_CONCRETE = /ACERO|STEEL|METAL|MADERA|WOOD|ALUMIN|VIDRIO|GLASS/;
 
 // El nombre manda en fundaciones, porque Revit suele exportar pilas y campanas como columna, zapata o genérico.
@@ -38,12 +41,12 @@ function classify(cls, name) {
   // «PILA + CAMPANA» y «PILA SIN CAMPANA» son pilas; «Campana Pila 2A» es la campana suelta, aunque Revit repita el nombre en familia y tipo.
   if (has(/CAMPANA|ACAMPANAD|\bBELL\b/)) return has(/^(?:(?!CAMPANA).)*(SIN CAMPANA|\bPILA\b.*\bCAMPANA)/) ? "pila" : "campana";
   if (has(/\b(DADO|DADOS|CABEZAL|CABEZALES|ENCEPADO|PILE CAP)\b/)) return "dado";
-  const foundation = has(/CIMENTA|FUNDACI|FOUNDATION|GRADE BEAM|\bAMARRE\b|\bVC ?\d*\b/);
-  if (foundation && (c.startsWith("IFCBEAM") || has(/\bVIGA/))) return "vigacim";
+  const foundation = has(/CIMENTA|FUNDACI|FOUNDATION|GRADE BEAM|\bAMARRE\b|\bVC ?\d*\b|\bVF\b/);
+  if (foundation && (c.startsWith("IFCBEAM") || has(/\bVIGA|\bVF\b/))) return "vigacim";
   if (c === "IFCPILE" || has(/\bPILAS?(?=\b|\d)|PILOTE|CAISSON|\bPILES?\b/)) return "pila";
   if (c.startsWith("IFCFOOTING")) return has(/LOSA|PLACA|SLAB|RAFT/) ? "losacim" : has(/VIGA|BEAM/) ? "vigacim" : "zapata";
   if (has(/\bZAPATA/)) return "zapata";
-  if (STAIR_CLASS.test(c) || (c.startsWith("IFCSLAB") && has(STAIR_SLAB))) return "escalera";
+  if (STAIR_CLASS.test(c) || has(STAIR_PART) || (c.startsWith("IFCSLAB") && has(STAIR_SLAB))) return "escalera";
   if (c.startsWith("IFCSLAB") && has(/\bVIGA/) && !has(/LOSA|PLACA/)) return foundation || has(/BASESLAB/) ? "vigacim" : "viga";   // viga modelada como suelo
   if (c.startsWith("IFCSLAB")) return foundation || has(/CONTRAPISO|BASESLAB/) ? "losacim" : "losa";
   if (c.startsWith("IFCCOLUMN")) return "columna";
@@ -52,7 +55,7 @@ function classify(cls, name) {
   if (has(/\bCOLUMNA/)) return "columna";
   if (has(/\bMURO|PANTALLA/)) return "muro";
   if (has(/VIGUETA/)) return "vigueta";
-  if (has(/\bVIGA/)) return "viga";
+  if (has(/\bVIGA|\bSOBREANCHO/)) return "viga";
   if (has(/\bLOSA|ENTREPISO/)) return foundation ? "losacim" : "losa";
   return "otro";
 }
@@ -60,7 +63,9 @@ function classify(cls, name) {
 // «Familia:Tipo:123456» de Revit, a veces con «:parte» al final → «Familia:Tipo». Revit deja en objectType solo BEAM, FLOOR o BASESLAB.
 const typeName = product => {
   const name = String(product?.name || "").trim(), short = name.replace(/(:\d+)+$/, "");
-  return (short !== name ? short : product?.objectType || name) || "Sin nombre";
+  // Los modelos publicados desde Revit repiten la clase IFC en objectType: ahí el tipo está en el nombre.
+  const given = /^IFC/i.test(product?.objectType || "") ? "" : product?.objectType;
+  return (short !== name ? short : given || name) || "Sin nombre";
 };
 
 function toNumber(value) {
@@ -80,7 +85,7 @@ const NAMES = {
   slab:   ["NETAREA", "AREA", "SUPERFICIE", "GROSSAREA", "NETFLOORAREA", "GROSSFOOTPRINTAREA"],
   wall:   ["NETSIDEAREA", "AREA", "GROSSSIDEAREA"],
   weight: ["NETWEIGHT", "PESO", "WEIGHT", "MASS", "MASA", "GROSSWEIGHT"],
-  level:  ["BUILDINGSTOREY", "BASECONSTRAINT", "RESTRICCIONDEBASE", "BASELEVEL", "NIVELBASE", "NIVELDEBASE", "REFERENCELEVEL", "NIVELDEREFERENCIA", "LEVEL", "NIVEL", "PISO"],
+  level:  ["BUILDINGSTOREY", "BASECONSTRAINT", "RESTRICCIONDEBASE", "RESTRICCIONBASE", "RESTRICCIONINFERIOR", "NIVELINFERIOR", "BASELEVEL", "NIVELBASE", "NIVELDEBASE", "REFERENCELEVEL", "NIVELDEREFERENCIA", "LEVEL", "NIVEL", "PISO", "SCHEDULELEVEL", "NIVELDETABLADEPLANIFICACION"],
   material: ["STRUCTURALMATERIAL", "MATERIALESTRUCTURAL", "MATERIAL", "LAYER1MATERIAL", "TIPODECONCRETO", "TIPOCONCRETO", "CONCRETO"],
   strength: ["RESISTENCIADELCONCRETO", "RESISTENCIACONCRETO", "RESISTENCIA", "FC", "CONCRETESTRENGTH", "STRENGTHCLASS", "COMPRESSIVESTRENGTH", "RESISTENCIAALACOMPRESION"]
 };
@@ -160,7 +165,8 @@ function materialOf(raw, type, kind, ifc = [], manual) {
   if (!steel) {
     const tries = [[given && strengthOf(given.value, { bare: true }), `Propiedad ${given?.source}`], ...names.map(n => [strengthOf(n, { named: true }), "Material del IFC"]), [strengthOf(`${type} ${raw.product?.name || ""} ${raw.product?.description || ""}`), "Nombre del tipo"]];
     const hit = tries.find(t => t[0]);
-    if (hit) return { material: strengthLabel(hit[0]), strength: hit[0], original, source: hit[1] };
+    const inName = names.map(n => strengthOf(n, { named: true })).find(Boolean);
+    if (hit) return { material: strengthLabel(hit[0]), strength: hit[0], original, source: hit[1], conflict: !!inName && inName !== hit[0] };
   }
   // Los símbolos que Excel usa como comodines romperían las sumas por material.
   return { material: label ? label.replace(/[*?~<>=]/g, " ").trim().slice(0, 120) || NO_MATERIAL : NO_MATERIAL, original, source: label ? "Material del IFC" : "", steel };
@@ -178,10 +184,12 @@ function measure(raw, overrides = {}, geo, ifcMaterials, manual = {}) {
   const slab = kind === "losa" && raw.foundation && !overrides[typeKey];
   if (slab) kind = "losacim";              // contrapiso
   const material = materialOf(raw, type, kind, ifcMaterials, manual[`${typeKey}|${raw.floor}`]);
-  const foreign = kind === "escalera" && !overrides[typeKey] && !material.strength && NOT_CONCRETE.test(plain(material.material)) && !/CONCRET|HORMIGON/.test(plain(material.material));
-  if (foreign) kind = "otro";              // escalera metálica o de madera: no es concreto
+  // Fuera del total: lo que no es concreto, los tramos de una escalera que ya se cuenta completa y las escaleras repetidas en otro modelo.
+  const chosen = !!overrides[typeKey], notConcrete = material.steel || FINISH.test(words(`${type} ${raw.product?.name || ""}`)) || (!material.strength && NOT_CONCRETE.test(plain(material.material)) && !/CONCRET|HORMIGON/.test(plain(material.material)));
+  const excluded = chosen || kind === "refuerzo" ? undefined : raw.repeated ? "repeated" : raw.part ? "part" : notConcrete ? "material" : undefined;
+  if (excluded) kind = "otro";
   const k = KINDS[kind], dims = size(raw.box);
-  const e = { ...raw, properties: undefined, cls, type, typeKey, kind, name: raw.product?.name || type, foreign, onGrade: kind === "losacim" && (slab || /CONTRAPISO|BASESLAB/.test(plain(`${type} ${raw.product?.objectType || ""}`))) };
+  const e = { ...raw, properties: undefined, cls, type, typeKey, kind, name: raw.product?.name || type, excluded, onGrade: kind === "losacim" && (slab || /CONTRAPISO|BASESLAB/.test(plain(`${type} ${raw.product?.objectType || ""}`))) };
   e.materialKey = `${typeKey}|${raw.floor}`;
   Object.assign(e, material);
   const declared = find(raw.properties, "volume"), calculated = find(raw.properties, "volume", { calculated: true });
@@ -206,6 +214,39 @@ function measure(raw, overrides = {}, geo, ifcMaterials, manual = {}) {
 
 const median = list => { const s = [...list].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : undefined; };
 const NO_FLOOR = "Sin piso asignado";
+// Nombres que no son un piso: «Building ()», «<Undefined>» o vacío.
+const isFloor = name => { const s = plain(name).trim(); return !!s && !/^<.*>$|^&LT;|UNDEFINED|^(IFC)?(BUILDING|EDIFICIO|BUILDINGSTOREY)?\s*(\(\s*\))?$/.test(s); };
+
+// Piso por altura para lo que el modelo no relaciona con un nivel. Si no hay ningún piso con nombre, cada grupo de losas a la misma cota es uno.
+// elements: con kind, box y floor. Devuelve Map(elemento → piso).
+function inferFloors(elements) {
+  const out = new Map(), lost = elements.filter(e => e.floor === NO_FLOOR && e.box);
+  if (!lost.length) return out;
+  let levels = [...floorLevels(elements.filter(e => e.floor !== NO_FLOOR))].sort((a, b) => a[1] - b[1]);
+  if (!levels.length) {
+    for (const z of elements.filter(e => e.kind === "losa" || e.kind === "losacim").map(e => e.box?.max.z).filter(Number.isFinite).sort((a, b) => a - b)) {
+      const last = levels.at(-1);
+      if (last && z - last[2] < 1) last[2] = z; else levels.push([`Cota ${z < 0 ? "−" : "+"}${Math.abs(z).toFixed(2).replace(".", ",")} m`, z, z]);
+    }
+  }
+  if (!levels.length) return out;
+  for (const e of lost) {
+    const flat = KINDS[e.kind].group.startsWith("3"), z = flat ? e.box.max.z : e.box.min.z;
+    out.set(e, (flat ? levels.reduce((a, b) => Math.abs(b[1] - z) < Math.abs(a[1] - z) ? b : a) : levels.findLast(l => l[1] <= z + 0.5) || levels[0])[0]);
+  }
+  return out;
+}
+
+const overlapShare = (a, b) => { const v = ["x", "y", "z"].reduce((t, k) => t * Math.max(0, Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k])), 1), s = Math.min(...[a, b].map(q => size(q).reduce((t, n) => t * n, 1))); return s > 0 ? v / s : 0; };
+// Marca los tramos ya incluidos en una escalera completa del mismo modelo y las escaleras de arquitectura que repiten una de la estructura.
+function markStairs(raws) {
+  const text = r => words(`${r.product?.name || ""} ${r.product?.objectType || ""}`), full = raws.filter(r => r.box && STAIR_CLASS.test(plain(r.cls)) && !FINISH.test(text(r)));
+  for (const r of raws) {
+    if (!r.box) continue;
+    if (!STAIR_CLASS.test(plain(r.cls)) && STAIR_PART.test(text(r))) r.part = full.some(s => s.modelId === r.modelId && overlapShare(s.box, r.box) > 0.8);
+    if (r.stairs) r.repeated = full.some(s => !s.stairs && overlapShare(s.box, r.box) > 0.5);
+  }
+}
 
 // Cota de cada piso, deducida del modelo: base de verticales, o cara superior de horizontales, o base de lo que haya.
 function floorLevels(elements) {
@@ -249,10 +290,13 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   add("alta", "Sin volumen", "No suman en el total. El IFC no trae volumen y no se pudo calcular con la geometría.", concrete.filter(e => e.volume === undefined));
   add("alta", "Volumen mayor que el espacio que ocupa el elemento", "Es imposible geométricamente: casi siempre es un problema de unidades al exportar.", concrete.filter(e => e.volume > boxVolume(e) * 1.02 + 0.001));
   add("alta", "Posibles duplicados", "Elementos de la misma clase que ocupan exactamente el mismo espacio. Se están sumando todos.", [...same.values()].filter(l => l.length > 1).flat());
-  add("alta", "Por clasificar", "No se reconoció qué son y no suman en el total. Asígnales un grupo en la tabla.", elements.filter(e => e.kind === "otro" && !e.foreign));
-  add("media", "Escaleras que no son de concreto", "Su material es acero, madera u otro. Quedaron en «Por clasificar» y no suman. Si alguna es de concreto, cámbiala de grupo.", elements.filter(e => e.foreign));
+  add("alta", "Por clasificar", "No se reconoció qué son y no suman en el total. Asígnales un grupo en la tabla.", elements.filter(e => e.kind === "otro" && !e.excluded));
+  const out_ = "Quedaron en «Por clasificar» y no suman. Si alguno sí debe contar, cámbialo de grupo.";
+  add("media", "Elementos que no son de concreto", `Su material o su nombre es de acero, madera, relleno o acabado. ${out_}`, elements.filter(e => e.excluded === "material"));
+  add("media", "Tramos y descansos de escaleras ya contadas", `Revit publica la escalera completa y también sus partes. Se cuenta solo la completa. ${out_}`, elements.filter(e => e.excluded === "part"));
+  add("media", "Escaleras repetidas en arquitectura", `Ocupan el mismo sitio que una escalera del modelo de estructura. ${out_}`, elements.filter(e => e.excluded === "repeated"));
   const stairs = elements.filter(e => e.kind === "escalera");
-  add("alta", "Escaleras en más de un modelo", "Pueden ser las mismas, contadas dos veces. Deja solo un modelo con escaleras.", new Set(stairs.map(e => e.modelId)).size > 1 ? stairs : []);
+  add("media", "Escaleras en más de un modelo", "No ocupan el mismo sitio, así que se suman todas. Comprueba que no sean las mismas en modelos con distinta ubicación.", new Set(stairs.map(e => e.modelId)).size > 1 ? stairs : []);
   add("media", "Escaleras sin concreto confirmado", "El IFC no dice que sean de concreto y se están sumando. Si no lo son, pásalas a «Por clasificar».", stairs.filter(e => !e.strength && !/CONCRET|HORMIGON/.test(plain(e.material))));
   add("media", "El volumen del IFC no coincide con la geometría", "Difieren más de 2 % entre lo que declara el IFC y lo que se mide en la forma 3D. Revisa vacíos, uniones o parámetros editados.", concrete.filter(e => e.declared > 0 && contrast(e) > 0 && Math.abs(e.declared - contrast(e)) > Math.max(0.02 * e.declared, 0.005)));
   const twice = overlaps.reduce((t, o) => t + o.volume, 0);
@@ -268,6 +312,8 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   add("media", "Material sin resistencia", "El IFC trae el material, pero no dice el f'c. Asígnalo en la tabla.", concrete.filter(e => e.material !== NO_MATERIAL && !e.strength && !e.steel));
   add("baja", "Resistencia tomada del nombre del tipo", "El material del IFC no la dice. Comprueba que el nombre esté al día.", concrete.filter(e => e.source === "Nombre del tipo"));
   add("baja", "Resistencia asignada a mano", "No viene del IFC.", concrete.filter(e => e.source === "Asignado a mano"));
+  add("media", "La resistencia y el material no coinciden", "La propiedad de resistencia dice un f'c y el nombre del material otro. Se usó la propiedad. Corrígelo en el modelo o asígnalo en la tabla.", concrete.filter(e => e.conflict));
+  add("baja", "Piso deducido por la altura", "El modelo no dice a qué piso pertenecen. Se asignaron al nivel más cercano por su cota.", elements.filter(e => e.inferred));
   add("media", NO_FLOOR, "El IFC no los relaciona con un nivel.", elements.filter(e => e.floor === NO_FLOOR));
   add("media", "Pila y campana en un solo elemento", "La pieza se modeló completa y todo su volumen está en un solo grupo. Al abrirla se indica cuánto es fuste; la excavación sí los separa.", elements.filter(e => e.shaft));
   add("media", "Volumen medido por Trimble", "El IFC no traía volumen. Se usó el que Trimble calcula con la forma 3D, que Trimble advierte como informativo.", concrete.filter(e => e.fromGeometry));
@@ -277,4 +323,4 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   return out;
 }
 
-if (typeof module !== "undefined") module.exports = { jointElement, isStair, floorLevels, strengthOf, materialOf, contrast, classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };
+if (typeof module !== "undefined") module.exports = { isFloor, inferFloors, markStairs, jointElement, isStair, floorLevels, strengthOf, materialOf, contrast, classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };

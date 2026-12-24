@@ -117,16 +117,16 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=15"></script>
-<script src="geometria.js?v=15"></script>
-<script src="excavacion.js?v=15"></script>
-<script src="acero.js?v=15"></script>
-<script src="nudos.js?v=15"></script>
-<script src="norma.js?v=15"></script>
+<script src="calculo.js?v=16"></script>
+<script src="geometria.js?v=16"></script>
+<script src="excavacion.js?v=16"></script>
+<script src="acero.js?v=16"></script>
+<script src="nudos.js?v=16"></script>
+<script src="norma.js?v=16"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "15";
+const VERSION = "16";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -207,8 +207,8 @@ async function readModel(model, stairs, visible) {
 
   const floors = new Map(), storeys = info.filter(o => plain(o.class) === "IFCBUILDINGSTOREY");
   for (const type of HIERARCHY) for (const s of storeys)
-    for (const child of await attempt(() => ws.viewer.getHierarchyChildren(modelId, [s.id], type, true)) || [])
-      if (!floors.has(child.id)) floors.set(child.id, s.product?.name || `Nivel ${s.id}`);
+    if (isFloor(s.product?.name)) for (const child of await attempt(() => ws.viewer.getHierarchyChildren(modelId, [s.id], type, true)) || [])
+      if (!floors.has(child.id)) floors.set(child.id, s.product.name);
 
   // Una escalera con tramos propios se cuenta por sus tramos.
   const classes = new Set(info.map(o => plain(o.class)));
@@ -223,12 +223,12 @@ async function readModel(model, stairs, visible) {
     return false;
   });
   const boxes = new Map((await batches(physical.map(o => o.id), 200, "Midiendo elementos", part => attempt(() => ws.viewer.getObjectBoundingBoxes(modelId, part)))).map(b => [b.id, b.boundingBox]));
-  const list = physical.map(o => ({ modelId, model: model.name, id: o.id, cls: o.class, product: o.product, properties: o.properties, box: boxes.get(o.id), floor: floors.get(o.id) || find(o.properties, "level", { text: true })?.value }));
+  const list = physical.map(o => ({ modelId, model: model.name, id: o.id, cls: o.class, product: o.product, properties: o.properties, box: boxes.get(o.id), floor: [floors.get(o.id), find(o.properties, "level", { text: true })?.value].find(isFloor) }));
 
   const lost = list.filter(o => !o.floor);
   for (let i = 0; i < lost.length; i += 20) {
     say(`Buscando el piso: ${i} de ${lost.length}…`);
-    await Promise.all(lost.slice(i, i + 20).map(async o => { o.floor = (await attempt(() => ws.viewer.getHierarchyParents(modelId, [o.id], 2, false)))?.[0]?.name || NO_FLOOR; }));
+    await Promise.all(lost.slice(i, i + 20).map(async o => { const name = (await attempt(() => ws.viewer.getHierarchyParents(modelId, [o.id], 2, false)))?.[0]?.name; o.floor = isFloor(name) ? name : NO_FLOOR; }));
   }
   return list;
 }
@@ -256,6 +256,7 @@ async function fromViewer(model) {
 
 // El IFC original del modelo, con el permiso del usuario. La dirección de descarga va firmada: no lleva el acceso.
 async function downloadIfc(model) {
+  if (/\.(rvt|dwg|dgn|skp|nwd|nwc)$/i.test(model.name)) throw new Error(`${model.name} no es un IFC: Trimble no deja leer su forma 3D exacta. Exporta ese modelo a IFC desde el programa de origen`);
   const token = await getToken(), headers = { Authorization: "Bearer " + token };
   const get = async (url, options) => { const r = await fetch(url, options); if (!r.ok) throw new Error(`Trimble respondió ${r.status}`); return r; };
   const region = (await (await get("https://app.connect.trimble.com/tc/api/2.0/regions", { headers })).json()).find(r => r.location === project?.location);
@@ -283,11 +284,14 @@ async function loadEngine() {
   return engine = { api, quickhull };
 }
 
+const stem = name => plain(name).replace(/\.\w+$/, "").trim();
+const property = (r, name) => (r.properties || []).flatMap(s => s.properties || []).find(p => key(p.name) === name && String(p.value ?? "").trim())?.value;
+
 // Abre los IFC, empareja por GUID con lo leído del visor y calcula.
 async function addGeometry(files) {
   const { api } = await loadEngine();
   // Cada archivo se empareja con su propio modelo: dos archivos de Revit pueden repetir identificadores.
-  const wantedIn = name => { const own = raws.filter(r => r.model === name), wanted = new Map(); for (const r of own.length ? own : raws) { const tag = r.product?.name?.match(/:(\d+)$/)?.[1]; if (tag) wanted.set(`tag:${tag}`, r.key); if (r.guid) wanted.set(r.guid, r.key); } return wanted; };
+  const wantedIn = name => { const own = raws.filter(r => stem(r.model) === stem(name)), wanted = new Map(); for (const r of own.length ? own : raws) { const tag = r.product?.name?.match(/:(\d+)$/)?.[1] || property(r, "REVITID"), global = property(r, "IFCGUID"); if (global) wanted.set(longGuid(global), r.key); if (tag) wanted.set(`tag:${tag}`, r.key); if (r.guid) wanted.set(r.guid, r.key); } return wanted; };
   for (const { name, bytes, stairs } of files) {
     geoSay(`Leyendo la geometría de ${name}…`);
     await new Promise(done => setTimeout(done, 30));
@@ -365,6 +369,9 @@ async function read() {
     if (!found.length) throw new Error("No hay elementos visibles en los modelos elegidos. Enciende el edificio en el visor y vuelve a calcular.");
     origin = `${only ? "Solo lo visible en la vista al calcular" : "Modelos completos"}: ${models.map(m => m.name).join(", ")}.${unseen ? ` No entraron ${unseen} elementos ocultos.` : ""}`;
     $("origin").textContent = origin;
+    markStairs(found);
+    const structure = found.filter(r => !r.stairs).map(r => ({ ...measure(r, overrides), raw: r }));
+    for (const [e, floor] of inferFloors(structure)) { e.raw.floor = floor; e.raw.inferred = true; }
     // Los pisos de arquitectura se llaman distinto: la escalera va al piso de la estructura donde arranca.
     const levels = [...floorLevels(found.filter(r => !r.stairs).map(r => measure(r, overrides)))].filter(l => l[0] !== NO_FLOOR).sort((a, b) => a[1] - b[1]);
     if (levels.length) for (const r of found) if (r.stairs && r.box) r.floor = (levels.findLast(l => l[1] <= r.box.min.z + 0.5) || levels[0])[0];
@@ -1002,11 +1009,14 @@ $("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
   materiales: [...Map.groupBy(elements, e => `${e.kind}: ${e.material} | IFC: ${e.original} | ${e.source}`)].map(([k, l]) => `${k} (${l.length})`).slice(0, 100),
   fuentes: [...Map.groupBy(elements, e => `${e.kind}: ${e.volumeSource}`)].map(([k, l]) => `${k} (${l.length})`),
   areas: steelNow().floors.filter(f => f.deck.length).map(f => `${f.floor}: losa ${fmt(f.slab)} m², viga ${fmt(f.beam)} m², ${fmt(f.volume)} m³${f.counted ? "" : " (no construido)"}`),
-  escaleras: elements.filter(e => e.kind === "escalera" || e.foreign).slice(0, 60).map(e => `${e.cls} | ${e.name} | ${e.floor} | ${e.material} | ${fmt(e.volume)} m³`),
+  escaleras: elements.filter(e => e.kind === "escalera" || e.excluded).slice(0, 60).map(e => `${e.cls} | ${e.name} | ${e.floor} | ${e.material} | ${fmt(e.volume)} m³`),
   geometria: $("geo").textContent, nudos: [...Map.groupBy(nodes, n => `${n.floor} | ${nodeState(n)} | ${nodeName(n)}`)].map(([k, l]) => `${k}: ${l.length}, núcleo ${fmt(nodeSum(l).core)} m³, vigas ${fmt(nodeSum(l).near)} m³`),
   revision: structural().signs.map(x => `${x.title}: ${x.elements.length}`), alertas: warnings().map(x => `${x.title}: ${x.elements.length}`), contraste: $("check").textContent,
   fundaciones: elements.filter(e => KINDS[e.kind].group.startsWith("1")).map(e => [e.kind, e.name, e.floor, e.material, `${fmt(e.volume)} m³`, e.box ? `alto ${fmt(e.box.max.z - e.box.min.z)} m, z ${fmt(e.box.min.z)}` : "", ...(e.faces || []).map(f => `${f.name} ${fmt(f.free)} m²`), e.shaft ? `fuste ${fmt(e.shaft.length)} m, ${fmt(e.shaft.volume)} m³` : ""].filter(Boolean).join(" | ")),
-  sinClasificar: samples.otro
+  // Propiedades de nivel que trae un elemento de cada tipo, para saber de dónde sale el piso.
+  niveles: Object.fromEntries(Object.entries(samples).map(([kind, s]) => [kind, (s.propiedades || []).flatMap(q => (q.properties || []).filter(p => /NIVEL|LEVEL|RESTRIC|CONSTRAINT|PISO|STOREY/.test(key(p.name)) && String(p.value ?? "") !== "").map(p => `${q.name}.${p.name}: ${p.value}`))])),
+  deducidos: elements.filter(e => e.inferred).length,
+  sinClasificar: (r => r && { clase: r.cls, producto: r.product, propiedades: r.properties })(raws.find((r, i) => elements[i].kind === "otro" && !elements[i].excluded))
 }, (k, v) => typeof v === "bigint" ? String(v) : v, 1), "Diagnóstico copiado. Pégalo en el chat con Claude."));
 
 guarded(async () => {
