@@ -94,14 +94,14 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=10"></script>
-<script src="geometria.js?v=10"></script>
-<script src="excavacion.js?v=10"></script>
-<script src="acero.js?v=10"></script>
+<script src="calculo.js?v=11"></script>
+<script src="geometria.js?v=11"></script>
+<script src="excavacion.js?v=11"></script>
+<script src="acero.js?v=11"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "10";
+const VERSION = "11";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -471,7 +471,11 @@ function renderExcavation() {
   $("xrows").replaceChildren(...out);
   $("xfoot").replaceChildren(el("tr", {}, el("td", {}, "Total excavación"), ...["", "", fmt(all.element), fmt(all.volume - all.element), fmt(all.volume)].map(x => el("td", {}, x))));
   const shared = piles.reduce((t, p) => t + p.inCap, 0);
+  // El concreto de esta tabla debe ser el mismo de la principal: si no, alguna pila quedó mal leída.
+  const here = add([...parts(piles), ...simple.filter(s => s.kind === "campana")]).element, main = elements.filter(e => e.kind === "pila" || e.kind === "campana").reduce((t, e) => t + (e.volume || 0), 0), off = main > 0 && Math.abs(here / main - 1) > 0.03;
+  $("xnote").className = off ? "alert alta" : "";
   $("xnote").textContent = [
+    off ? `Revisa las pilas antes de usar este total: aquí suman ${fmt(here)} m³ de concreto y en la tabla principal ${fmt(main)} m³.` : main > 0 ? `Concreto de pilas y campanas: ${fmt(here)} m³ aquí y ${fmt(main)} m³ en la tabla principal.` : "",
     `Pilas con anillo de ${fmt(options.ring * 100, 0)} cm a cada lado, medidas desde el tope del cabezote.`,
     shared > 0 ? `El dado también se cuenta completo: ${fmt(shared)} m³ de pila quedan dentro de los dados y se suman en ambos.` : "",
     options.extra ? `Dados, vigas y demás con ${fmt(options.extra, 0)} % adicional.` : "Falta definir el porcentaje por desmoronamiento: dados, vigas y demás van con 0 %.",

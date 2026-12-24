@@ -108,20 +108,40 @@ function faceName(kind, nx, ny, nz) {
   return "Cara " + ({ 0: "+X", 90: "+Y", 180: "−X", 270: "−Y" }[angle] || `a ${angle}°`);
 }
 
-// Campana sin superficie inclinada apreciable: es un tramo de fuste.
-const isStraight = m => {
-  let sloped = 0, vertical = 0;
-  for (let i = 0; i < m.n; i++) { const z = Math.abs(m.normals[i * 3 + 2]); if (z <= 0.1) vertical += m.areas[i]; else if (z < 0.98) sloped += m.areas[i]; }
-  return vertical > 0 && sloped < 0.03 * (sloped + vertical);
-};
+// Parte recta de una pila o campana: baja desde el tope hasta la primera cara que se sale del círculo del fuste.
+// { x, y, d, from: cota donde ensancha, o undefined si todo es recto }
+function shaftShape(m) {
+  return m.shaft ??= (() => {
+    const t = m.t, steps = [], top = m.max[2];
+    for (let i = 0; i < m.n; i++) if (Math.abs(m.normals[i * 3 + 2]) > 0.1 && m.areas[i] > 1e-6) steps.push([Math.max(t[i * 9 + 2], t[i * 9 + 5], t[i * 9 + 8]), i]);
+    steps.sort((a, b) => b[0] - a[0]);
+    const circleAt = z => {
+      const min = [Infinity, Infinity], max = [-Infinity, -Infinity], own = [];
+      for (let i = 0; i < t.length; i += 3) if (t[i + 2] >= z - 0.002) { own.push(i); for (const k of [0, 1]) { min[k] = Math.min(min[k], t[i + k]); max[k] = Math.max(max[k], t[i + k]); } }
+      const x = (min[0] + max[0]) / 2, y = (min[1] + max[1]) / 2;
+      // Radio hasta los vértices: el círculo llega del IFC como un polígono inscrito.
+      return { x, y, r: own.reduce((r, i) => Math.max(r, Math.hypot(t[i] - x, t[i + 1] - y)), 0) };
+    };
+    let last, c;
+    for (const [z, i] of steps) {
+      if (last === undefined || last - z > 0.001) { c = circleAt(z); last = z; }
+      if ([0, 3, 6].some(k => Math.hypot(t[i * 9 + k] - c.x, t[i * 9 + k + 1] - c.y) > c.r + 0.01)) return { x: c.x, y: c.y, d: 2 * c.r, from: z };
+    }
+    c = circleAt(-Infinity);
+    return { x: c.x, y: c.y, d: 2 * c.r, from: undefined };
+  })();
+}
 
-// Fuste incluido en la pieza de la campana: lo que queda por encima del tramo inclinado.
+// Campana que nunca ensancha: es un tramo de fuste.
+const isStraight = m => shaftShape(m).from === undefined;
+
+// Fuste incluido en la pieza de la campana: lo que queda por encima del cambio de sección.
 function shaftOf(m) {
-  const name = bellFaces(m); let from = -Infinity;
-  for (let i = 0; i < m.n; i++) if (name(i) === "Superficie inclinada") from = Math.max(from, m.t[i * 9 + 2], m.t[i * 9 + 5], m.t[i * 9 + 8]);
-  const length = m.max[2] - from;
-  if (!Number.isFinite(from) || length < 0.05) return undefined;
-  let sum = 0;
+  const { from, d } = shaftShape(m), length = m.max[2] - from;
+  if (from === undefined || length < 0.05) return undefined;
+  let cap = 0, sum = 0;
+  for (let i = 0; i < m.n; i++) if (Math.abs(m.normals[i * 3 + 2]) > 0.98 && m.t[i * 9 + 2] > m.max[2] - 0.02) cap += m.areas[i];
+  if (Math.abs(cap / (Math.PI * d * d / 4) - 1) < 0.06) return { length, volume: cap * length };
   const cell = rays(m, 4000, (x, y) => { const s = spans(m, x, y) || NONE; for (let i = 0; i < s.length; i += 2) sum += Math.max(0, s[i + 1] - Math.max(s[i], from)); });
   return { length, volume: sum * cell };
 }
@@ -354,4 +374,4 @@ function readIfc(api, bytes, wanted, into, materials = new Map(), codes = {}, ty
   } finally { api.CloseModel(id); }
 }
 
-if (typeof module !== "undefined") module.exports = { spans, rays, isStraight, shaftOf, foundationBeams, approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };
+if (typeof module !== "undefined") module.exports = { shaftShape, spans, rays, isStraight, shaftOf, foundationBeams, approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };

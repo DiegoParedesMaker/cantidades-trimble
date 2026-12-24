@@ -34,8 +34,8 @@ const NOT_CONCRETE = /ACERO|STEEL|METAL|MADERA|WOOD|ALUMIN|VIDRIO|GLASS/;
 function classify(cls, name) {
   const c = plain(cls), n = words(name), has = re => re.test(n);
   if (/^IFC(REINFORC|TENDON)/.test(c)) return "refuerzo";
-  // «PILA + CAMPANA» y «PILA SIN CAMPANA» son pilas; «Campana Pila 2A» es la campana suelta.
-  if (has(/CAMPANA|ACAMPANAD|\bBELL\b/)) return has(/SIN CAMPANA|\bPILA\b.*\bCAMPANA/) ? "pila" : "campana";
+  // «PILA + CAMPANA» y «PILA SIN CAMPANA» son pilas; «Campana Pila 2A» es la campana suelta, aunque Revit repita el nombre en familia y tipo.
+  if (has(/CAMPANA|ACAMPANAD|\bBELL\b/)) return has(/^(?:(?!CAMPANA).)*(SIN CAMPANA|\bPILA\b.*\bCAMPANA)/) ? "pila" : "campana";
   if (has(/\b(DADO|DADOS|CABEZAL|CABEZALES|ENCEPADO|PILE CAP)\b/)) return "dado";
   const foundation = has(/CIMENTA|FUNDACI|FOUNDATION|GRADE BEAM|\bAMARRE\b|\bVC ?\d*\b/);
   if (foundation && (c.startsWith("IFCBEAM") || has(/\bVIGA/))) return "vigacim";
