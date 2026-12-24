@@ -1,0 +1,169 @@
+"use strict";
+// Clasificación, lectura de cantidades y alertas. Sin acceso a Trimble ni a la pantalla.
+
+const plain = s => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toUpperCase();
+const words = s => plain(s).replace(/[^A-Z0-9]+/g, " ").trim();
+const key = s => plain(s).replace(/[^A-Z0-9]/g, "");
+
+// Orden de presentación. «measures» indica qué columnas tienen sentido; noTotal queda fuera de los acumulados superiores.
+const KINDS = {
+  pila:      { group: "1. Fundaciones", name: "Pilas", measures: "LV", standing: true },
+  campana:   { group: "1. Fundaciones", name: "Campanas", measures: "V" },
+  dado:      { group: "1. Fundaciones", name: "Dados y cabezales", measures: "V" },
+  zapata:    { group: "1. Fundaciones", name: "Zapatas", measures: "V" },
+  vigacim:   { group: "1. Fundaciones", name: "Vigas de cimentación", measures: "LV" },
+  losacim:   { group: "1. Fundaciones", name: "Losas de cimentación", measures: "AV" },
+  columna:   { group: "2. Elementos verticales", name: "Columnas", measures: "LV", standing: true },
+  muro:      { group: "2. Elementos verticales", name: "Muros y pantallas", measures: "AV", standing: true },
+  viga:      { group: "3. Elementos horizontales", name: "Vigas", measures: "LV" },
+  vigueta:   { group: "3. Elementos horizontales", name: "Viguetas", measures: "LV" },
+  losa:      { group: "3. Elementos horizontales", name: "Losas", measures: "AV" },
+  escalera:  { group: "4. Escaleras y rampas", name: "Escaleras y rampas", measures: "V" },
+  refuerzo:  { group: "5. Acero de refuerzo", name: "Acero de refuerzo", measures: "W", noTotal: true },
+  otro:      { group: "6. Por clasificar", name: "Por clasificar", measures: "V", noTotal: true }
+};
+
+const NOT_PHYSICAL = /^IFC(PROJECT|SITE|BUILDING|BUILDINGSTOREY|SPACE|ZONE|GROUP|GRID|GRIDAXIS|ANNOTATION|OPENING\w*|VIRTUALELEMENT|SPATIAL\w*|SYSTEM|STRUCTURAL\w*|REL\w+|\w+TYPE)$/;
+
+// El nombre manda en fundaciones, porque Revit suele exportar pilas y campanas como columna, zapata o genérico.
+function classify(cls, name) {
+  const c = plain(cls), n = words(name), has = re => re.test(n);
+  if (/^IFC(REINFORC|TENDON)/.test(c)) return "refuerzo";
+  if (has(/CAMPANA|ACAMPANAD|\bBELL\b/)) return "campana";
+  if (has(/\b(DADO|DADOS|CABEZAL|CABEZALES|ENCEPADO|PILE CAP)\b/)) return "dado";
+  const foundation = has(/CIMENTA|FUNDACI|FOUNDATION|GRADE BEAM|\bAMARRE\b|\bVC ?\d*\b/);
+  if (foundation && (c.startsWith("IFCBEAM") || has(/\bVIGA/))) return "vigacim";
+  if (c === "IFCPILE" || has(/\bPILAS?(?=\b|\d)|PILOTE|CAISSON|\bPILES?\b/)) return "pila";
+  if (c.startsWith("IFCFOOTING")) return has(/LOSA|PLACA|SLAB|RAFT/) ? "losacim" : has(/VIGA|BEAM/) ? "vigacim" : "zapata";
+  if (has(/\bZAPATA/)) return "zapata";
+  if (c.startsWith("IFCSLAB")) return foundation || has(/CONTRAPISO|BASESLAB/) ? "losacim" : "losa";
+  if (c.startsWith("IFCCOLUMN")) return "columna";
+  if (c.startsWith("IFCWALL")) return "muro";
+  if (c.startsWith("IFCBEAM")) return has(/VIGUETA|NERVIO|NERVADURA|JOIST/) ? "vigueta" : "viga";
+  if (/^IFC(STAIR|RAMP)/.test(c)) return "escalera";
+  if (has(/\bCOLUMNA/)) return "columna";
+  if (has(/\bMURO|PANTALLA/)) return "muro";
+  if (has(/VIGUETA/)) return "vigueta";
+  if (has(/\bVIGA/)) return "viga";
+  if (has(/\bLOSA|ENTREPISO/)) return foundation ? "losacim" : "losa";
+  return "otro";
+}
+
+// «Familia:Tipo:123456» de Revit → «Familia:Tipo»
+const typeName = product => (product?.objectType || String(product?.name || "").replace(/:\d+$/, "") || "Sin nombre").trim();
+
+function toNumber(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  let s = String(value ?? "").trim().match(/^-?[\d.,]+/)?.[0];
+  if (!s) return null;
+  if (s.includes(",") && s.includes(".")) s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+  else s = s.replace(",", ".");
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+const NAMES = {
+  volume: ["NETVOLUME", "VOLUMENNETO", "VOLUME", "VOLUMEN", "GROSSVOLUME", "VOLUMENBRUTO"],
+  length: ["LENGTH", "LONGITUD", "LARGO", "CUTLENGTH", "UNCONNECTEDHEIGHT", "HEIGHT", "ALTURA"],
+  slab:   ["NETAREA", "AREA", "GROSSAREA", "NETFLOORAREA", "GROSSFOOTPRINTAREA"],
+  wall:   ["NETSIDEAREA", "AREA", "GROSSSIDEAREA"],
+  weight: ["NETWEIGHT", "PESO", "WEIGHT", "MASS", "MASA", "GROSSWEIGHT"],
+  level:  ["BUILDINGSTOREY", "BASECONSTRAINT", "RESTRICCIONDEBASE", "BASELEVEL", "NIVELBASE", "NIVELDEBASE", "REFERENCELEVEL", "NIVELDEREFERENCIA", "LEVEL", "NIVEL", "PISO"],
+  material: ["STRUCTURALMATERIAL", "MATERIALESTRUCTURAL", "MATERIAL"]
+};
+const CALCULATED = /CALCULATEDGEOMETRY/;
+// PropertyType de la API: 0 longitud en mm, 1 m², 2 m³, 3 kg. Con cualquier otro tipo no se conoce la unidad.
+const MEASURE = { length: 0, slab: 1, wall: 1, volume: 2, weight: 3 };
+
+function find(properties, what, { calculated = false, text = false } = {}) {
+  for (const wanted of NAMES[what])
+    for (const set of properties || []) {
+      if (CALCULATED.test(key(set.name)) !== calculated) continue;
+      for (const p of set.properties || []) {
+        if (key(p.name) !== wanted) continue;
+        const source = `${set.name || "?"}.${p.name}`;
+        if (text) { if (String(p.value ?? "").trim()) return { value: String(p.value).trim(), source }; continue; }
+        const n = toNumber(p.value);
+        if (n === null || n < 0) continue;
+        const known = p.type === MEASURE[what];
+        return { value: what === "length" && known ? n / 1000 : n, source, known, gross: /GROSS|BRUTO/.test(wanted) };
+      }
+    }
+  return null;
+}
+
+const size = box => box && ["x", "y", "z"].map(k => box.max[k] - box.min[k]);
+
+// raw: { modelId, model, id, cls, product, properties, box, floor }
+function measure(raw, overrides = {}) {
+  const type = typeName(raw.product), cls = plain(raw.cls) || "SIN CLASE";
+  const typeKey = `${cls}|${type}`;
+  const kind = KINDS[overrides[typeKey]] ? overrides[typeKey] : classify(cls, `${raw.product?.name || ""} ${raw.product?.objectType || ""} ${raw.product?.description || ""}`);
+  const k = KINDS[kind], dims = size(raw.box);
+  const e = { ...raw, properties: undefined, cls, type, typeKey, kind, name: raw.product?.name || type, material: find(raw.properties, "material", { text: true })?.value || "" };
+  const declared = find(raw.properties, "volume"), calculated = find(raw.properties, "volume", { calculated: true });
+  e.declared = declared?.value ?? null;
+  e.calculated = calculated?.value ?? null;
+  const volume = declared?.value > 0 ? declared : calculated?.value > 0 ? calculated : null;
+  if (k.measures.includes("V") && volume) Object.assign(e, { volume: volume.value, volumeSource: volume.source, gross: !!volume.gross, fromGeometry: volume === calculated, unitUnknown: !volume.known });
+  if (k.measures.includes("L")) {
+    const length = find(raw.properties, "length");
+    let value = length?.value;
+    if (length && !length.known && dims) value = [value, value / 1000].find(v => v <= Math.hypot(...dims) * 1.05);
+    if (value > 0) e.length = value;
+    else if (k.standing && dims) { e.length = dims[2]; e.lengthFromBox = true; }
+  }
+  if (k.measures.includes("A")) e.area = find(raw.properties, kind === "muro" ? "wall" : "slab")?.value || undefined;
+  if (k.measures.includes("W")) e.weight = find(raw.properties, "weight")?.value || undefined;
+  return e;
+}
+
+const median = list => { const s = [...list].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : undefined; };
+const NO_FLOOR = "Sin piso asignado";
+
+// Cota de cada piso, deducida del modelo: base de verticales, o cara superior de horizontales, o base de lo que haya.
+function floorLevels(elements) {
+  const levels = new Map();
+  for (const [floor, own] of Map.groupBy(elements.filter(e => e.box), e => e.floor)) {
+    const standing = own.filter(e => e.kind === "columna" || e.kind === "muro"), flat = own.filter(e => KINDS[e.kind].group.startsWith("3"));
+    levels.set(floor, standing.length ? median(standing.map(e => e.box.min.z)) : flat.length ? median(flat.map(e => e.box.max.z)) : median(own.map(e => e.box.min.z)));
+  }
+  return levels;
+}
+function floorOrder(elements) {
+  const levels = floorLevels(elements), z = f => f === NO_FLOOR ? Infinity : levels.get(f) ?? 1e9;
+  return (a, b) => (z(a) - z(b)) || a.localeCompare(b, "es", { numeric: true });
+}
+
+function totals(elements) {
+  const all = elements.every(e => KINDS[e.kind].noTotal), own = all ? elements : elements.filter(e => !KINDS[e.kind].noTotal);
+  const single = new Set(own.map(e => e.kind)).size === 1, sum = f => own.some(e => e[f] !== undefined) ? own.reduce((t, e) => t + (e[f] || 0), 0) : undefined;
+  return { count: own.length, volume: sum("volume"), length: single ? sum("length") : undefined, area: single ? sum("area") : undefined, weight: single ? sum("weight") : undefined };
+}
+
+function alerts(elements) {
+  const out = [], add = (level, title, help, list) => { if (list.length) out.push({ level, title, help, elements: list }); };
+  const concrete = elements.filter(e => KINDS[e.kind].measures.includes("V"));
+  const boxVolume = e => e.box ? size(e.box).reduce((a, b) => a * b, 1) : undefined;
+  const levels = [...floorLevels(elements.filter(e => e.floor !== NO_FLOOR)).values()];
+  const same = new Map();
+  for (const e of elements) if (e.box && e.kind !== "refuerzo") {
+    const id = [e.kind, ...["x", "y", "z"].flatMap(k => [e.box.min[k], e.box.max[k]].map(v => Math.round(v * 100)))].join();
+    same.set(id, [...(same.get(id) || []), e]);
+  }
+  add("alta", "Sin volumen", "No suman en el total. El IFC no trae volumen y Trimble tampoco lo calculó.", concrete.filter(e => e.volume === undefined));
+  add("alta", "Volumen mayor que el espacio que ocupa el elemento", "Es imposible geométricamente: casi siempre es un problema de unidades al exportar.", concrete.filter(e => e.volume > boxVolume(e) * 1.02 + 0.001));
+  add("alta", "Posibles duplicados", "Elementos de la misma clase que ocupan exactamente el mismo espacio. Se están sumando todos.", [...same.values()].filter(l => l.length > 1).flat());
+  add("alta", "Por clasificar", "No se reconoció qué son y no suman en el total. Asígnales un grupo en la tabla.", elements.filter(e => e.kind === "otro"));
+  add("media", "El volumen del IFC no coincide con la geometría", "Difieren más de 2 % entre lo que declara el IFC y lo que Trimble mide en la forma 3D. Revisa vacíos, uniones o parámetros editados.", concrete.filter(e => e.declared > 0 && e.calculated > 0 && Math.abs(e.declared - e.calculated) > Math.max(0.02 * e.declared, 0.005)));
+  add("media", "Columnas o muros que atraviesan varios pisos", "Todo su volumen quedó en el piso de su base. Conviene partirlos por nivel al exportar.", elements.filter(e => (e.kind === "columna" || e.kind === "muro") && e.box && levels.filter(z => z > e.box.min.z + 1 && z < e.box.max.z - 1).length));
+  add("media", NO_FLOOR, "El IFC no los relaciona con un nivel.", elements.filter(e => e.floor === NO_FLOOR));
+  add("media", "Pila y campana en un solo elemento", "El nombre menciona las dos. El volumen completo quedó en «Campanas» y no se puede separar desde el IFC.", elements.filter(e => /\bPILA/.test(words(e.name + " " + e.type)) && /CAMPANA/.test(words(e.name + " " + e.type))));
+  add("media", "Volumen medido por Trimble", "El IFC no traía volumen. Se usó el que Trimble calcula con la forma 3D, que Trimble advierte como informativo.", concrete.filter(e => e.fromGeometry));
+  add("media", "Volumen bruto", "No descuenta vacíos ni recortes.", concrete.filter(e => e.gross));
+  add("media", "Unidad del volumen sin confirmar", "La propiedad llegó sin unidad; se leyó como m³.", concrete.filter(e => e.unitUnknown && !e.fromGeometry && e.volume !== undefined));
+  add("baja", "Longitud medida en el modelo", "El IFC no trae longitud; se usó la altura del elemento.", elements.filter(e => e.lengthFromBox));
+  return out;
+}
+
+if (typeof module !== "undefined") module.exports = { classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };

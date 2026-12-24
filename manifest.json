@@ -1,0 +1,7 @@
+{
+  "title": "Cantidades de estructura",
+  "description": "Cuantifica los modelos estructurales por grupo y piso, y marca en el modelo lo que se elige en la tabla.",
+  "url": "https://diegoparedesmaker.github.io/cantidades-trimble/index.html",
+  "icon": "https://diegoparedesmaker.github.io/cantidades-trimble/icon.svg",
+  "extensionType": ["3dviewer"]
+}

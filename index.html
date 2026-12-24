@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cantidades de estructura</title>
+<style>
+body{font:14px/1.4 "Open Sans",system-ui,sans-serif;color:#252a2e;background:#fff;margin:0;padding:12px;max-width:1100px}
+h1{font-size:18px;margin:0 0 8px}h2{font-size:15px;margin:18px 0 6px}
+#status{position:sticky;top:0;z-index:2;margin:0 0 8px;padding:8px;background:#e8f1f8;border-left:4px solid #0063a3;overflow-wrap:anywhere}#status.bad{background:#fbeaea;border-color:#ab1f26}
+[hidden]{display:none!important}
+button,select{font:inherit}
+.b{padding:7px 12px;margin:0 6px 8px 0;border:1px solid #0063a3;border-radius:3px;background:#fff;color:#0063a3;cursor:pointer}
+.b.main{background:#0063a3;color:#fff}.b:disabled{opacity:.5;cursor:default}
+fieldset{border:1px solid #e0e1e9;margin:0 0 8px;padding:6px 10px}fieldset label{display:block;padding:3px 0;overflow-wrap:anywhere}
+#view{padding:5px;border:1px solid #6a6e79;border-radius:3px;background:#fff;max-width:100%}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:5px 6px;text-align:right;border-bottom:1px solid #e0e1e9;font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:top}
+th:first-child,td:first-child{text-align:left;white-space:normal;min-width:150px;overflow-wrap:anywhere}
+thead th{background:#0063a3;color:#fff;font-weight:600}
+tr.l0>td{font-weight:700;background:#e8f1f8}tr.l1>td{font-weight:600}
+tr.on>td{background:#fff3d6}
+tfoot td{font-weight:700;border-top:2px solid #0063a3}
+.name{display:flex;gap:4px;align-items:flex-start}
+.name button{border:0;background:none;padding:0;color:inherit;font-weight:inherit;text-align:left;cursor:pointer}
+.name .open{flex:0 0 18px;color:#0063a3}
+td select{max-width:170px;font-size:12px;margin:3px 0 0 22px}
+.alert{border-left:4px solid #6a6e79;padding:6px 8px;margin:0 0 6px;background:#f7f7fa}.alert.alta{border-color:#ab1f26}.alert.media{border-color:#e49325}
+.alert button{border:0;background:none;padding:0;color:#0063a3;text-decoration:underline;cursor:pointer}
+:focus-visible{outline:3px solid #fbad26;outline-offset:1px}
+table:not(.weight) :is(th,td):nth-child(6){display:none}
+#version{color:#585c65;font-size:11px}
+</style>
+</head>
+<body>
+<h1>Cantidades de estructura</h1>
+<p id="status" role="status">Conectando…</p>
+<fieldset><legend>Modelos cargados</legend><div id="models"></div></fieldset>
+<button class="b main" id="read" disabled>Calcular cantidades</button><button class="b" id="reload">Actualizar lista de modelos</button>
+<div id="result" hidden>
+  <p><label>Organizar por <select id="view">
+    <option value="kind">Grupo › elemento › piso</option>
+    <option value="floor">Piso › elemento</option>
+    <option value="model">Modelo › elemento › piso</option>
+  </select></label></p>
+  <p>Pulsa un nombre para verlo en el modelo. Con Ctrl sumas varias filas.</p>
+  <button class="b" id="reveal">Mostrar todo</button><button class="b" id="native">Ver selección en la Tabla de datos</button><button class="b" id="excel">Descargar Excel</button><button class="b" id="copy">Copiar tabla</button>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Concepto</th><th scope="col">Und</th><th scope="col">Long. m</th><th scope="col">Área m²</th><th scope="col">Vol. m³</th><th scope="col">Peso kg</th></tr></thead>
+    <tbody id="rows"></tbody><tfoot id="foot"></tfoot>
+  </table></div>
+  <h2>Confiabilidad</h2>
+  <p id="check"></p>
+  <div id="alerts"></div>
+  <p>Esta revisión no detecta concreto contado dos veces donde se cruzan vigas, columnas y losas, ni elementos que nadie modeló. Tampoco incluye desperdicio.</p>
+  <button class="b" id="diagnostic">Copiar diagnóstico</button>
+</div>
+<p id="version"></p>
+
+<script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
+<script src="calculo.js?v=1"></script>
+<script>
+"use strict";
+// Subir a la vez aquí, en version.json y en «calculo.js?v=».
+const VERSION = "1";
+const $ = id => document.getElementById(id);
+const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
+const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const guarded = async fn => { try { await fn(); } catch (e) { say(e.message || String(e), true); } };
+const attempt = async fn => { try { return await fn(); } catch { return undefined; } };
+const fmt = (n, d = 2) => n === undefined ? "" : n.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+let ws, project, raws = [], elements = [], selected = new Map(), open = new Set(), skipped = {}, samples = {}, turn = 0;
+const STORE = "cantidades.tipos";
+let overrides = {};
+try { overrides = JSON.parse(localStorage.getItem(STORE)) || {}; } catch { /* sin almacenamiento, las reclasificaciones duran la sesión */ }
+
+// GitHub Pages deja la página 10 minutos en caché: si hay una versión nueva, se recarga con otra dirección.
+async function checkVersion() {
+  $("version").textContent = `Versión ${VERSION}`;
+  try {
+    const { version } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
+    const url = new URL(location.href);
+    if (version === VERSION || url.searchParams.get("v") === version) return true;
+    url.searchParams.set("v", version);
+    location.replace(url);
+    return false;
+  } catch { return true; }
+}
+
+const STRUCTURE = /(^|[^A-Z])(EST|STR|E|ESTRUCTURA\w*|STRUCTUR\w*)(?=[^A-Z]|$)/;
+async function listModels() {
+  const models = await ws.viewer.getModels("loaded");
+  const structural = models.filter(m => STRUCTURE.test(plain(m.name).replace(/\.\w+$/, "")));
+  $("models").replaceChildren(...models.map(m => {
+    const box = el("input", { type: "checkbox", checked: !structural.length || structural.includes(m) });
+    box.model = m;
+    return el("label", {}, box, ` ${m.name}`);
+  }));
+  $("read").disabled = !models.length;
+  say(models.length ? "Marca los modelos estructurales y pulsa «Calcular cantidades»." : "Carga en el visor los modelos estructurales y pulsa «Actualizar lista de modelos».", !models.length);
+}
+
+async function batches(ids, n, label, fn) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += n) {
+    say(`${label}: ${Math.min(i + n, ids.length)} de ${ids.length}…`);
+    out.push(...(await fn(ids.slice(i, i + n)) || []));
+  }
+  return out;
+}
+
+const HIERARCHY = [2, 1, 3];              // contención espacial, jerarquía espacial, contención
+
+async function readModel(model) {
+  const all = await ws.viewer.getObjects();
+  const mine = all.filter(o => o.modelId === model.versionId || o.modelId === model.id);
+  if (!mine.length) throw new Error(`Trimble no entregó los objetos de ${model.name}. Comprueba que esté visible en el visor.`);
+  const modelId = mine[0].modelId;
+  const extra = await attempt(() => ws.viewer.getObjects({ parameter: { class: "IFCBUILDINGSTOREY" } })) || [];
+  const ids = [...new Set([...mine, ...extra.filter(o => o.modelId === modelId)].flatMap(o => o.objects.map(x => x.id)))];
+  const info = await batches(ids, 200, `Leyendo ${model.name}`, part => ws.viewer.getObjectProperties(modelId, part));
+
+  const floors = new Map(), storeys = info.filter(o => plain(o.class) === "IFCBUILDINGSTOREY");
+  for (const type of HIERARCHY) for (const s of storeys)
+    for (const child of await attempt(() => ws.viewer.getHierarchyChildren(modelId, [s.id], type, true)) || [])
+      if (!floors.has(child.id)) floors.set(child.id, s.product?.name || `Nivel ${s.id}`);
+
+  // Una escalera con tramos propios se cuenta por sus tramos.
+  const classes = new Set(info.map(o => plain(o.class)));
+  const container = c => (c === "IFCSTAIR" && classes.has("IFCSTAIRFLIGHT")) || (c === "IFCRAMP" && classes.has("IFCRAMPFLIGHT")) || c === "IFCELEMENTASSEMBLY";
+  const physical = info.filter(o => {
+    const c = plain(o.class);
+    if (!NOT_PHYSICAL.test(c) && !container(c)) return true;
+    skipped[c] = (skipped[c] || 0) + 1;
+    return false;
+  });
+  const boxes = new Map((await batches(physical.map(o => o.id), 200, "Midiendo elementos", part => attempt(() => ws.viewer.getObjectBoundingBoxes(modelId, part)))).map(b => [b.id, b.boundingBox]));
+  const list = physical.map(o => ({ modelId, model: model.name, id: o.id, cls: o.class, product: o.product, properties: o.properties, box: boxes.get(o.id), floor: floors.get(o.id) || find(o.properties, "level", { text: true })?.value }));
+
+  const lost = list.filter(o => !o.floor);
+  for (let i = 0; i < lost.length; i += 20) {
+    say(`Buscando el piso: ${i} de ${lost.length}…`);
+    await Promise.all(lost.slice(i, i + 20).map(async o => { o.floor = (await attempt(() => ws.viewer.getHierarchyParents(modelId, [o.id], 2, false)))?.[0]?.name || NO_FLOOR; }));
+  }
+  return list;
+}
+
+async function read() {
+  const models = [...$("models").querySelectorAll("input:checked")].map(i => i.model);
+  if (!models.length) throw new Error("Marca al menos un modelo.");
+  $("read").disabled = true;
+  try {
+    skipped = {}; samples = {};
+    const found = [];
+    for (const m of models) found.push(...await readModel(m));
+    raws = found;
+    selected.clear(); open.clear();
+    recalculate();
+    $("result").hidden = false;
+    say(`${elements.length} elementos leídos de ${models.length} modelo${models.length > 1 ? "s" : ""}.`);
+  } finally { $("read").disabled = false; }
+}
+
+function recalculate() {
+  elements = raws.map(r => measure(r, overrides));
+  raws.forEach((r, i) => { samples[elements[i].kind] ??= { clase: r.cls, producto: r.product, propiedades: r.properties }; });
+  render();
+}
+
+const BY = {
+  group: e => KINDS[e.kind].group, kind: e => KINDS[e.kind].name, floor: e => e.floor, model: e => e.model, type: e => e.type
+};
+const VIEWS = { kind: ["group", "kind", "floor", "type"], floor: ["floor", "kind", "type"], model: ["model", "kind", "floor", "type"] };
+const KIND_ORDER = Object.values(KINDS).map(k => k.name);
+
+function split(list, by) {
+  const order = by === "floor" ? floorOrder(elements) : by === "kind" ? (a, b) => KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b) : (a, b) => a.localeCompare(b, "es", { numeric: true });
+  return [...Map.groupBy(list, BY[by])].sort((a, b) => order(a[0], b[0]));
+}
+
+const cells = t => [fmt(t.count, 0), fmt(t.length), fmt(t.area), fmt(t.volume), fmt(t.weight)].map(x => el("td", {}, x));
+
+function rowsFor(list, path, level) {
+  const view = VIEWS[$("view").value], by = view[level];
+  const nodes = by ? split(list, by) : list.map(e => [`${e.name} (${e.id})`, [e]]);
+  return nodes.flatMap(([name, own]) => {
+    const id = JSON.stringify([...path, by ? name : own[0].modelId + own[0].id]), isOpen = open.has(id);
+    const pick = el("button", { type: "button", title: "Ver en el modelo" }, name);
+    pick.setAttribute("aria-pressed", selected.has(id));
+    pick.onclick = ev => guarded(() => choose(id, own, ev.ctrlKey || ev.metaKey));
+    const toggle = by ? el("button", { type: "button", className: "open" }, isOpen ? "▾" : "▸") : el("span", { className: "open" });
+    if (by) {
+      toggle.setAttribute("aria-label", `${isOpen ? "Cerrar" : "Abrir"} ${name}`);
+      toggle.setAttribute("aria-expanded", isOpen);
+      toggle.onclick = () => { isOpen ? open.delete(id) : open.add(id); render(id); };
+    }
+    toggle.dataset.id = id;
+    const first = el("td", {}, el("div", { className: "name" }, toggle, pick));
+    first.style.paddingLeft = `${6 + level * 12}px`;
+    if (by === "type") first.append(mover(own));
+    const row = el("tr", { className: `l${level}${selected.has(id) ? " on" : ""}` }, first, ...cells(totals(own)));
+    return [row, ...(isOpen ? rowsFor(own, [...path, name], level + 1) : [])];
+  });
+}
+
+function mover(own) {
+  const s = el("select", {}, ...Object.entries(KINDS).map(([k, v]) => el("option", { value: k, selected: k === own[0].kind }, v.name)));
+  s.setAttribute("aria-label", `Grupo de ${own[0].type}`);
+  s.onchange = () => {
+    for (const t of new Set(own.map(e => e.typeKey))) overrides[t] = s.value;
+    try { localStorage.setItem(STORE, JSON.stringify(overrides)); } catch { /* dura la sesión */ }
+    selected.clear();
+    recalculate();
+    say(`«${own[0].type}» quedó en ${KINDS[s.value].name}. Se recordará en este navegador.`);
+  };
+  return s;
+}
+
+function render(focus) {
+  $("rows").replaceChildren(...rowsFor(elements, [$("view").value], 0));
+  document.querySelector("table").classList.toggle("weight", elements.some(e => e.weight));
+  const t = totals(elements);
+  $("foot").replaceChildren(el("tr", {}, el("td", {}, "Total (sin acero ni «Por clasificar»)"), ...cells({ ...t, length: undefined, area: undefined, weight: undefined })));
+  if (focus) [...$("rows").querySelectorAll("button.open")].find(b => b.dataset.id === focus)?.focus();
+
+  const both = elements.filter(e => e.declared > 0 && e.calculated > 0 && KINDS[e.kind].measures.includes("V"));
+  const a = both.reduce((s, e) => s + e.declared, 0), b = both.reduce((s, e) => s + e.calculated, 0);
+  $("check").textContent = both.length
+    ? `En ${both.length} elementos se pudo comparar: el IFC declara ${fmt(a)} m³ y Trimble mide ${fmt(b)} m³ en la forma 3D (diferencia ${fmt(100 * (b - a) / a)} %).`
+    : "No hay dos volúmenes independientes para comparar, así que el total no tiene contraste.";
+  $("alerts").replaceChildren(...alerts(elements).map(x => {
+    const see = el("button", { type: "button" }, "Ver en el modelo");
+    see.onclick = () => guarded(() => choose(`alerta:${x.title}`, x.elements));
+    return el("div", { className: `alert ${x.level}` }, el("strong", {}, `${x.title}: ${x.elements.length}. `), `${x.help} `, see);
+  }));
+}
+
+const selector = list => ({ modelObjectIds: [...Map.groupBy(list, e => e.modelId)].map(([modelId, own]) => ({ modelId, objectRuntimeIds: own.map(e => e.id), recursive: true })) });
+const HIGHLIGHT = { r: 251, g: 140, b: 0, a: 255 }, GHOST = { r: 170, g: 175, b: 185, a: 50 };
+
+async function choose(id, list, add) {
+  const now = ++turn;
+  if (add && selected.has(id)) selected.delete(id);
+  else { if (!add) selected.clear(); selected.set(id, list); }
+  render(); [...$("rows").querySelectorAll("[aria-pressed=true]")][0]?.focus({ preventScroll: true });
+  const own = [...new Set([...selected.values()].flat())];
+  if (!own.length) return reveal();
+  const steps = [
+    () => ws.viewer.setObjectState(undefined, { visible: "reset", color: "reset" }),
+    () => ws.viewer.setObjectState(undefined, { color: GHOST }),
+    () => ws.viewer.setObjectState(selector(own), { color: HIGHLIGHT }),
+    () => ws.viewer.setSelection(selector(own), "set"),
+    () => ws.viewer.setCamera(selector(own))
+  ];
+  for (const step of steps) { if (now !== turn) return; await step(); }
+  const t = totals(own);
+  say(`En el modelo: ${t.count} elementos${t.volume === undefined ? "" : `, ${fmt(t.volume)} m³`}.`);
+}
+
+async function reveal() {
+  turn++; selected.clear(); render();
+  await ws.viewer.setObjectState(undefined, { visible: "reset", color: "reset" });
+  await ws.viewer.setSelection({ selected: true }, "remove");
+  say("El modelo volvió a su vista normal.");
+}
+
+// Elemento × piso, base de la memoria en Excel y de la copia.
+const memory = () => split(elements, "kind").map(([kind, own]) => ({ kind, group: BY.group(own[0]), noTotal: KINDS[own[0].kind].noTotal, floors: split(own, "floor").map(([floor, list]) => ({ floor, ...totals(list) })), ...totals(own) }));
+const inTotal = () => memory().filter(m => m.volume !== undefined && !m.noTotal);
+
+async function loadExcel() {
+  if (window.ExcelJS) return;
+  await new Promise((done, fail) => document.head.append(el("script", { src: "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js", integrity: "sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz", crossOrigin: "anonymous", onload: done, onerror: () => fail(new Error("No se pudo cargar el generador de Excel. Usa «Copiar tabla».")) })));
+}
+
+async function buildExcel() {
+  await loadExcel();
+  say("Preparando el Excel…");
+  const guids = new Map();
+  for (const [modelId, own] of Map.groupBy(elements, e => e.modelId))
+    for (let i = 0; i < own.length; i += 500) {
+      const part = own.slice(i, i + 500), ids = await attempt(() => ws.viewer.convertToObjectIds(modelId, part.map(e => e.id)));
+      part.forEach((e, j) => guids.set(e, ids?.[j] || ""));
+    }
+  const book = new ExcelJS.Workbook(), bold = { bold: true }, fill = argb => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
+  const sheet = (name, columns) => {
+    const s = book.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] });
+    s.columns = columns.map(([header, width, numFmt]) => ({ header, width, style: numFmt ? { numFmt } : {} }));
+    s.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: "FFFFFFFF" } }; c.fill = fill("FF0063A3"); c.alignment = { wrapText: true, vertical: "middle" }; });
+    return s;
+  };
+  const N = "#,##0.00", last = elements.length + 1, range = c => `Detalle!$${c}$2:$${c}$${last}`;
+  const memo = sheet("Memoria", [["Grupo", 26], ["Elemento", 24], ["Piso", 24], ["Und", 9, "#,##0"], ["Longitud m", 13, N], ["Área m²", 13, N], ["Volumen m³", 13, N], ["Peso kg", 13, N]]);
+  const matrix = sheet("Resumen por piso", [["Piso", 26], ...inTotal().map(m => [`${m.kind} m³`, 15, N]), ["Total m³", 14, N]]);
+  const detail = sheet("Detalle", [["Grupo", 24], ["Elemento", 22], ["Piso", 20], ["Tipo", 36], ["Nombre", 36], ["Material", 24], ["Longitud m", 12, N], ["Área m²", 12, N], ["Volumen m³", 12, "#,##0.000"], ["Peso kg", 12, N], ["Volumen medido por Trimble m³", 16, "#,##0.000"], ["Fuente del volumen", 34], ["Clase IFC", 18], ["Modelo", 34], ["GUID", 26]]);
+  for (const [, own] of split(elements, "kind")) for (const [, list] of split(own, "floor")) for (const e of list)
+    detail.addRow([BY.group(e), BY.kind(e), e.floor, e.type, e.name, e.material, e.length, e.area, e.volume, e.weight, e.calculated, e.volumeSource, e.cls, e.model, guids.get(e)]);
+  detail.autoFilter = { from: "A1", to: "O1" };
+
+  // Las hojas de resumen suman el detalle con fórmulas: si se corrige una fila, se actualizan.
+  const subtotalRows = [];
+  for (const m of memory()) {
+    const start = memo.rowCount + 1;
+    for (const f of m.floors) {
+      const r = memo.rowCount + 1, where = `${range("B")},$B${r},${range("C")},$C${r}`;
+      const sum = (c, v) => v === undefined ? null : { formula: `SUMIFS(${range(c)},${where})`, result: v };
+      memo.addRow([m.group, m.kind, f.floor, { formula: `COUNTIFS(${where})`, result: f.count }, sum("G", f.length), sum("H", f.area), sum("I", f.volume), sum("J", f.weight)]);
+    }
+    const end = memo.rowCount, sub = (c, v) => v === undefined ? null : { formula: `SUM(${c}${start}:${c}${end})`, result: v };
+    const row = memo.addRow([m.group, `Total ${m.kind}`, "", sub("D", m.count), sub("E", m.length), sub("F", m.area), sub("G", m.volume), sub("H", m.weight)]);
+    row.eachCell({ includeEmpty: true }, c => { c.font = bold; c.fill = fill("FFE8F1F8"); });
+    if (inTotal().some(t => t.kind === m.kind)) subtotalRows.push(row.number);
+  }
+  if (subtotalRows.length) memo.addRow(["", "Total sin acero ni «Por clasificar»", "", null, null, null, { formula: subtotalRows.map(r => `G${r}`).join("+"), result: totals(elements).volume }]).font = bold;
+
+  const kinds = inTotal(), letter = n => matrix.getColumn(n).letter;
+  for (const [floor, own] of split(elements, "floor")) {
+    const r = matrix.rowCount + 1;
+    const values = kinds.map((m, i) => ({ formula: `SUMIFS(${range("I")},${range("B")},"${m.kind}",${range("C")},$A${r})`, result: own.filter(e => BY.kind(e) === m.kind).reduce((s, e) => s + (e.volume || 0), 0) }));
+    matrix.addRow([floor, ...values, kinds.length ? { formula: `SUM(B${r}:${letter(kinds.length + 1)}${r})`, result: values.reduce((s, v) => s + v.result, 0) } : null]);
+  }
+  const rows = matrix.rowCount;
+  matrix.addRow(["Total", ...[...kinds, 0].map((_, i) => ({ formula: `SUM(${letter(i + 2)}2:${letter(i + 2)}${rows})`, result: matrix.getColumn(i + 2).values.slice(2).reduce((s, v) => s + (v?.result || 0), 0) }))]).font = bold;
+
+  const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
+  for (const x of alerts(elements)) for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, guids.get(e)]);
+  warn.addRow(["nota", "Límites", "No se detecta concreto contado dos veces en los cruces de vigas, columnas y losas, ni elementos sin modelar. No incluye desperdicio."]);
+  const models = [...new Set(elements.map(e => e.model))].join(", ");
+  warn.addRow(["nota", "Origen", `Proyecto ${project?.name || ""}. Modelos: ${models}. Generado el ${new Date().toLocaleString("es-CO")}.`]);
+  return book.xlsx.writeBuffer();
+}
+
+async function copyText(text, done) {
+  const area = el("textarea", { value: text });
+  document.body.append(area); area.select();
+  const ok = document.execCommand("copy"); area.remove();
+  if (!ok) await navigator.clipboard.writeText(text);
+  say(done);
+}
+
+$("read").onclick = () => guarded(read);
+$("reload").onclick = () => guarded(async () => { if (ws) await listModels(); });
+$("view").onchange = () => { selected.clear(); open.clear(); render(); };
+$("reveal").onclick = () => guarded(reveal);
+$("native").onclick = () => guarded(async () => {
+  if (!selected.size) return say("Primero pulsa una fila de la tabla.", true);
+  await ws.dataTable.setConfig({ show: true, mode: "selected" });
+});
+$("excel").onclick = () => guarded(async () => {
+  const url = URL.createObjectURL(new Blob([await buildExcel()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  el("a", { href: url, download: `Cantidades ${(project?.name || "proyecto").replace(/[\\/:*?"<>|]/g, " ")} ${new Date().toLocaleDateString("sv")}.xlsx` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  say("Excel listo. Si no se descargó, usa «Copiar tabla» y pégala en Excel.");
+});
+$("copy").onclick = () => guarded(() => copyText(
+  [["Grupo", "Elemento", "Piso", "Und", "Longitud m", "Área m²", "Volumen m³", "Peso kg"], ...memory().flatMap(m => [...m.floors, { ...m, floor: "TOTAL" }].map(f => [m.group, m.kind, f.floor, f.count, ...[f.length, f.area, f.volume, f.weight].map(n => n === undefined ? "" : n.toFixed(3).replace(".", ","))]))]
+    .map(r => r.join("\t")).join("\n"), "Tabla copiada. Pégala en Excel."));
+$("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
+  version: VERSION, elementos: elements.length, omitidos: skipped,
+  tipos: [...Map.groupBy(elements, e => `${e.kind} | ${e.typeKey}`)].map(([k, l]) => `${k}: ${l.length}`).slice(0, 150),
+  pisos: split(elements, "floor").map(([f, l]) => `${f}: ${l.length}`),
+  fuentes: [...Map.groupBy(elements, e => `${e.kind}: ${e.volumeSource}`)].map(([k, l]) => `${k} (${l.length})`),
+  alertas: alerts(elements).map(x => `${x.title}: ${x.elements.length}`), muestras: samples
+}, (k, v) => typeof v === "bigint" ? String(v) : v, 1), "Diagnóstico copiado. Pégalo en el chat con Claude."));
+
+guarded(async () => {
+  if (!await checkVersion()) return;
+  if (window.parent === window) return say("Abre esta página desde el visor 3D de Trimble Connect.", true);
+  ws = await TrimbleConnectWorkspace.connect(window.parent, () => {}, 30000);
+  project = await attempt(() => ws.project.getProject());
+  await listModels();
+});
+</script>
+</body>
+</html>
