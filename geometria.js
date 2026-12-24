@@ -149,8 +149,22 @@ function bellFaces(m) {
 }
 
 // Área de cada cara y la parte que queda libre de contacto con otro concreto: [{ name, gross, free }]
+// Vigas de fundación: las que tocan un dado a su misma altura y las que se conectan con ellas dentro de esa franja.
+function foundationBeams(items) {
+  const caps = items.filter(i => i.mesh && (i.kind === "dado" || i.kind === "zapata")), found = new Set();
+  if (!caps.length) return found;
+  const level = (a, b) => Math.min(a.max[2], b.max[2]) - Math.max(a.min[2], b.min[2]) > 0.05;
+  const beams = items.filter(i => i.mesh && /^vig/.test(i.kind) && caps.some(c => level(c.mesh, i.mesh)));
+  for (let queue = caps; queue.length;) {
+    const next = beams.filter(b => !found.has(b) && queue.some(q => level(q.mesh, b.mesh) && near(q.mesh, b.mesh, 0.02)));
+    next.forEach(b => found.add(b));
+    queue = next;
+  }
+  return found;
+}
+
 function formwork(m, kind, neighbours, spacing) {
-  const faces = FORMWORK[kind], found = new Map(), bell = kind === "campana" ? bellFaces(m) : null;
+  const faces = FORMWORK[kind], found = new Map(), bell = kind === "campana" || (kind === "pila" && !isStraight(m)) ? bellFaces(m) : null;
   const t = m.t;
   for (let i = 0; i < m.n; i++) {
     const nx = m.normals[i * 3], ny = m.normals[i * 3 + 1], nz = m.normals[i * 3 + 2];
@@ -176,7 +190,8 @@ function formwork(m, kind, neighbours, spacing) {
 }
 
 // Dados: perímetro exterior por altura, sin descontar vigas ni contar el hueco de la pila (criterio de presupuesto).
-const outerFaces = (m, quickhull) => formwork((quickhull && (m.hull ??= hullMesh(m, quickhull))) || m, "dado", [], Infinity);
+const outer = (m, quickhull) => (quickhull && (m.hull ??= hullMesh(m, quickhull))) || m;
+const outerFaces = (m, quickhull) => formwork(outer(m, quickhull), "dado", [], Infinity);
 
 function faceArea(m, kind) {
   if (kind !== "muro") { let up = 0; for (let i = 0; i < m.n; i++) if (m.normals[i * 3 + 2] > 0.7) up += m.areas[i]; return up; }
@@ -267,7 +282,8 @@ async function analyse(items, quickhull, progress = async () => {}) {
       if (!old || cell < old.cell) pairs.set(id, { cell, volume: each[i] * cell, a, b });
     });
     results[a.index] = {
-      own, net: Math.max(0, own - removed * cell), hulled: a.hulled, area: faceArea(a.mesh, a.kind), shaft: a.kind === "campana" ? shaftOf(a.mesh) : undefined,
+      own, net: Math.max(0, own - removed * cell), hulled: a.hulled, area: faceArea(a.mesh, a.kind), shaft: a.kind === "campana" || (a.kind === "pila" && !isStraight(a.mesh)) ? shaftOf(a.mesh) : undefined,
+      block: a.kind === "dado" ? outer(a.mesh, quickhull).volume : undefined,
       length: /^vig/.test(a.kind) ? beamLength(a.mesh) : a.kind === "pila" || a.kind === "columna" ? a.mesh.max[2] - a.mesh.min[2] : undefined,
       faces: a.kind === "dado" ? outerFaces(a.mesh, quickhull) : FORMWORK[a.kind] ? formwork(a.mesh, a.kind, around.map(b => b.mesh), a.kind === "losa" || a.kind === "losacim" ? 0.15 : 0.1) : undefined
     };
@@ -337,4 +353,4 @@ function readIfc(api, bytes, wanted, into, materials = new Map(), codes = {}) {
   } finally { api.CloseModel(id); }
 }
 
-if (typeof module !== "undefined") module.exports = { approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };
+if (typeof module !== "undefined") module.exports = { isStraight, shaftOf, foundationBeams, approximate, makeMesh, analyse, readIfc, longGuid, healthy, hullMesh };

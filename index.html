@@ -28,6 +28,7 @@ tfoot td{font-weight:700;border-top:2px solid #0063a3}
 td select{max-width:170px;font-size:12px;margin:3px 0 0 22px}
 .alert{border-left:4px solid #6a6e79;padding:6px 8px;margin:0 0 6px;background:#f7f7fa}.alert.alta{border-color:#ab1f26}.alert.media{border-color:#e49325}
 tr.face>td{color:#585c65;font-size:12px}
+.options{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}.options label{flex:1 1 150px;font-size:13px}.options input,.options select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:5px;border:1px solid #6a6e79;border-radius:3px;background:#fff}
 #geo{padding:6px 8px;background:#e8f1f8}#geo:empty{display:none}#geo.bad{background:#fdf3e0}
 .alert button{border:0;background:none;padding:0;color:#0063a3;text-decoration:underline;cursor:pointer}
 :focus-visible{outline:3px solid #fbad26;outline-offset:1px}
@@ -56,6 +57,19 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
     <tbody id="rows"></tbody><tfoot id="foot"></tfoot>
   </table></div>
   <p>«≈» indica que incluye datos calculados con la geometría. Formaleta: caras laterales sin contacto con otro concreto; en vigas, losas y escaleras, también el fondo; en pilas y campanas, la superficie contra el terreno. En dados, todo el perímetro exterior por la altura, sin descuentos. No se cuenta el fondo de ninguna fundación. Abre una columna o viga para ver cada cara.</p>
+  <h2>Excavaciones de fundación</h2>
+  <div class="options">
+    <label>Medir las pilas <select id="xmode"><option value="strip">Por franjas</option><option value="total">Total</option></select></label>
+    <label>Franja (m) <input type="number" id="xstrip" min="0.1" max="50" step="0.5" value="2"></label>
+    <label>Anillo (cm) <input type="number" id="xring" min="0" max="100" step="1" value="10"></label>
+    <label>Desmoronamiento o taludes en dados, vigas y demás (%) <input type="number" id="xextra" min="0" max="300" step="1" value="0"></label>
+  </div>
+  <p id="xnote"></p>
+  <div class="scroll"><table class="weight">
+    <thead><tr><th scope="col">Concepto</th><th scope="col">Und</th><th scope="col">Prof. m</th><th scope="col">Elemento m³</th><th scope="col">Adicional m³</th><th scope="col">Excavación m³</th></tr></thead>
+    <tbody id="xrows"></tbody><tfoot id="xfoot"></tfoot>
+  </table></div>
+  <p>Elemento es el volumen sin anillo ni desmoronamiento. Adicional es lo que suman el anillo en las pilas y el porcentaje en dados, vigas y demás. La campana va neta. El IFC no trae el nivel del terreno: falta la excavación que haya por encima de estas fundaciones.</p>
   <h2>Confiabilidad</h2>
   <p id="check"></p>
   <div id="alerts"></div>
@@ -65,12 +79,13 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=7"></script>
-<script src="geometria.js?v=7"></script>
+<script src="calculo.js?v=8"></script>
+<script src="geometria.js?v=8"></script>
+<script src="excavacion.js?v=8"></script>
 <script>
 "use strict";
-// Subir a la vez aquí, en version.json y en los «?v=» de calculo.js y geometria.js.
-const VERSION = "7";
+// Subir a la vez aquí, en version.json y en los «?v=» de los otros tres archivos.
+const VERSION = "8";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -79,7 +94,7 @@ const attempt = async fn => { try { return await fn(); } catch { return undefine
 const fmt = (n, d = 2) => n === undefined ? "" : n.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
 
 let ws, project, raws = [], elements = [], selected = new Map(), open = new Set(), skipped = {}, samples = {}, turn = 0;
-let geos = new Map(), overlaps = [], noGeometry = [], meshes = new Map(), materials = new Map(), run = 0;
+let geos = new Map(), overlaps = [], noGeometry = [], meshes = new Map(), materials = new Map(), solids = new Map(), run = 0;
 const STORE = "cantidades.tipos";
 let overrides = {};
 try { overrides = JSON.parse(localStorage.getItem(STORE)) || {}; } catch { /* sin almacenamiento, las reclasificaciones duran la sesión */ }
@@ -222,6 +237,9 @@ async function addGeometry(files) {
   if (!meshes.size) throw new Error("el archivo no corresponde a los modelos calculados");
   for (const r of raws) r.straight = meshes.has(r.key) && isStraight(meshes.get(r.key));
   elements = raws.map(r => measure(r, overrides, undefined, materials.get(r.key), manual));
+  const beams = foundationBeams(elements.map(e => ({ kind: e.kind, mesh: meshes.get(e.key), key: e.key }))), keys = new Set([...beams].map(b => b.key));
+  for (const r of raws) r.foundation = keys.has(r.key);
+  elements = raws.map(r => measure(r, overrides, undefined, materials.get(r.key), manual));
   await analyseGeometry();
 }
 
@@ -242,6 +260,7 @@ async function analyseGeometry() {
     const s = shapes[i], own = results[i] || (s.area || s.faces ? { area: s.area, faces: s.faces } : undefined);
     return [e.key, own && { ...own, rough: s.rough }];
   }));
+  solids = new Map(list.map((e, i) => [e.key, shapes[i].contactOnly ? undefined : shapes[i].mesh]));
   const pairs = found.map(o => ({ volume: o.volume, keys: o.indexes.map(i => list[i].key) }));
   recalculate();
   const byKey = new Map(elements.map(e => [e.key, e]));
@@ -280,7 +299,7 @@ async function read() {
         part.forEach((r, j) => { r.ifcId = ids?.[j] || ""; r.guid = r.ifcId && longGuid(r.ifcId); });
       }
     found.forEach(r => { r.key = `${r.modelId}|${r.id}`; });
-    run++; geos = new Map(); overlaps = []; noGeometry = []; meshes = new Map(); materials = new Map();
+    run++; geos = new Map(); overlaps = []; noGeometry = []; meshes = new Map(); materials = new Map(); solids = new Map();
     raws = found;
     selected.clear(); open.clear();
     recalculate();
@@ -360,6 +379,72 @@ function faceRow(f) {
   return el("tr", { className: "face" }, first, ...["", "", "", "", fmt(f.free), ""].map(x => el("td", {}, x)));
 }
 
+const XFIELDS = ["xmode", "xstrip", "xring", "xextra"], xstore = () => `cantidades.excavacion.${project?.id || ""}`;
+function digOptions() {
+  const number = id => { const i = $(id), n = Number(i.value); return i.value !== "" && Number.isFinite(n) && n >= Number(i.min) && n <= Number(i.max) ? n : null; };
+  const strip = $("xmode").value === "total" ? 0 : number("xstrip"), ring = number("xring"), extra = number("xextra");
+  return strip === null || ring === null || extra === null ? null : { strip, ring: ring / 100, extra };
+}
+const dig = options => excavation(elements.map(e => ({ ref: e, kind: e.kind, mesh: solids.get(e.key), own: geos.get(e.key)?.own || 0, net: e.volume, block: geos.get(e.key)?.block })), options);
+
+const stripName = (s, options) => options.strip ? `De ${fmt(s.a, 1)} a ${fmt(s.b, 1)} m` : "Fuste completo";
+// Agrupa los tramos de una o varias pilas: franja › diámetro.
+function stripTotals(piles, options) {
+  const groups = Map.groupBy(piles.flatMap(p => p.strips), s => `${s.a.toFixed(3)}|${s.d.toFixed(2)}`), several = new Set(piles.flatMap(p => p.strips.map(s => s.d.toFixed(2)))).size > 1;
+  return [...groups.values()].sort((a, b) => a[0].a - b[0].a || a[0].d - b[0].d).map(l => ({
+    name: stripName(l[0], options) + (several ? `, ø${fmt(l[0].d)}` : ""), count: l.length, depth: l.reduce((t, s) => t + s.to - s.from, 0), element: l.reduce((t, s) => t + s.concrete, 0), volume: l.reduce((t, s) => t + s.volume, 0)
+  }));
+}
+
+function renderExcavation() {
+  const options = digOptions();
+  $("xstrip").disabled = $("xmode").value === "total";
+  if (!options || !solids.size) {
+    $("xrows").replaceChildren(); $("xfoot").replaceChildren();
+    $("xnote").textContent = options ? "Se calcula al leer la geometría." : "Revisa los valores: hay uno vacío o fuera de rango.";
+    return;
+  }
+  const { piles, simple, loose, unread } = dig(options), out = [];
+  const line = (level, name, t, { id, refs, children } = {}) => {
+    const isOpen = open.has(id), toggle = children ? el("button", { type: "button", className: "open" }, isOpen ? "▾" : "▸") : el("span", { className: "open" });
+    if (children) { toggle.setAttribute("aria-label", `${isOpen ? "Cerrar" : "Abrir"} ${name}`); toggle.setAttribute("aria-expanded", isOpen); toggle.onclick = () => { isOpen ? open.delete(id) : open.add(id); renderExcavation(); [...$("xrows").querySelectorAll("button.open")].find(b => b.dataset.id === id)?.focus(); }; toggle.dataset.id = id; }
+    const label = refs ? el("button", { type: "button", title: "Ver en el modelo" }, name) : el("span", {}, name);
+    if (refs) { label.setAttribute("aria-pressed", selected.has(id)); label.onclick = ev => guarded(() => choose(id, refs, ev.ctrlKey || ev.metaKey)); }
+    const first = el("td", {}, el("div", { className: "name" }, toggle, label));
+    first.style.paddingLeft = `${6 + level * 12}px`;
+    out.push(el("tr", { className: `l${level}${selected.has(id) ? " on" : ""}` }, first, ...[fmt(t.count, 0), fmt(t.depth), fmt(t.element), fmt(t.volume - t.element), fmt(t.volume)].map(x => el("td", {}, x))));
+    if (isOpen && children) children();
+  };
+  const bells = list => ({ name: "Campanas (volumen neto)", count: list.filter(p => p.bell > 0).length, element: list.reduce((t, p) => t + p.bell, 0), volume: list.reduce((t, p) => t + p.bell, 0) });
+  const add = list => list.reduce((t, x) => ({ element: t.element + x.element, volume: t.volume + x.volume }), { element: 0, volume: 0 });
+  const parts = list => [...stripTotals(list, options), ...(list.some(p => p.bell > 0) ? [bells(list)] : [])];
+  let all = { element: 0, volume: 0 };
+  if (piles.length) {
+    const t = add(parts(piles)); all = add([all, t]);
+    line(0, "Pilas", { count: piles.length, depth: piles.reduce((s, p) => s + p.depth, 0), ...t }, { id: "x|pilas", refs: piles.flatMap(p => p.refs), children: () => {
+      parts(piles).forEach(x => line(1, x.name, x));
+      line(1, "Pila por pila", { count: piles.length, depth: piles.reduce((s, p) => s + p.depth, 0), ...t }, { id: "x|una", children: () => piles.forEach(p => {
+        const own = add(parts([p]));
+        line(2, `${p.main.type} (${p.main.id}), ø${fmt(p.d)}`, { count: 1, depth: p.depth, ...own }, { id: `x|${p.main.key}`, refs: p.refs, children: () => parts([p]).forEach(x => line(3, x.name, x)) });
+      }) });
+    } });
+  }
+  for (const [kind, own] of Map.groupBy(simple, s => s.kind)) {
+    const t = add(own); all = add([all, t]);
+    line(0, KINDS[kind].name, { count: own.length, ...t }, { id: `x|${kind}`, refs: own.map(s => s.ref), children: () => own.forEach(s => line(1, `${s.ref.type} (${s.ref.id})`, { count: 1, element: s.element, volume: s.volume }, { id: `x|${s.ref.key}`, refs: [s.ref] })) });
+  }
+  $("xrows").replaceChildren(...out);
+  $("xfoot").replaceChildren(el("tr", {}, el("td", {}, "Total excavación"), ...["", "", fmt(all.element), fmt(all.volume - all.element), fmt(all.volume)].map(x => el("td", {}, x))));
+  const shared = piles.reduce((t, p) => t + p.inCap, 0);
+  $("xnote").textContent = [
+    `Pilas con anillo de ${fmt(options.ring * 100, 0)} cm a cada lado, medidas desde el tope del cabezote.`,
+    shared > 0 ? `El dado también se cuenta completo: ${fmt(shared)} m³ de pila quedan dentro de los dados y se suman en ambos.` : "",
+    options.extra ? `Dados, vigas y demás con ${fmt(options.extra, 0)} % adicional.` : "Falta definir el porcentaje por desmoronamiento: dados, vigas y demás van con 0 %.",
+    loose ? `${loose} campanas no se pudieron unir a una pila: van aparte, con su volumen neto.` : "",
+    unread ? `${unread} pilas no tienen geometría legible y NO están en este total.` : ""
+  ].filter(Boolean).join(" ");
+}
+
 function mover(own) {
   const s = el("select", {}, ...Object.entries(KINDS).map(([k, v]) => el("option", { value: k, selected: k === own[0].kind }, v.name)));
   s.setAttribute("aria-label", `Grupo de ${own[0].type}`);
@@ -400,11 +485,12 @@ function assigner(own) {
 
 function render(focus) {
   $("rows").replaceChildren(...rowsFor(elements, [$("view").value], 0));
-  document.querySelector("table").classList.toggle("weight", elements.some(e => e.weight));
+  document.querySelector("#rows").closest("table").classList.toggle("weight", elements.some(e => e.weight));
   const t = totals(elements);
   $("foot").replaceChildren(el("tr", {}, el("td", {}, "Total (sin acero ni «Por clasificar»)"), ...cells({ ...t, length: undefined, area: undefined, weight: undefined })));
   if (focus) [...$("rows").querySelectorAll("button.open")].find(b => b.dataset.id === focus)?.focus();
 
+  renderExcavation();
   const both = elements.filter(e => e.declared > 0 && contrast(e) > 0 && KINDS[e.kind].measures.includes("V"));
   const a = both.reduce((s, e) => s + e.declared, 0), b = both.reduce((s, e) => s + contrast(e), 0);
   $("check").textContent = both.length
@@ -453,6 +539,35 @@ const inTotal = () => memory().filter(m => m.volume !== undefined && !m.noTotal)
 async function loadExcel() {
   if (window.ExcelJS) return;
   await new Promise((done, fail) => document.head.append(el("script", { src: "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js", integrity: "sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz", crossOrigin: "anonymous", onload: done, onerror: () => fail(new Error("No se pudo cargar el generador de Excel. Usa «Copiar tabla».")) })));
+}
+
+// Las fórmulas leen anillo y porcentaje de «Parámetros»: cambiarlos ahí recalcula la excavación.
+function digSheets(sheet, bold, N) {
+  const options = digOptions();
+  if (!options || !solids.size) return;
+  const { piles, simple } = dig(options);
+  if (!piles.length && !simple.length) return;
+  const params = sheet("Parámetros excavación", [["Parámetro", 46], ["Valor", 26]]);
+  params.addRows([["Espesor del anillo, m", options.ring], ["Desmoronamiento o taludes en dados, vigas y demás, %", options.extra], ["Franja, m (0 = total)", options.strip], ["Pila dentro de los dados, contada en ambos, m³", piles.reduce((t, p) => t + p.inCap, 0)], ["Para cambiar la franja, vuelve a descargar desde el panel", ""]]);
+  const detail = sheet("Excavación detalle", [["Concepto", 30], ["Elemento", 50], ["Piso", 18], ["Desde m", 10, N], ["Hasta m", 10, N], ["Diámetro m", 11, N], ["Volumen del elemento m³", 16, "#,##0.000"], ["Excavación m³", 14, "#,##0.000"], ["GUID", 40]]);
+  const RING = "'Parámetros excavación'!$B$2", EXTRA = "'Parámetros excavación'!$B$3", sums = new Map();
+  const put = (name, ref, cells, volume, formula, refs = [ref]) => {
+    const r = detail.rowCount + 1, s = sums.get(name) || { element: 0, volume: 0 };
+    detail.addRow([name, `${ref.type} (${ref.id})`, ref.floor, ...cells, formula ? { formula: formula(r), result: volume } : volume, refs.map(e => e.ifcId).join(" ")]);
+    s.volume += volume; s.element += cells[3]; sums.set(name, s);
+  };
+  for (const p of piles) {
+    for (const s of p.strips) put(`Pilas: ${stripName(s, options).toLowerCase()}`, p.main, [s.from, s.to, s.d, s.concrete], s.volume, r => `PI()/4*(F${r}+2*${RING})^2*(E${r}-D${r})`, p.refs);
+    if (p.bell > 0) put("Pilas: campanas, neto", p.main, [null, null, null, p.bell], p.bell, r => `G${r}`, p.refs);
+  }
+  for (const s of simple) put(KINDS[s.kind].name, s.ref, [null, null, null, s.element], s.volume, r => s.kind === "campana" ? `G${r}` : `G${r}*(1+${EXTRA}/100)`);
+  const last = detail.rowCount, total = sheet("Excavación resumen", [["Concepto", 34], ["Volumen del elemento m³", 18, N], ["Excavación m³", 16, N]]);
+  for (const [name, s] of [...sums].sort((a, b) => a[0].startsWith("Pilas") && b[0].startsWith("Pilas") ? a[0].localeCompare(b[0], "es", { numeric: true }) : 0)) {
+    const r = total.rowCount + 1, sum = (c, result) => ({ formula: `SUMIFS('Excavación detalle'!$${c}$2:$${c}$${last},'Excavación detalle'!$A$2:$A$${last},$A${r})`, result });
+    total.addRow([name, sum("G", s.element), sum("H", s.volume)]);
+  }
+  const end = total.rowCount, all = f => [...sums.values()].reduce((t, s) => t + s[f], 0);
+  total.addRow(["Total", { formula: `SUM(B2:B${end})`, result: all("element") }, { formula: `SUM(C2:C${end})`, result: all("volume") }]).font = bold;
 }
 
 async function buildExcel() {
@@ -513,6 +628,8 @@ async function buildExcel() {
     faceSheet.addRow([BY.kind(e), e.floor, e.name, f.name, f.gross, f.gross - f.free, { formula: `E${r}-F${r}`, result: f.free }, e.rough ? "Aproximado" : "Geometría 3D", e.ifcId]);
   }
 
+  digSheets(sheet, bold, N);
+
   const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
   for (const x of alerts(elements, overlaps, noGeometry)) for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, e.ifcId]);
   warn.addRow(["nota", "Límites", "No se detectan elementos sin modelar. No incluye desperdicio. Formaleta: caras laterales sin contacto con otro concreto; en vigas, losas y escaleras también el fondo; en pilas y campanas, la superficie contra el terreno. En dados, el perímetro exterior por la altura, sin descuentos. No se cuenta el fondo de las fundaciones."]);
@@ -538,6 +655,10 @@ $("file").onchange = ev => geometryTask(async () => {
   ev.target.value = "";
   if (files.length) await addGeometry(files);
 });
+for (const id of XFIELDS) $(id).onchange = () => {
+  try { localStorage.setItem(xstore(), JSON.stringify(Object.fromEntries(XFIELDS.map(f => [f, $(f).value])))); } catch { /* dura la sesión */ }
+  renderExcavation();
+};
 $("reveal").onclick = () => guarded(reveal);
 $("native").onclick = () => guarded(async () => {
   if (!selected.size) return say("Primero pulsa una fila de la tabla.", true);
@@ -571,6 +692,7 @@ guarded(async () => {
   }, 30000);
   project = await attempt(() => ws.project.getProject());
   try { manual = JSON.parse(localStorage.getItem(manualStore())) || {}; } catch { /* duran la sesión */ }
+  try { for (const [f, v] of Object.entries(JSON.parse(localStorage.getItem(xstore())) || {})) if (XFIELDS.includes(f)) $(f).value = v; } catch { /* valores iniciales */ }
   await listModels();
 });
 </script>

@@ -29,7 +29,8 @@ const NOT_PHYSICAL = /^IFC(PROJECT|SITE|BUILDING|BUILDINGSTOREY|SPACE|ZONE|GROUP
 function classify(cls, name) {
   const c = plain(cls), n = words(name), has = re => re.test(n);
   if (/^IFC(REINFORC|TENDON)/.test(c)) return "refuerzo";
-  if (has(/CAMPANA|ACAMPANAD|\bBELL\b/)) return "campana";
+  // «PILA + CAMPANA» y «PILA SIN CAMPANA» son pilas; «Campana Pila 2A» es la campana suelta.
+  if (has(/CAMPANA|ACAMPANAD|\bBELL\b/)) return has(/SIN CAMPANA|\bPILA\b.*\bCAMPANA/) ? "pila" : "campana";
   if (has(/\b(DADO|DADOS|CABEZAL|CABEZALES|ENCEPADO|PILE CAP)\b/)) return "dado";
   const foundation = has(/CIMENTA|FUNDACI|FOUNDATION|GRADE BEAM|\bAMARRE\b|\bVC ?\d*\b/);
   if (foundation && (c.startsWith("IFCBEAM") || has(/\bVIGA/))) return "vigacim";
@@ -156,6 +157,7 @@ function measure(raw, overrides = {}, geo, ifcMaterials, manual = {}) {
   const typeKey = `${cls}|${raw.product?.objectType || ""}|${type}`;
   let kind = KINDS[overrides[typeKey]] ? overrides[typeKey] : classify(cls, `${raw.product?.name || ""} ${raw.product?.objectType || ""} ${raw.product?.description || ""}`);
   if (kind === "campana" && raw.straight && !overrides[typeKey]) kind = "pila";   // su forma 3D es un fuste recto
+  if (/^vig/.test(kind) && raw.foundation && !overrides[typeKey]) kind = "vigacim";   // se apoya en los dados
   const k = KINDS[kind], dims = size(raw.box);
   const e = { ...raw, properties: undefined, cls, type, typeKey, kind, name: raw.product?.name || type };
   e.materialKey = `${typeKey}|${raw.floor}`;
@@ -232,7 +234,7 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   add("baja", "Resistencia tomada del nombre del tipo", "El material del IFC no la dice. Comprueba que el nombre esté al día.", concrete.filter(e => e.source === "Nombre del tipo"));
   add("baja", "Resistencia asignada a mano", "No viene del IFC.", concrete.filter(e => e.source === "Asignado a mano"));
   add("media", NO_FLOOR, "El IFC no los relaciona con un nivel.", elements.filter(e => e.floor === NO_FLOOR));
-  add("media", "Pila y campana en un solo elemento", "La pieza trae fuste además de campana. Todo su volumen está en «Campanas»; el del fuste se indica al abrirla.", elements.filter(e => e.shaft));
+  add("media", "Pila y campana en un solo elemento", "La pieza se modeló completa y todo su volumen está en un solo grupo. Al abrirla se indica cuánto es fuste; la excavación sí los separa.", elements.filter(e => e.shaft));
   add("media", "Volumen medido por Trimble", "El IFC no traía volumen. Se usó el que Trimble calcula con la forma 3D, que Trimble advierte como informativo.", concrete.filter(e => e.fromGeometry));
   add("media", "Volumen bruto", "No descuenta vacíos ni recortes.", concrete.filter(e => e.gross));
   add("media", "Unidad del volumen sin confirmar", "La propiedad llegó sin unidad; se leyó como m³.", concrete.filter(e => e.unitUnknown && !e.fromGeometry && e.volume !== undefined));
