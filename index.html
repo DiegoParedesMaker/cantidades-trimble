@@ -13,7 +13,7 @@ button,select{font:inherit}
 .b{padding:7px 12px;margin:0 6px 8px 0;border:1px solid #0063a3;border-radius:3px;background:#fff;color:#0063a3;cursor:pointer}
 .b.main{background:#0063a3;color:#fff}.b:disabled{opacity:.5;cursor:default}
 fieldset{border:1px solid #e0e1e9;margin:0 0 8px;padding:6px 10px}fieldset label{display:block;padding:3px 0;overflow-wrap:anywhere}fieldset select{margin-right:6px}
-#view{padding:5px;border:1px solid #6a6e79;border-radius:3px;background:#fff;max-width:100%}
+#view,#scope{padding:5px;border:1px solid #6a6e79;border-radius:3px;background:#fff;max-width:100%}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{padding:5px 6px;text-align:right;border-bottom:1px solid #e0e1e9;font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:top}
@@ -40,8 +40,10 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <h1>Cantidades de estructura</h1>
 <p id="status" role="status">Conectando…</p>
 <fieldset><legend>Modelos cargados</legend><div id="models"></div></fieldset>
+<p><label>Qué calcular <select id="scope"><option value="visible">Solo lo visible en la vista actual</option><option value="all">Los modelos elegidos completos</option></select></label></p>
 <button class="b main" id="read" disabled>Calcular cantidades</button><button class="b" id="reload">Actualizar lista de modelos</button>
 <div id="result" hidden>
+  <p id="origin"></p>
   <p id="geo" role="status"></p>
   <p id="pick" hidden><label>Archivo IFC de estos modelos <input type="file" id="file" accept=".ifc" multiple></label></p>
   <p><label>Organizar por <select id="view">
@@ -51,7 +53,7 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
     <option value="model">Modelo › elemento › material › piso</option>
   </select></label></p>
   <p>Pulsa un nombre para verlo en el modelo. Con Ctrl sumas varias filas.</p>
-  <button class="b" id="reveal">Mostrar todo</button><button class="b" id="native">Ver selección en la Tabla de datos</button><button class="b" id="excel">Descargar Excel</button><button class="b" id="copy">Copiar tabla</button>
+  <button class="b" id="reveal">Quitar colores</button><button class="b" id="native">Ver selección en la Tabla de datos</button><button class="b" id="excel">Descargar Excel</button><button class="b" id="copy">Copiar tabla</button>
   <div class="scroll"><table>
     <thead><tr><th scope="col">Concepto</th><th scope="col">Und</th><th scope="col">Long. m</th><th scope="col">Área m²</th><th scope="col">Vol. m³</th><th scope="col">Formaleta m²</th><th scope="col">Peso kg</th></tr></thead>
     <tbody id="rows"></tbody><tfoot id="foot"></tfoot>
@@ -95,14 +97,14 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=13"></script>
-<script src="geometria.js?v=13"></script>
-<script src="excavacion.js?v=13"></script>
-<script src="acero.js?v=13"></script>
+<script src="calculo.js?v=14"></script>
+<script src="geometria.js?v=14"></script>
+<script src="excavacion.js?v=14"></script>
+<script src="acero.js?v=14"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "13";
+const VERSION = "14";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -110,7 +112,7 @@ const guarded = async fn => { try { await fn(); } catch (e) { say(e.message || S
 const attempt = async fn => { try { return await fn(); } catch { return undefined; } };
 const fmt = (n, d = 2) => n === undefined ? "" : n.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
 
-let ws, project, raws = [], elements = [], selected = new Map(), open = new Set(), skipped = {}, samples = {}, turn = 0;
+let ws, project, raws = [], elements = [], selected = new Map(), open = new Set(), skipped = {}, samples = {}, turn = 0, unseen = 0, origin = "";
 let geos = new Map(), overlaps = [], noGeometry = [], meshes = new Map(), materials = new Map(), solids = new Map(), run = 0;
 const STORE = "cantidades.tipos";
 let overrides = {};
@@ -135,17 +137,24 @@ async function checkVersion() {
 
 const STRUCTURE = /(^|[^A-Z])(EST|STR|E|ESTRUCTURA\w*|STRUCTUR\w*)(?=[^A-Z]|$)/;
 const ARCHITECTURE = /(^|[^A-Z])(ARQ\w*|ARCH\w*)(?=[^A-Z]|$)/;
+// Elementos encendidos en la vista, por modelo. null si el visor no lo informa.
+async function visibleObjects() {
+  const list = await attempt(() => ws.viewer.getObjects(undefined, { visible: true }));
+  return list && new Map(list.map(o => [o.modelId, new Set((o.objects || []).map(x => x.id))]));
+}
+const idsOf = (map, model) => map?.get(model.versionId) || map?.get(model.id);
+
 async function listModels() {
-  const models = await ws.viewer.getModels("loaded");
-  const structural = models.filter(m => STRUCTURE.test(plain(m.name).replace(/\.\w+$/, "")));
+  const models = await ws.viewer.getModels("loaded"), seen = await visibleObjects(), hidden = m => !!seen?.size && !idsOf(seen, m)?.size;
+  const structural = models.filter(m => !hidden(m) && STRUCTURE.test(plain(m.name).replace(/\.\w+$/, "")));
   $("models").replaceChildren(...models.map(m => {
-    const use = !structural.length || structural.includes(m) ? "all" : ARCHITECTURE.test(plain(m.name).replace(/\.\w+$/, "")) ? "stairs" : "";
+    const use = hidden(m) ? "" : !structural.length || structural.includes(m) ? "all" : ARCHITECTURE.test(plain(m.name).replace(/\.\w+$/, "")) ? "stairs" : "";
     const box = el("select", {}, ...Object.entries({ all: "Estructura completa", stairs: "Solo escaleras", "": "No leer" }).map(([value, text]) => el("option", { value, selected: value === use }, text)));
     box.model = m;
-    return el("label", {}, box, m.name);
+    return el("label", {}, box, m.name, hidden(m) ? " (oculto en la vista)" : "");
   }));
   $("read").disabled = !models.length;
-  say(models.length ? "Elige qué leer de cada modelo y pulsa «Calcular cantidades». Si las escaleras están en arquitectura, carga ese modelo y deja «Solo escaleras»." : "Carga en el visor los modelos estructurales y pulsa «Actualizar lista de modelos».", !models.length);
+  say(structural.length > 1 ? `Hay ${structural.length} modelos de estructura visibles y se sumarían juntos. Si son edificios distintos, deja solo uno en «Estructura completa», o apaga los demás en el visor y pulsa «Actualizar lista de modelos».` : models.length ? "Elige qué leer de cada modelo y pulsa «Calcular cantidades». Si las escaleras están en arquitectura, carga ese modelo y deja «Solo escaleras»." : "Carga en el visor los modelos estructurales y pulsa «Actualizar lista de modelos».", !models.length);
 }
 
 async function batches(ids, n, label, fn) {
@@ -161,7 +170,7 @@ const HIERARCHY = [2, 1, 3];              // contención espacial, jerarquía es
 
 const STAIR_TYPES = ["IFCSTAIR", "IFCSTAIRFLIGHT", "IFCRAMP", "IFCRAMPFLIGHT", "IFCSLAB"];
 
-async function readModel(model, stairs) {
+async function readModel(model, stairs, visible) {
   let all = [];
   // De un modelo de arquitectura solo se piden escaleras y losas (los descansos); si el visor no filtra, se lee completo.
   if (stairs) for (const c of STAIR_TYPES) all.push(...await attempt(() => ws.viewer.getObjects({ parameter: { class: c } })) || []);
@@ -182,8 +191,10 @@ async function readModel(model, stairs) {
   // Una escalera con tramos propios se cuenta por sus tramos.
   const classes = new Set(info.map(o => plain(o.class)));
   const container = c => (c === "IFCSTAIR" && classes.has("IFCSTAIRFLIGHT")) || (c === "IFCRAMP" && classes.has("IFCRAMPFLIGHT")) || c === "IFCELEMENTASSEMBLY";
+  const shown = visible && idsOf(visible, model);
   const physical = info.filter(o => {
     const c = plain(o.class);
+    if (visible && !shown?.has(o.id)) { if (!NOT_PHYSICAL.test(c) && !container(c) && (!stairs || isStair(o.class, o.product))) unseen++; return false; }
     if (stairs && !isStair(o.class, o.product)) return false;
     if (!NOT_PHYSICAL.test(c) && !container(c)) return true;
     skipped[c] = (skipped[c] || 0) + 1;
@@ -318,10 +329,15 @@ async function read() {
   if (!models.length) throw new Error("Elige al menos un modelo.");
   $("read").disabled = true;
   try {
-    skipped = {}; samples = {};
+    skipped = {}; samples = {}; unseen = 0;
+    const only = $("scope").value === "visible", visible = only ? await visibleObjects() : undefined;
+    if (only && !visible?.size) throw new Error("Trimble no informó qué está visible. Enciende el edificio en el visor o elige «Los modelos elegidos completos».");
     const found = [];
     const empty = [];
-    for (const p of picks) { const own = await readModel(p.model, p.stairs); if (p.stairs) { if (!own.length) empty.push(p.model.name); own.forEach(r => { r.stairs = true; }); } found.push(...own); }
+    for (const p of picks) { const own = await readModel(p.model, p.stairs, visible); if (p.stairs) { if (!own.length) empty.push(p.model.name); own.forEach(r => { r.stairs = true; }); } found.push(...own); }
+    if (!found.length) throw new Error("No hay elementos visibles en los modelos elegidos. Enciende el edificio en el visor y vuelve a calcular.");
+    origin = `${only ? "Solo lo visible en la vista al calcular" : "Modelos completos"}: ${models.map(m => m.name).join(", ")}.${unseen ? ` No entraron ${unseen} elementos ocultos.` : ""}`;
+    $("origin").textContent = origin;
     // Los pisos de arquitectura se llaman distinto: la escalera va al piso de la estructura donde arranca.
     const levels = [...floorLevels(found.filter(r => !r.stairs).map(r => measure(r, overrides)))].filter(l => l[0] !== NO_FLOOR).sort((a, b) => a[1] - b[1]);
     if (levels.length) for (const r of found) if (r.stairs && r.box) r.floor = (levels.findLast(l => l[1] <= r.box.min.z + 0.5) || levels[0])[0];
@@ -608,7 +624,7 @@ async function choose(id, list, add) {
   const own = [...new Set([...selected.values()].flat())];
   if (!own.length) return reveal();
   const steps = [
-    () => ws.viewer.setObjectState(undefined, { visible: "reset", color: "reset" }),
+    () => ws.viewer.setObjectState(undefined, { color: "reset" }),      // sin tocar lo que el usuario encendió o apagó
     () => ws.viewer.setObjectState(undefined, { color: GHOST }),
     () => ws.viewer.setObjectState(selector(own), { color: HIGHLIGHT }),
     () => ws.viewer.setSelection(selector(own), "set"),
@@ -621,9 +637,9 @@ async function choose(id, list, add) {
 
 async function reveal() {
   turn++; selected.clear(); render();
-  await ws.viewer.setObjectState(undefined, { visible: "reset", color: "reset" });
+  await ws.viewer.setObjectState(undefined, { color: "reset" });
   await ws.viewer.setSelection({ selected: true }, "remove");
-  say("El modelo volvió a su vista normal.");
+  say("El modelo volvió a sus colores normales.");
 }
 
 // Elemento × material × piso, base de la memoria en Excel y de la copia.
@@ -769,8 +785,7 @@ async function buildExcel() {
   const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
   for (const x of alerts(elements, overlaps, noGeometry)) for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, e.ifcId]);
   warn.addRow(["nota", "Límites", "No se detectan elementos sin modelar. No incluye desperdicio. Formaleta: caras laterales sin contacto con otro concreto; en vigas, losas y escaleras también el fondo; en pilas y campanas, la superficie contra el terreno. En dados, el perímetro exterior por la altura, sin descuentos. No se cuenta el fondo de las fundaciones."]);
-  const models = [...new Set(elements.map(e => e.model))].join(", ");
-  warn.addRow(["nota", "Origen", `Proyecto ${project?.name || ""}. Modelos: ${models}. Generado el ${new Date().toLocaleString("es-CO")}.`]);
+  warn.addRow(["nota", "Origen", `Proyecto ${project?.name || ""}. ${origin} Generado el ${new Date().toLocaleString("es-CO")}.`]);
   return book.xlsx.writeBuffer();
 }
 
@@ -811,7 +826,7 @@ $("copy").onclick = () => guarded(() => copyText(
   [["Grupo", "Elemento", "Material", "Piso", "Und", "Longitud m", "Área m²", "Volumen m³", "Formaleta m²", "Peso kg"], ...memory().flatMap(m => [...m.floors, { ...m, material: "TOTAL", floor: "" }].map(f => [m.group, m.kind, f.material, f.floor, f.count, ...[f.length, f.area, f.volume, f.form, f.weight].map(n => n === undefined ? "" : n.toFixed(3).replace(".", ","))]))]
     .map(r => r.join("\t")).join("\n"), "Tabla copiada. Pégala en Excel."));
 $("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
-  version: VERSION, elementos: elements.length, omitidos: skipped,
+  version: VERSION, origen: origin, elementos: elements.length, omitidos: skipped,
   tipos: [...Map.groupBy(elements, e => `${e.kind} | ${e.typeKey}`)].map(([k, l]) => `${k}: ${l.length}`).slice(0, 150),
   pisos: split(elements, "floor").map(([f, l]) => `${f}: ${l.length}`),
   materiales: [...Map.groupBy(elements, e => `${e.kind}: ${e.material} | IFC: ${e.original} | ${e.source}`)].map(([k, l]) => `${k} (${l.length})`).slice(0, 100),
