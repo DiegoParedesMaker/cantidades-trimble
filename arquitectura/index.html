@@ -37,6 +37,9 @@ td input{font:inherit;font-size:12px;width:100%;min-width:90px;box-sizing:border
 .left td:not(.n),.left th:not(.n){text-align:left}
 details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
 .cards{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}.cards div{flex:1 1 120px;padding:8px;background:#f7f7fa;border-left:4px solid #0063a3}.cards b{display:block;font-size:17px;font-variant-numeric:tabular-nums}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}.tabs button{font:inherit;font-size:13px;padding:5px 9px;border:1px solid #6a6e79;border-radius:3px;background:#fff;cursor:pointer}.tabs button[aria-pressed=true]{background:#0063a3;border-color:#0063a3;color:#fff}
+.matrix th:first-child,.matrix td:first-child{position:sticky;left:0;background:#fff;z-index:1;min-width:190px}.matrix thead th:first-child{background:#0063a3}.matrix tr.sum td{font-weight:700;background:#e8f1f8}.matrix tr.sub td{color:#585c65;font-size:12px}
+.budget input[type=text]{min-width:220px}.budget td{vertical-align:top}.budget select{width:auto;font-size:12px;padding:1px 4px}.tag{font-size:11px;padding:1px 5px;border-radius:3px;background:#fff3d6;color:#6b4a00;white-space:nowrap}.tag.good{background:#e0f3e6;color:#1d5b33}
 </style>
 </head>
 <body>
@@ -55,6 +58,29 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
   <p id="pick" hidden><label>Archivo IFC de estos modelos <input type="file" id="file" accept=".ifc" multiple></label></p>
   <div class="cards" id="cards"></div>
   <div class="options" id="filters"></div>
+  <h2>Tablas por clasificación</h2>
+  <p>Cada capa se cuenta por lo que es, aunque el muro o el piso esté modelado de una sola pieza. Los filtros de arriba también aplican aquí.</p>
+  <div class="tabs" id="tabs" role="group" aria-label="Clasificación"></div>
+  <div class="options"><label>Medida <select id="munit"></select></label><label>Columnas <select id="mcol"><option value="floor">Pisos</option><option value="unitType">Tipos de apartamento</option><option value="room">Espacios</option><option value="thick">Espesores</option><option value="">Solo el total</option></select></label></div>
+  <div class="scroll"><table class="matrix" id="matrix"></table></div>
+  <button class="b" id="mcopy">Copiar esta tabla</button>
+
+  <h2>Llenar el presupuesto</h2>
+  <p>Elige tu Excel de presupuesto. El panel propone qué cantidad va en cada actividad y descarga una copia llena; tu archivo no se modifica ni se envía a ningún lado.</p>
+  <p><label>Excel del presupuesto (.xlsx) <input type="file" id="budget" accept=".xlsx"></label></p>
+  <div id="bresult" hidden>
+    <p id="bnote" role="status"></p>
+    <div id="balerts"></div>
+    <label><input type="checkbox" id="bonly"> Mostrar solo lo que falta revisar</label>
+    <div class="scroll"><table class="left budget"><thead><tr><th scope="col">Usar</th><th scope="col">Actividad y medida</th><th scope="col" class="n">En el presupuesto</th><th scope="col" class="n">En el modelo</th><th scope="col" class="n">Diferencia</th></tr></thead><tbody id="brows"></tbody></table></div>
+    <h3>De qué partida sale cada cantidad</h3>
+    <p>Escribe otra actividad para corregir una propuesta, o borra el texto para dejarla por fuera. La corrección se recuerda en este navegador para los próximos proyectos.</p>
+    <div class="scroll"><table class="left budget"><thead><tr><th scope="col">Partida del modelo</th><th scope="col" class="n">Cantidad</th><th scope="col">Actividad</th></tr></thead><tbody id="crows"></tbody></table></div>
+    <datalist id="blist"></datalist>
+    <button class="b main" id="bfill">Descargar copia llena</button>
+  </div>
+
+  <h2>Explorar todo el modelo</h2>
   <p><label>Organizar por <select id="view">
     <option value="kind">Grupo › elemento › espesor › material › piso</option>
     <option value="floor">Piso › elemento › material › espesor</option>
@@ -98,13 +124,15 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
 <!-- Lectura de propiedades y geometría compartida con el panel de estructura -->
 <script src="../calculo.js?v=19"></script>
 <script src="../geometria.js?v=19"></script>
-<script src="arq.js?v=1"></script>
-<script src="lector.js?v=1"></script>
-<script src="espacios.js?v=1"></script>
+<script src="arq.js?v=2"></script>
+<script src="lector.js?v=2"></script>
+<script src="espacios.js?v=2"></script>
+<script src="partidas.js?v=2"></script>
+<script src="presupuesto.js?v=2"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "1";
+const VERSION = "2";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -403,12 +431,94 @@ function renderSpaces() {
 function render(focus) {
   renderFilters(); renderRows();
   const list = current(), card = (title, kinds, field) => { const own = list.filter(p => kinds.includes(p.e.kind)); return own.length && el("div", {}, title, el("b", {}, field === "count" ? `${new Set(own.map(p => p.e)).size} und` : !own.some(p => p.e[field] > 0) ? "sin dato" : `${fmt(own.reduce((t, p) => t + (p.e[field] || 0) * p.f, 0))} ${field === "length" ? "m" : "m²"}`)); };
-  $("cards").replaceChildren(...[card("Mampostería", ["muro"], "area"), card("Recubrimientos", ["recubrimiento"], "area"), card("Pisos", ["piso"], "area"), card("Ventanería", ["ventana", "fachada"], "area"), card("Puertas", ["puerta"], "count"), card("Barandas", ["baranda"], "length"), card("Mobiliario", ["mobiliario"], "count"), card("Por clasificar", ["otro"], "count")].filter(Boolean));
-  renderTypes(); renderSpaces();
+  $("cards").replaceChildren(...[card("Mampostería", ["muro"], "area"), card("Recubrimientos", ["recubrimiento"], "area"), card("Pisos", ["piso"], "area"), card("Ventanería", ["ventana", "fachada"], "area"), card("Puertas", ["puerta"], "count"), card("Barandas", ["baranda"], "length"), card("Mesones", ["meson"], "length"), card("Mobiliario", ["mobiliario"], "count"), card("Por clasificar", ["otro"], "count")].filter(Boolean));
+  renderTypes(); renderSpaces(); renderMatrix(); if (!focus) renderBudget();
   $("lrows").replaceChildren(...layersOf(list).map(l => el("tr", {}, el("td", {}, l.name), el("td", {}, AK[l.kind].name), el("td", { className: "n" }, cm(l.t)), el("td", { className: "n" }, fmt(l.area)), el("td", { className: "n" }, fmt(l.volume, 3)))));
   $("alerts").replaceChildren(...warnings().map(x => { const see = el("button", { type: "button" }, "Ver en el modelo"); see.onclick = () => guarded(() => choose(`alerta:${x.title}`, x.elements)); return el("div", { className: `alert ${x.level}` }, el("strong", {}, `${x.title}: ${x.count}. `), `${x.help} `, x.elements.length ? see : ""); }));
   if (focus) $(`f-${focus}`)?.focus();
 }
+
+// ---- Tablas por clasificación ----
+const byLine = { floor: l => l.e.floor, unitType: l => l.unitType, room: l => l.room, thick: l => l.t ? cm(l.t) : NO_THICKNESS };
+let tab = "";
+// Filas tipo › material y columnas a elección, como una tabla dinámica.
+function matrixOf(lines, unit, by) {
+  const cols = by ? [...new Set(lines.map(byLine[by]))].sort(orderOf(by === "thick" ? "thickness" : by)) : [];
+  const row = (name, own, level) => { const parts = Map.groupBy(own, by ? byLine[by] : () => ""); return { name, own, level, values: cols.map(c => parts.has(c) ? amount(parts.get(c), unit) : 0), total: amount(own, unit) }; };
+  const group = (list, f) => [...Map.groupBy(list, f)].sort((a, b) => a[0].localeCompare(b[0], "es", { numeric: true }));
+  const rows = group(lines, l => l.type).flatMap(([type, own]) => { const mats = group(own, l => l.material); return mats.length > 1 ? [row(type, own, 0), ...mats.map(([m, l]) => row(m, l, 1))] : [row(mats[0][0] === NO_MATERIAL || words(mats[0][0]) === words(type) ? type : `${type} · ${mats[0][0]}`, own, 0)]; });
+  return { cols, rows, sum: row("Total general", lines, 0) };
+}
+function renderMatrix() {
+  const lines = linesOf(current()), groups = Map.groupBy(lines, l => l.clase), names = Object.keys(CL).filter(k => groups.has(k));
+  if (!names.includes(tab)) tab = names[0] || "";
+  $("tabs").replaceChildren(...names.map(k => { const b = el("button", { type: "button" }, CL[k][0]); b.setAttribute("aria-pressed", k === tab); b.onclick = () => { tab = k; $("munit").value = ""; renderMatrix(); [...$("tabs").children].find(x => x.textContent === CL[k][0])?.focus(); }; return b; }));
+  if (!tab) return $("matrix").replaceChildren(el("tbody", {}, el("tr", {}, el("td", {}, "Nada cumple esos filtros."))));
+  const own = groups.get(tab), units = Object.keys(UNITS).filter(u => amount(own, u) > 0), unit = units.includes($("munit").value) ? $("munit").value : units.includes(CL[tab][1]) ? CL[tab][1] : units[0];
+  $("munit").replaceChildren(...units.map(u => el("option", { value: u, selected: u === unit }, UNITS[u])));
+  const m = matrixOf(own, unit, $("mcol").value), d = /und|anc/.test(unit) ? 0 : 2, cell = v => el("td", {}, v ? fmt(v, d) : ""), body = r => {
+    const pick = el("button", { type: "button", title: "Ver en el modelo" }, r.name); pick.onclick = () => guarded(() => choose(`partida:${tab}:${r.name}`, r.own.map(l => l.e)));
+    const first = el("td", {}, el("div", { className: "name" }, pick)); if (r.level) first.style.paddingLeft = "22px";
+    return el("tr", { className: r.level ? "sub" : "" }, first, ...r.values.map(cell), cell(r.total));
+  };
+  $("matrix").replaceChildren(el("thead", {}, el("tr", {}, ...["Tipo y material", ...m.cols, `Total, ${SYMBOL[unit]}`].map(c => el("th", { scope: "col" }, c)))), el("tbody", {}, ...m.rows.map(body), el("tr", { className: "sum" }, el("td", {}, "Total general"), ...m.sum.values.map(cell), cell(m.sum.total))));
+}
+
+// ---- Presupuesto ----
+const LEARNED = "arquitectura.actividades", LEARNED_UNITS = "arquitectura.medidas";
+let budget, learned = load(LEARNED, {}), units = load(LEARNED_UNITS, {}), ticks = new Map();
+const same = (a, b) => Math.abs(a - b) <= Math.max(0.05, 0.005 * Math.abs(b));
+// El presupuesto usa todo lo calculado, sin los filtros de las tablas.
+function proposal() {
+  const lines = linesOf(portions), concepts = Map.groupBy(lines, conceptKey), list = [...concepts].map(([key, own]) => { const { clase, type, material, t, e } = own[0]; return { key, clase, type, material, t, w: e.width, h: e.height, own }; });
+  const { links, extra } = matchBudget(budget.activities, list, learned), rows = budget.activities.map(a => {
+    const x = extra.find(e => e.id === a.id), from = x ? [] : list.filter(c => links.get(c.key).id === a.id), own = x ? lines.filter(l => l.clase === x.clase) : from.flatMap(c => c.own), unit = x?.measure || units[words(a.name)] || a.measure;
+    if (!own.length) return undefined;
+    const value = amount(own, unit), sure = !!x || from.every(c => links.get(c.key).sure), locked = a.cells.every(c => c.locked), far = a.before > 0 && Math.abs(value - a.before) > 0.1 * a.before; // más de 10 %: decide la persona
+    return { a, x, from, own, unit, value, sure, locked, far, use: !locked && (ticks.get(a.id) ?? (value > 0 && (same(value, a.before) || (sure && !far)))) };
+  }).filter(Boolean);
+  return { list, links, rows };
+}
+function budgetNotes({ list, links, rows }) {
+  const out = [], add = (level, title, help) => out.push({ level, title, help }), names = l => l.slice(0, 8).join("; ") + (l.length > 8 ? "…" : "");
+  for (const [, own] of Map.groupBy(budget.activities.filter(a => a.before > 0 && a.measure && a.measure !== "und" && !HANDMADE.test(words(a.name)) && !ELSEWHERE.test(words(a.chapter))), a => `${words(a.chapter)}|${words(a.name)}|${a.before}`)) if (own.length > 1) add("alta", "Actividad repetida con la misma cantidad", `${own.map(a => a.code).join(" y ")}: ${own[0].name}, ${fmt(own[0].before)} ${own[0].unit}. Podría estar cobrada dos veces.`);
+  for (const r of rows) if (r.a.before > 0 && !same(r.value, r.a.before)) { const other = Object.keys(UNITS).find(u => u !== r.unit && u !== "und" && same(amount(r.own, u), r.a.before)); if (other) add("alta", "La cantidad del presupuesto parece estar en otra unidad", `${r.a.code} ${r.a.name}: va en ${r.a.unit}, pero ${fmt(r.a.before)} coincide con los ${SYMBOL[other]} del modelo. En ${SYMBOL[r.unit]} serían ${fmt(r.value)}.`); }
+  const loose = list.filter(c => !links.get(c.key).id && !(c.key in learned));
+  if (loose.length) add("alta", `Partidas del modelo sin actividad: ${loose.length}`, `${names(loose.map(c => `${c.type}${c.material === NO_MATERIAL ? "" : ` · ${c.material}`}`))}. Asígnales una actividad abajo o déjalas por fuera.`);
+  return out;
+}
+function renderBudget() {
+  if (!budget) return;
+  const p = proposal(), only = $("bonly").checked, digits = u => /und|anc/.test(u) ? 0 : 2;
+  $("bresult").hidden = false;
+  $("bnote").textContent = `${budget.name}: ${budget.activities.length} actividades. El modelo da cantidad para ${p.rows.length}; ${p.rows.filter(r => r.use).length} están marcadas para llenar.`;
+  $("balerts").replaceChildren(...budgetNotes(p).map(x => el("div", { className: `alert ${x.level}` }, el("strong", {}, `${x.title}. `), x.help)));
+  $("brows").replaceChildren(...p.rows.filter(r => !only || (!r.locked && !r.use)).map(r => {
+    const box = el("input", { type: "checkbox", checked: r.use, disabled: r.locked }); box.setAttribute("aria-label", `Usar la cantidad del modelo en ${r.a.name}`); box.onchange = () => { ticks.set(r.a.id, box.checked); renderBudget(); };
+    const unit = el("select", { disabled: !!r.x }, ...Object.keys(UNITS).map(u => el("option", { value: u, selected: u === r.unit }, UNITS[u]))); unit.setAttribute("aria-label", `Medida para ${r.a.name}`); unit.onchange = () => { units[words(r.a.name)] = unit.value; save(LEARNED_UNITS, units); renderBudget(); };
+    const pick = el("button", { type: "button", title: "Ver en el modelo" }, `${r.a.code} ${r.a.name}`); pick.onclick = () => guarded(() => choose(`actividad:${r.a.id}`, r.own.map(l => l.e)));
+    const gap = r.value - (r.a.before || 0), tag = r.locked ? ["tag", "Fórmula del presupuesto: solo se compara"] : r.far ? ["tag", "Cambia más de 10 %: revisar"] : r.sure || same(r.value, r.a.before) ? ["tag good", "Propuesta clara"] : ["tag", "Revisar"];
+    return el("tr", {}, el("td", {}, box), el("td", {}, el("div", { className: "name" }, pick), unit, " ", el("span", { className: tag[0] }, tag[1])), el("td", { className: "n" }, fmt(r.a.before, digits(r.unit)), ` ${r.a.unit}`), el("td", { className: "n" }, fmt(r.value, digits(r.unit))), el("td", { className: "n" }, r.a.before === undefined ? "" : same(r.value, r.a.before) ? "Igual" : `${gap > 0 ? "+" : ""}${fmt(gap, digits(r.unit))}`));
+  }));
+  const label = a => `${a.code} ${a.name}`, byId = new Map(budget.activities.map(a => [a.id, a]));
+  $("blist").replaceChildren(...budget.activities.filter(a => a.measure).map(a => el("option", { value: label(a) })));
+  $("crows").replaceChildren(...p.list.sort((a, b) => Object.keys(CL).indexOf(a.clase) - Object.keys(CL).indexOf(b.clase) || a.type.localeCompare(b.type, "es", { numeric: true })).filter(c => !only || !p.links.get(c.key).sure).map(c => {
+    const at = byId.get(p.links.get(c.key).id), i = el("input", { type: "text", value: at ? label(at) : "" }), main = CL[c.clase][1]; i.setAttribute("list", "blist"); i.setAttribute("aria-label", `Actividad de ${c.type}`);
+    i.onchange = () => guarded(() => { const text = i.value.trim(), a = budget.activities.find(x => label(x) === text); if (text && !a) throw new Error("Elige una actividad de la lista."); learned[c.key] = a ? words(a.name) : ""; save(LEARNED, learned); renderBudget(); say("Corrección guardada."); });
+    const pick = el("button", { type: "button", title: "Ver en el modelo" }, `${c.type}${c.material === NO_MATERIAL ? "" : ` · ${c.material}`}`); pick.onclick = () => guarded(() => choose(`partida:${c.key}`, c.own.map(l => l.e)));
+    return el("tr", {}, el("td", {}, el("div", { className: "name" }, pick), CL[c.clase][0]), el("td", { className: "n" }, `${fmt(amount(c.own, main), main === "und" ? 0 : 2)} ${SYMBOL[main]}`), el("td", {}, i));
+  }));
+}
+async function downloadBudget() {
+  const rows = proposal().rows.filter(r => r.use && !r.locked);
+  if (!rows.length) throw new Error("Marca al menos una actividad para llenar.");
+  const floors = [...new Set(rows.flatMap(r => r.own.map(l => l.e.floor)))].sort(floorOrderArq(elements));
+  say("Llenando la copia del presupuesto…");
+  const { blob, sheet } = await fillBudget(budget, rows.map(r => ({ activity: r.a, floors: floors.map(f => amount(r.own.filter(l => l.e.floor === f), r.unit)), from: r.x ? `Todas las partidas de ${CL[r.x.clase][0]}, ${UNITS[r.unit]}` : r.from.map(c => `${c.type}${c.material === NO_MATERIAL ? "" : ` · ${c.material}`}`).join("; ") })), floors, `Proyecto ${project?.name || ""}. ${origin} Generado el ${new Date().toLocaleString("es-CO")} con el panel de arquitectura, versión ${VERSION}. Sin desperdicio.`);
+  download(blob, `${budget.name.replace(/\.xlsx$/i, "")} - cantidades del modelo.xlsx`);
+  say(`Copia lista: ${rows.length} actividades llenas. En la hoja «${sheet}» está el detalle por piso.`);
+}
+function download(blob, name) { const url = URL.createObjectURL(blob); el("a", { href: url, download: name }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
 
 // ---- Selección en el visor ----
 const selector = list => ({ modelObjectIds: [...Map.groupBy(list, e => e.modelId)].map(([modelId, own]) => ({ modelId, objectRuntimeIds: own.map(e => e.id), recursive: true })) });
@@ -484,6 +594,22 @@ async function buildExcel() {
   for (const own of [...Map.groupBy(pieces, e => [e.kind, e.type, e.material, e.width?.toFixed(2), e.height?.toFixed(2), e.floor].join("|")).values()].sort((a, b) => a[0].kind.localeCompare(b[0].kind) || a[0].type.localeCompare(b[0].type, "es", { numeric: true }) || order(a[0].floor, b[0].floor)))
     { const r = carpentry.rowCount + 1, e = own[0]; carpentry.addRow([AK[e.kind].name, e.type, e.material, e.width, e.height, e.floor, own.length, { formula: `D${r}*E${r}*G${r}`, result: (e.area || 0) * own.length }]); }
   for (const l of layersOf(list)) { const r = layerSheet.rowCount + 1; layerSheet.addRow([l.name, AK[l.kind].name, l.t, l.area, { formula: `C${r}*D${r}`, result: l.volume }]); }
+  // Una hoja por clasificación, piso a piso, que suma la hoja «Partidas».
+  const lines = linesOf(list), base = sheet("Partidas", [["Clasificación", 28], ["Tipo", 44], ["Material", 40], ["Espesor m", 11, "0.000"], ["Piso", 18], ["Tipo de apartamento", 20], ["Apartamento", 22], ["Espacio", 24], ["Und", 8, "#,##0"], ["Longitud m", 12, N], ["Área m²", 12, N], ["Volumen m³", 12, "#,##0.000"], ["Perímetro m", 12, N], ["Anclajes", 10, N], ["Dovelas m", 12, N]]), counted = new Set(), COLS = { und: "I", m: "J", m2: "K", m3: "L", per: "M", anc: "N", dov: "O" };
+  for (const l of lines) { const id = `${conceptKey(l)}|${/^(fachada|perfil)$/.test(l.e.kind) && l.e.parent || l.e.key}`, first = !counted.has(id); counted.add(id); base.addRow([CL[l.clase][0], l.type, l.material, l.t || null, l.e.floor, l.unitType, l.unit, l.room, first ? 1 : 0, ...["m", "m2", "m3", "per", "anc", "dov"].map(u => l[u] || null)]); }
+  base.autoFilter = { from: "A1", to: "O1" };
+  for (const k of Object.keys(CL)) {
+    const own = lines.filter(l => l.clase === k); if (!own.length) continue;
+    const levels = split(own, "floor").map(([f]) => f), s = sheet(CL[k][0].replace(/[\\/*?:[\]]/g, " ").slice(0, 31), [["Tipo", 44], ["Material", 40], ["Medida", 20], ...levels.map(f => [f, 13, N]), ["Total", 14, N]]), end = s.getColumn(levels.length + 3).letter;
+    for (const u of Object.keys(UNITS).filter(u => amount(own, u) > 0).sort((a, b) => (b === CL[k][1]) - (a === CL[k][1]))) {
+      const start = s.rowCount + 1;
+      for (const c of [...Map.groupBy(own, conceptKey).values()].sort((a, b) => a[0].type.localeCompare(b[0].type, "es", { numeric: true }))) {
+        const n = s.rowCount + 1, values = levels.map((f, i) => ({ formula: `SUMIFS(Partidas!$${COLS[u]}$2:$${COLS[u]}$${lines.length + 1},Partidas!$A$2:$A$${lines.length + 1},"${CL[k][0]}",Partidas!$B$2:$B$${lines.length + 1},$A${n},Partidas!$C$2:$C$${lines.length + 1},$B${n},Partidas!$E$2:$E$${lines.length + 1},${s.getColumn(i + 4).letter}$1)`, result: amount(c.filter(l => l.e.floor === f), u) }));
+        s.addRow([c[0].type, c[0].material, UNITS[u], ...values, { formula: `SUM(D${n}:${end}${n})`, result: values.reduce((t, v) => t + v.result, 0) }]);
+      }
+      const n = s.rowCount; s.addRow([`Total ${UNITS[u].toLowerCase()}`, "", "", ...[...levels, ""].map((_, i) => { const c = s.getColumn(i + 4).letter; return { formula: `SUM(${c}${start}:${c}${n})`, result: s.getRows(start, n - start + 1).reduce((t, x) => t + (x.getCell(i + 4).value?.result || 0), 0) }; })]).eachCell({ includeEmpty: true }, c => { c.font = bold; c.fill = fill("FFE8F1F8"); });
+    }
+  }
   const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
   for (const x of warnings()) { if (!x.elements.length) warn.addRow([x.level, x.title, x.help]); for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, e.ifcId]); }
   const filters = Object.entries({ ...FILTERS, state: "Información", text: "Buscar" }).filter(([k]) => chosen[k]).map(([k, t]) => `${t}: ${k === "state" ? STATES[chosen[k]] : chosen[k]}`);
@@ -513,12 +639,15 @@ $("file").onchange = ev => guarded(async () => {
   if (names.length) { await compute(); $("pick").hidden = true; say(`Calculado con ${names.join(", ")}.`); }
 });
 $("excel").onclick = () => guarded(async () => {
-  const url = URL.createObjectURL(new Blob([await buildExcel()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-  el("a", { href: url, download: `Arquitectura ${(project?.name || "proyecto").replace(/[\\/:*?"<>|]/g, " ")} ${new Date().toLocaleDateString("sv")}.xlsx` }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  download(new Blob([await buildExcel()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `Arquitectura ${(project?.name || "proyecto").replace(/[\\/:*?"<>|]/g, " ")} ${new Date().toLocaleDateString("sv")}.xlsx`);
   say("Excel listo, con los filtros que tengas puestos. Si no se descargó, usa «Copiar tabla».");
 });
 $("copy").onclick = () => guarded(() => copyText([["Elemento", "Material", "Espesor", "Piso", "Und", "Longitud m", "Área m²", "Volumen m³"], ...memory(current()).flatMap(m => m.rows.map(r => [m.name, r.material, r.thickness, r.floor, r.count, ...[r.length, r.area, r.volume].map(n => n === undefined ? "" : n.toFixed(3).replace(".", ","))]))].map(r => r.join("\t")).join("\n"), "Tabla copiada. Pégala en Excel."));
+for (const id of ["munit", "mcol"]) $(id).onchange = renderMatrix;
+$("mcopy").onclick = () => guarded(() => { const n = v => v ? v.toFixed(3).replace(".", ",") : ""; return copyText([...$("matrix").rows].length ? (() => { const unit = $("munit").value, m = matrixOf(linesOf(current()).filter(l => l.clase === tab), unit, $("mcol").value); return [["Tipo y material", ...m.cols, `Total, ${SYMBOL[unit]}`], ...[...m.rows, m.sum].map(r => [r.level ? `   ${r.name}` : r.name, ...r.values.map(n), n(r.total)])].map(r => r.join("\t")).join("\n"); })() : "", "Tabla copiada. Pégala en Excel."); });
+$("budget").onchange = ev => guarded(async () => { const f = ev.target.files[0]; if (!f) return; say("Leyendo el presupuesto…"); budget = { ...await openBudget(new Uint8Array(await f.arrayBuffer())), name: f.name }; ticks = new Map(); renderBudget(); say("Revisa las propuestas del presupuesto y descarga la copia."); });
+$("bonly").onchange = renderBudget;
+$("bfill").onclick = () => guarded(downloadBudget);
 $("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
   version: VERSION, origen: origin, geometria: $("geo").textContent, elementos: elements.length, omitidos: skipped, niveles: place.decks,
   tipos: [...Map.groupBy(elements, e => `${e.kind} | ${e.cls} | ${e.type} | ${e.thicknessName} | ${e.material}`)].map(([k, l]) => `${k}: ${l.length}, ${fmt(l.reduce((t, e) => t + (e.area || 0), 0))} m²`).slice(0, 250),

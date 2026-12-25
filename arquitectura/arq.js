@@ -13,6 +13,7 @@ const AK = {
   perfil:         { group: "3. Ventanería y puertas", name: "Perfiles de fachada", measures: "L", unit: "m" },
   puerta:         { group: "3. Ventanería y puertas", name: "Puertas", measures: "AD", unit: "und" },
   baranda:        { group: "4. Barandas y pasamanos", name: "Barandas y pasamanos", measures: "L", unit: "m" },
+  meson:          { group: "5. Mobiliario y aparatos", name: "Mesones", measures: "LA", unit: "m" },
   mobiliario:     { group: "5. Mobiliario y aparatos", name: "Mobiliario", measures: "", unit: "und" },
   aparato:        { group: "5. Mobiliario y aparatos", name: "Aparatos y equipos", measures: "", unit: "und" },
   estructura:     { group: "6. Fuera de arquitectura", name: "Estructura y escaleras dentro del modelo", measures: "V", unit: "m³", out: true },
@@ -26,7 +27,8 @@ const FINISHED = /PORCELAN|CERAMIC|MADERA|LAMINAD|\bSPC\b|VINIL|ALFOMBRA|GRANITO
 const SKIRTING = /GUARDAESCOBA|ZOCALO|SKIRT|BASEBOARD|CORNISA|MOLDURA|MEDIACANA|\bREMATE/;
 const RAIL = /BARAND|PASAMANO|RAILING|HANDRAIL|GUARDRAIL/;
 const CEILING = /CIELO|CEILING|FALSO TECHO|PLAFON/;
-const COVER = /ENCHAPE|PANETE|REVOQUE|ESTUCO|RECUBR|REVEST|PINTURA|GRAFIADO|GRANIPLAST|PORCELAN|CERAMIC/;
+const COUNTER = /\bMESON|ENCIMERA|COUNTERTOP/, BUILTIN = /ESCRITORIO|\bBANCA|MUEBLE|ENTREPANO|REPISA|CABECERA/;
+const COVER = /ENCHAPE|IMPERMEAB|\bFAJA|SALPICADERO|PANETE|REVOQUE|ESTUCO|RECUBR|REVEST|PINTURA|GRAFIADO|GRANIPLAST|PORCELAN|CERAMIC/;
 
 function classifyArq(cls, name, thickness, { parent, limits = LIMITS } = {}) {
   const c = plain(cls), n = words(name), has = re => re.test(n);
@@ -36,6 +38,9 @@ function classifyArq(cls, name, thickness, { parent, limits = LIMITS } = {}) {
   if (/^IFC(CURTAINWALL|PLATE)/.test(c)) return "fachada";
   if (c.startsWith("IFCMEMBER")) return parent || has(/MONTANTE|MULLION|PERFIL|TRAVESANO/) ? "perfil" : has(RAIL) ? "baranda" : "estructura";
   if (c.startsWith("IFCRAILING")) return "baranda";
+  // Mesones, bancas y escritorios suelen modelarse como suelo.
+  if (/^IFC(FURNI|SYSTEMFURNI|SLAB|BUILDINGELEMENTPROXY)/.test(c) && has(COUNTER) && !has(/MUEBLE/)) return "meson";
+  if (c.startsWith("IFCSLAB") && has(BUILTIN)) return "mobiliario";
   if (/^IFC(FURNI|SYSTEMFURNI)/.test(c)) return has(APPLIANCE) ? "aparato" : "mobiliario";
   if (/^IFC(SANITARY|FLOWTERMINAL|WASTETERMINAL|ELECTRICAPPLIANCE|LIGHTFIXTURE|TRANSPORT|FLOWSTORAGE|TANK|FLOWCONTROLLER|ENERGYCONVERSION|OUTLET|AIRTERMINAL)/.test(c)) return "aparato";
   if (has(SKIRTING)) return "guardaescoba";
@@ -113,6 +118,21 @@ function panelSize(min, max) {
   return { w: Math.min(dx, dy) < 0.35 ? Math.max(dx, dy) : Math.hypot(dx, dy), h: max[2] - min[2] };
 }
 
+// Borde de la cara superior de un piso o cielo: los lados que pertenecen a un solo triángulo.
+function outline(m) {
+  const sides = new Map();
+  for (let i = 0; i < m.n; i++) if (m.normals[i * 3 + 2] > 0.7) {
+    const p = [0, 3, 6].map(o => [0, 1, 2].map(k => m.t[i * 9 + o + k])), id = p.map(q => q.map(v => Math.round(v * 1000)).join());
+    for (let a = 0; a < 3; a++) { const b = (a + 1) % 3, k = [id[a], id[b]].sort().join("|"); sides.has(k) ? sides.set(k, 0) : sides.set(k, Math.hypot(...p[a].map((v, c) => v - p[b][c]))); }
+  }
+  return [...sides.values()].reduce((t, v) => t + v, 0);
+}
+// Lado largo de un rectángulo a partir de su área y su perímetro, sin importar cómo esté girado.
+function longSide(area, perimeter) {
+  const half = perimeter / 2, d = half * half - 4 * area;
+  return half > 0 && d > -1e-3 ? (half + Math.sqrt(Math.max(0, d))) / 2 : undefined;
+}
+
 // raw: lo que entrega el visor. ifc: { mesh, light, layers, names, size, openings, parent } leído del archivo, si se pudo.
 function measureArq(raw, ifc = {}, overrides = {}, limits = LIMITS) {
   const type = typeName(raw.product), cls = plain(raw.cls) || "SIN CLASE", typeKey = `${cls}|${type}`, { mesh, light } = ifc;
@@ -120,12 +140,12 @@ function measureArq(raw, ifc = {}, overrides = {}, limits = LIMITS) {
   const b = mesh || light, box = b ? { min: b.min, max: b.max } : raw.box && { min: ["x", "y", "z"].map(k => raw.box.min[k]), max: ["x", "y", "z"].map(k => raw.box.max[k]) };
   const solid = mesh && !mesh.open && mesh.volume > 1e-6 ? mesh.volume : undefined, wallish = /^IFC(WALL|CURTAIN)/.test(cls);
   const calculated = find(raw.properties, "volume", { calculated: true })?.value, declaredVolume = known(raw.properties, "volume");
-  const layers = (ifc.layers || []).filter(l => l.t > 0), layered = layers.reduce((t, l) => t + l.t, 0);
+  const layers = (ifc.layers || []).filter(l => l.t > 0), membranes = (ifc.layers || []).filter(l => !(l.t > 0) && !blank(l.name)), layered = layers.reduce((t, l) => t + l.t, 0);
   const side = mesh && faceArea(mesh, wallish ? "muro" : "losa"), measured = solid && side > 0 ? solid / side : undefined;
   const nominal = [[layered, "Capas del modelo"], [known(raw.properties, "thick"), "Propiedad del modelo"], [namedThickness(`${type} ${raw.product?.name || ""}`), "Nombre del tipo"]].find(t => t[0] > 0);
   const [thickness, thicknessSource] = nominal || (measured ? [measured, "Forma 3D"] : [undefined, ""]);
   const kind = AK[overrides[typeKey]] ? overrides[typeKey] : classifyArq(cls, label, thickness, { parent: ifc.parent, limits });
-  const k = AK[kind], e = { ...raw, properties: undefined, box, cls, type, typeKey, kind, name: raw.product?.name || type, mesh, light, parent: ifc.parent, layers };
+  const k = AK[kind], e = { ...raw, properties: undefined, box, cls, type, typeKey, kind, name: raw.product?.name || type, mesh, light, parent: ifc.parent, layers, membranes };
 
   const property = find(raw.properties, "material", { text: true })?.value;
   const names = [...new Set((layers.length ? layers.map(l => l.name) : [...(ifc.names || []), property]).filter(n => !blank(n)).map(cleanName))];
@@ -152,12 +172,14 @@ function measureArq(raw, ifc = {}, overrides = {}, limits = LIMITS) {
     e.approx = declared === undefined && !(shape > 0);
     if (declared && shape && Math.abs(declared - shape) > Math.max(0.05, 0.03 * declared)) e.areaReal = shape;
   }
+  if (/^(piso|cielo|cubierta|meson)$/.test(kind)) e.perimeter = known(raw.properties, "perimeter") ?? (mesh && outline(mesh) || undefined);
   if (k.measures.includes("L")) {
-    const declared = known(raw.properties, "length"), run = kind === "baranda" || kind === "guardaescoba" ? light && pathLength(light.plan) : kind === "perfil" ? box && Math.hypot(...box.max.map((v, i) => v - box.min[i])) : mesh ? beamLength(mesh) : undefined;
+    const declared = known(raw.properties, "length"), run = kind === "baranda" || kind === "guardaescoba" ? light && pathLength(light.plan) : kind === "perfil" ? box && Math.hypot(...box.max.map((v, i) => v - box.min[i])) : kind === "meson" ? longSide(e.area, e.perimeter) : mesh ? beamLength(mesh) : undefined;
     e.length = kind === "perfil" || kind === "muro" || kind === "recubrimiento" ? run ?? declared : declared ?? run;
     if (!e.length && box) e.length = Math.max(box.max[0] - box.min[0], box.max[1] - box.min[1]);
     if (kind === "baranda" && declared === undefined) e.approx = true;
   }
+  if (kind === "baranda") { const said = plain(type).replace(/,/g, ".").match(/H\s*=\s*(\d+(?:\.\d+)?)|\((\d\.\d+)\s*M\)/), z = box && box.max[2] - box.min[2]; e.height = said ? Number(said[1] || said[2]) : z < 1.6 ? z : undefined; }
   if (/^(muro|recubrimiento)$/.test(kind)) { e.height = box && box.max[2] - box.min[2]; e.openings = ifc.openings || 0; }
   if (/^(mobiliario|aparato)$/.test(kind) && box) { const [x, y, z] = box.max.map((v, i) => v - box.min[i]); e.width = Math.max(x, y); e.depth = Math.min(x, y); e.height = z; }
   e.thicknessName = e.thickness ? cm(e.thickness) : k.measures.includes("T") ? NO_THICKNESS : "No aplica";
