@@ -125,15 +125,15 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
 <!-- Lectura de propiedades y geometría compartida con el panel de estructura -->
 <script src="../calculo.js?v=19"></script>
 <script src="../geometria.js?v=19"></script>
-<script src="arq.js?v=3"></script>
-<script src="lector.js?v=3"></script>
-<script src="espacios.js?v=3"></script>
-<script src="partidas.js?v=3"></script>
-<script src="presupuesto.js?v=3"></script>
+<script src="arq.js?v=4"></script>
+<script src="lector.js?v=4"></script>
+<script src="espacios.js?v=4"></script>
+<script src="partidas.js?v=4"></script>
+<script src="presupuesto.js?v=4"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "3";
+const VERSION = "4";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -203,7 +203,7 @@ async function readModel(model, visible) {
   const found = await batches(ids, 200, `Leyendo ${model.name}`, part => ws.viewer.getObjectProperties(modelId, part));
   const floors = new Map(), storeys = found.filter(o => plain(o.class) === "IFCBUILDINGSTOREY" && isFloor(o.product?.name));
   for (const type of HIERARCHY) for (const s of storeys) for (const child of await attempt(() => ws.viewer.getHierarchyChildren(modelId, [s.id], type, true)) || []) if (!floors.has(child.id)) floors.set(child.id, s.product.name);
-  const shown = visible && idsOf(visible, model), physical = found.filter(o => { const c = plain(o.class); if (!NOT_PHYSICAL.test(c)) return true; skipped[c] = (skipped[c] || 0) + 1; return false; });
+  const shown = visible && idsOf(visible, model), physical = found.filter(o => { const c = plain(o.class); if (!NOT_PHYSICAL.test(c) && !/PORT$/.test(c)) return true; skipped[c] = (skipped[c] || 0) + 1; return false; });
   const boxes = new Map((await batches(physical.map(o => o.id), 200, "Midiendo elementos", part => attempt(() => ws.viewer.getObjectBoundingBoxes(modelId, part)))).map(b => [b.id, b.boundingBox]));
   // Lo oculto no se cuenta, pero sus muros sí cierran espacios.
   const list = physical.map(o => ({ modelId, model: model.name, id: o.id, key: `${modelId}|${o.id}`, cls: o.class, product: o.product, properties: o.properties, box: boxes.get(o.id), hidden: !!visible && !shown?.has(o.id), floor: [floors.get(o.id), find(o.properties, "level", { text: true })?.value].find(isFloor) }));
@@ -472,7 +472,7 @@ function renderMatrix() {
 
 // ---- Presupuesto ----
 const LEARNED = "arquitectura.actividades", LEARNED_UNITS = "arquitectura.medidas";
-let budget, learned = load(LEARNED, {}), units = load(LEARNED_UNITS, {}), ticks = new Map();
+let budget, learned = Object.fromEntries(Object.entries(load(LEARNED, {})).map(([k, v]) => [k.replace(/\|(MURO BASICO|MURO CORTINA|SUELO|TECHO COMPUESTO|BARANDILLA) /, "|"), v])), units = load(LEARNED_UNITS, {}), ticks = new Map();
 const same = (a, b) => Math.abs(a - b) <= Math.max(0.05, 0.005 * Math.abs(b));
 // El presupuesto usa todo lo calculado, sin los filtros de las tablas.
 function proposal() {

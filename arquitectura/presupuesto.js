@@ -89,14 +89,14 @@ const TOPIC = [["cielo", /\bCIELO/], ["guardaescoba", /GUARDAESCOBA|ZOCALO|RODAP
 const HANDMADE = /SELLO|REGATA|RANURA|REGISTRO|TUBERIA|\bSALIDA|EXCAV|RESANE|ANDAMIO|AISLAMIENTO|PROTECCION|LAVADO|HIDROFUGO|CORTINERO|MEDIACANA|REFUERZO|^GRIFERIA|DINTEL|LAMINA/, ELSEWHERE = /PRELIMINAR|EXCAVAC|^RED(ES)?\b|ADMINISTR|HERRAMIENTA|^ASEO|NOMENCLATURA/;
 const SPECIAL = [[/ANCLAJES? .*DOVELA/, "mamposteria", "anc"], [/^DOVELAS/, "mamposteria", "dov"], [/DILATACION PERIMETRAL/, "cielo", "per"]];
 // Abreviaturas y sinónimos usuales en los nombres de familias y actividades.
-const SHORT = [[/\bPCF\b/g, "CORTAFUEGO"], [/\b(PM|PT|MET|REJ)\b|METALIC[OA]S?/g, "METALICA"], [/\bCOR\b|\bPCORREDIZA/g, "CORREDIZA"], [/\bP BAT\b|\bPMADERA/g, "MADERA BATIENTE"], [/\bLAD\b/g, "LADRILLO"], [/\bCOMUN\b/g, "RAYADO"], [/\bMAMP\b/g, "MAMPOSTERIA"], [/\bHAB\b|HABITACIONE?S?|APARTAMENTOS?/g, "HABITACION"], [/\bEXT\b|EXTERIOR(ES)?/g, "FACHADA"], [/\bINT\b|INTERIOR(ES)?/g, "INTERIOR"], [/\bIMP\b/g, "IMPERMEABILIZACION"], [/\bCER\b|AZULEJO|MOSAICO/g, "CERAMICA"], [/\bPV\b/g, "VIDRIERA"], [/VINIL[OI]?\w*|\bLVT\b/g, "SPC"], [/CRISTAL/g, "VIDRIO"], [/VENTANERIA/g, "VENTANA"], [/PICUZZI|JACUZZI/g, "PISCINA"], [/FREGADERO|POZUELO|\bSINK\b/g, "LAVAPLATOS"], [/ZOCALOS?/g, "GUARDAESCOBA"]];
+const SHORT = [[/IMITACION \w+/g, " "], [/\bMUEBLE ALTO\b/g, "MUEBLE SUPERIOR"], [/MUEBLE LAVAMANOS/g, "MUEBLE BANO"], [/\bPCF\b/g, "CORTAFUEGO"], [/\b(PM|PT|MET|REJ)\b|METALIC[OA]S?/g, "METALICA"], [/\bCOR\b|\bPCORREDIZA/g, "CORREDIZA"], [/\bP BAT\b|\bPMADERA/g, "MADERA BATIENTE"], [/\bLAD\b/g, "LADRILLO"], [/\bCOMUN\b/g, "RAYADO"], [/\bMAMP\b/g, "MAMPOSTERIA"], [/\bHAB\b|HABITACIONE?S?|APARTAMENTOS?/g, "HABITACION"], [/\bEXT\b|EXTERIOR(ES)?/g, "FACHADA"], [/\bINT\b|INTERIOR(ES)?/g, "INTERIOR"], [/\bIMP\b/g, "IMPERMEABILIZACION"], [/\bCER\b|AZULEJO|MOSAICO/g, "CERAMICA"], [/\bPV\b/g, "VIDRIERA"], [/VINIL[OI]?\w*|\bLVT\b/g, "SPC"], [/CRISTAL/g, "VIDRIO"], [/VENTANERIA/g, "VENTANA"], [/PICUZZI|JACUZZI/g, "PISCINA"], [/FREGADERO|POZUELO|\bSINK\b/g, "LAVAPLATOS"], [/ZOCALOS?/g, "GUARDAESCOBA"]];
 const EMPTY = /^(DE|EN|LA|EL|LOS|LAS|CON|Y|A|PARA|POR|CM|M|MM|X|E|UN|UNA|INCLUYE|INSTALACION|TIPO|COLOR|MUROS?|PISOS?|PUERTAS?|O|MATERIAL|DEFINIR|BASICO|REFERENCIA|ALGUNOS?|VARIOS|ESPACIOS?|SISTEMA|ELEMENTOS|OTROS|IMITACION)$/;
 const tokens = s => new Set(SHORT.reduce((t, [a, b]) => t.replace(a, b), words(String(s).replace(/\d+[.,]?\d*/g, " "))).split(" ").filter(w => w.length > 1 && !EMPTY.test(w)).map(w => w.replace(/E?S$/, "").slice(0, 7)));
 const doorSize = s => { const n = plain(s).replace(/,/g, ".").match(/(\d+(?:\.\d+)?)\s*M?\s*X\s*(\d+(?:\.\d+)?)/); return n && +n[1] < 8 && +n[2] < 8 ? [+n[1], +n[2]] : undefined; };
 // Espesores que pide la actividad: «de 10 cm», «e=0.15 m», «e=0.12 a 0.15 m».
 const askedThickness = s => { const m = plain(s).replace(/,/g, ".").match(/(?:E\s*=\s*|DE\s*)?(\d+(?:\.\d+)?)(?:\s*A\s*(\d+(?:\.\d+)?))?\s*(CM|M)\b/); if (!m) return undefined; const k = m[3] === "CM" ? 0.01 : 1; return [+m[1] * k, +(m[2] ?? m[1]) * k]; };
 // Dos cosas de distinto material no son la misma actividad.
-const COATINGS = ["PORCELA", "CERAMIC", "MADERA", "SPC", "PIEDRA", "EPOXICA", "GRES", "ADOQUIN", "DECK"], LEAF = ["CORREDI", "CORTAFU", "METALIC", "VIDRIER", "MADERA"], COAT = { piso: COATINGS, enchape: COATINGS, guardaescoba: COATINGS, puerta: LEAF };
+const COATINGS = ["PORCELA", "CERAMIC", "MADERA", "SPC", "PIEDRA", "EPOXICA", "GRES", "ADOQUIN", "DECK"], LEAF = ["CORREDI", "CORTAFU", "METALIC", "VIDRIER", "MADERA"], COAT = { mamposteria: ["LADRILL", "BLOQUE"], piso: COATINGS, enchape: COATINGS, guardaescoba: COATINGS, puerta: LEAF };
 
 function topicOf(a) {
   const n = words(a.name);
@@ -112,14 +112,14 @@ function matchBudget(activities, concepts, learned = {}) {
   for (const x of open) { x.name = tokens(x.a.name); x.near = new Set([x.a.sub, ...x.a.inputs].flatMap(i => [...tokens(i)])); x.size = doorSize(x.a.name); x.thick = askedThickness(x.a.name); }
   for (const c of concepts) {
     if (c.key in learned) { const a = learned[c.key] && activities.find(a => words(a.name) === learned[c.key]); if (a || !learned[c.key]) { out.set(c.key, { id: a?.id, sure: true }); continue; } }
-    const rivals = open.filter(x => x.clase === c.clase), own = tokens(`${CL[c.clase][0]} ${c.type} ${c.material}`), rare = w => Math.log(1 + rivals.length / rivals.filter(x => x.name.has(w)).length), coats = COAT[c.clase] || [];
+    const rivals = open.filter(x => x.clase === c.clase), own = tokens(`${CL[c.clase][0]} ${c.clase === "puerta" ? c.type.split(":").at(-1) : c.type} ${c.material}`), rare = w => Math.log(1 + rivals.length / rivals.filter(x => x.name.has(w)).length), size = doorSize(c.type.split(":").at(-1)) || [c.w, c.h], coats = COAT[c.clase] || [], strict = /^(puerta|mamposteria)$/.test(c.clase);
     const scored = rivals.map(x => {
       let s = 0, total = 0;
-      if (c.clase === "puerta" && x.size) { if (Math.abs(x.size[0] - c.w) > 0.055 || Math.abs(x.size[1] - c.h) > 0.055) return { x, s: 0 }; s += 2 - 20 * Math.abs(x.size[0] - c.w); total += 2; }
+      if (c.clase === "puerta" && x.size) { if (Math.abs(x.size[0] - size[0]) > 0.055 || Math.abs(x.size[1] - size[1]) > 0.055) return { x, s: 0 }; s += 2 - 20 * Math.abs(x.size[0] - size[0]); total += 2; }
       if (/^(mamposteria|concreto)$/.test(c.clase) && x.thick) { if (c.t < x.thick[0] - 0.006 || c.t > x.thick[1] + 0.006) return { x, s: 0 }; s++; total++; }
-      const mine = coats.filter(w => own.has(w)), asked = coats.filter(w => x.name.has(w) || (c.clase !== "puerta" && x.near.has(w)));
+      const mine = coats.filter(w => own.has(w)), asked = coats.filter(w => x.name.has(w) || (!strict && x.near.has(w)));
       const clash = mine.length && asked.length && !mine.some(w => asked.includes(w));
-      if (clash && c.clase === "puerta") return { x, s: 0 };
+      if (clash && strict) return { x, s: 0 };
       let named = 0;
       for (const w of x.name) { if (own.has(w)) { s += rare(w); named++; } else if (mine.length && coats.includes(w)) continue; total += rare(w); }
       if (!named) return { x, s: 0 };

@@ -253,14 +253,19 @@ function nameUnits(rooms, elements, edits, notes) {
   join();
   // Un balcón o patio se une por su ventana corrediza.
   const alone = r => !r.told && !r.common && r.use !== DUCT && !doors.some(d => d.around.includes(r));
-  for (const w of elements) if (/^(ventana|fachada)$/.test(w.kind) && w.around?.length === 2) { const [a, b] = w.around; if (alone(a) !== alone(b) && !a.common && !b.common && a.use !== DUCT && b.use !== DUCT) parent.set(top(a), top(b)); }
+  for (const w of elements) if (/^(ventana|fachada)$/.test(w.kind) && w.around?.length === 2) { const [a, b] = w.around; if (alone(a) !== alone(b) && !a.common && !b.common && a.use !== DUCT && b.use !== DUCT) {
+    parent.set(top(a), top(b));
+    const out = alone(a) ? a : b; if (!out.space && !out.use) { out.use = BALCONY; if (/^Espacio de /.test(out.name)) out.name = BALCONY; }
+  } }
 
   const groups = [...Map.groupBy(rooms.filter(r => !r.common && r.use !== DUCT), top).values()], order = new Map();
+  // Donde las viviendas tienen su cama, un grupo con baño o cocina pero sin cama es un salón, un local o un servicio común.
+  const lived = groups.filter(own => own.some(r => r.uses.includes("Alcoba"))), beds = lived.length >= 3 && lived.length >= groups.filter(own => own.some(r => r.uses.length)).length / 2;
   for (const own of groups.sort((a, b) => a[0].x - b[0].x || a[0].y - b[0].y)) {
     const told = own.find(r => r.unit), home = own.some(r => r.uses.some(u => u === "Baño" || u === "Cocina" || u === "Alcoba") || /BANO|COCINA|ALCOBA|HABITACION|DORMITORIO/.test(plain(r.name)));
     if (told) { for (const r of own) { r.unit ??= told.unit; r.type ??= own.find(x => x.type)?.type; } continue; }
     // Sin baño, cocina ni alcoba y dando a una zona común, es un depósito, un cuarto técnico u otra zona común.
-    if (!home) { for (const r of own) r.common = true; continue; }
+    if (!home || (beds && !lived.includes(own))) { for (const r of own) r.common = true; continue; }
     const f = own[0].floor, n = (order.get(f) || 0) + 1; order.set(f, n);
     for (const r of own) { r.unit = `${f} · Apto ${n}`; r.guessed = true; }
   }
@@ -272,11 +277,11 @@ function nameUnits(rooms, elements, edits, notes) {
   }
   for (const [name, own] of Map.groupBy(rooms.filter(r => r.unit && !r.common && r.guessed), r => r.unit)) if (kitchens(own) > 1) notes.push(`${name} reúne ${kitchens(own)} cocinas: probablemente son varios apartamentos. Sepáralos en la tabla de espacios.`);
   const units = [...Map.groupBy(rooms, r => r.unit)].map(([name, own]) => ({ name, rooms: own, area: own.reduce((t, r) => t + r.area, 0), common: [COMMON, DUCT, NO_UNIT].includes(name), type: own.find(r => r.type)?.type, guessed: own.some(r => r.guessed), floor: own[0].floor }));
-  // Mismo tipo: igual número de baños y alcobas y un área que difiere menos de 2 %. Un apartamento en espejo es el mismo tipo.
+  // Mismo tipo: los mismos usos y los mismos espacios interiores, con hasta 4 % o 25 dm² de diferencia. El balcón y el espejo no cambian el tipo.
   const sign = u => ["Baño", "Cocina", "Alcoba"].map(k => u.rooms.filter(r => r.uses.includes(k) || plain(r.name).startsWith(plain(k))).length).join(), found = [];
-  for (const u of units.filter(u => !u.common && !u.type).sort((a, b) => b.area - a.area)) {
-    let t = found.find(t => t.sign === sign(u) && Math.abs(t.area - u.area) < 0.02 * t.area + 0.3);
-    if (!t) { t = { sign: sign(u), area: u.area, name: `Tipo ${letter(found.length)} (${Math.round(u.area)} m²)` }; found.push(t); }
+  for (const u of units.filter(u => !u.common && !u.type).map(u => [u, u.rooms.filter(r => r.use !== BALCONY).map(r => r.area).sort((a, b) => b - a)]).map(([u, inner]) => Object.assign(u, { inner, indoor: inner.reduce((t, a) => t + a, 0) })).sort((a, b) => b.indoor - a.indoor)) {
+    let t = found.find(t => t.sign === sign(u) && t.inner.length === u.inner.length && t.inner.every((a, i) => Math.abs(a - u.inner[i]) <= Math.max(0.25, 0.04 * a)));
+    if (!t) { t = { sign: sign(u), inner: u.inner, name: `Tipo ${letter(found.length)} (${Math.round(u.indoor)} m²)` }; found.push(t); }
     u.type = t.name; u.typeGuessed = true;
   }
   for (const u of units) { if (edits.units?.[u.name]?.type) { u.type = edits.units[u.name].type; u.typeGuessed = false; } if (u.common) u.type = u.name; for (const r of u.rooms) r.type = u.type; }
