@@ -2,6 +2,6 @@
   "title": "Cantidades de arquitectura",
   "description": "Cuantifica muros, recubrimientos, pisos, ventanería, puertas, barandas y mobiliario por piso, material, espesor y apartamento.",
   "url": "https://diegoparedesmaker.github.io/cantidades-trimble/arquitectura/index.html",
-  "icon": "https://diegoparedesmaker.github.io/cantidades-trimble/icon.svg",
+  "icon": "https://diegoparedesmaker.github.io/cantidades-trimble/arquitectura/icon.svg",
   "extensionType": ["3dviewer"]
 }
