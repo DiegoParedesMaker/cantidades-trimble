@@ -6,7 +6,7 @@ const CL = {
   puerta: ["Puertas", "und"], cabina: ["Cabinas y divisiones de vidrio", "m2"], ventana: ["Ventanería", "m2"], vano: ["Vanos sin puerta", "und"], baranda: ["Barandas y pasamanos", "m"],
   meson: ["Mesones", "m"], mueble: ["Muebles", "und"], aparato: ["Aparatos y equipos", "und"]
 };
-const UNITS = { und: "Unidades", m: "Longitud, m", m2: "Área, m²", m3: "Volumen, m³", per: "Perímetro, m", anc: "Anclajes, und", dov: "Dovelas, m" }, SYMBOL = { und: "und", m: "m", m2: "m²", m3: "m³", per: "m", anc: "und", dov: "m" };
+const UNITS = { m2: "Área, m²", m: "Longitud, m", per: "Perímetro, m", und: "Unidades", m3: "Volumen, m³", anc: "Anclajes, und", dov: "Dovelas, m" }, SYMBOL = { und: "und", m: "m", m2: "m²", m3: "m³", per: "m", anc: "und", dov: "m" };
 
 const LIGHTWALL = /SUPERBOARD|DRYWALL|FIBROCEM|YESO CARTON|DURLOCK|\bDW\b/;
 const FACING = /ENCHAPE|PORCELAN|CERAMIC|AZULEJO|MOSAICO|PIEDRA|PIZARRA|MARMOL|GRANITO|\bSTO\b|MELAMINA|MADERA|CHAPILLA|LISTON|ENTABLILLADO|LAMINA|MICROCEMENTO|ESPEJO/;
@@ -47,4 +47,24 @@ function linesOf(portions) {
   });
 }
 const amount = (lines, unit) => unit === "und" ? new Set(lines.map(l => l.e.parent && /^(fachada|perfil)$/.test(l.e.kind) ? l.e.parent : l.e.key)).size : lines.reduce((t, l) => t + (l[unit] || 0), 0);
+// Metros lineales de una clase: su longitud o, en pisos, cielos, puertas y ventanas, su perímetro.
+const linear = lines => amount(lines, "m") > 0 ? "m" : "per";
+const checkOf = (l, unit) => !(l[unit] > 0) ? "sin medida" : l.e.checks[unit]?.status ?? "calculada";
+// Qué tan confiable es el área y la longitud de un grupo. odd: los elementos que hay que mirar.
+function verdict(lines, wanted) {
+  const odd = new Set(), has = wanted.filter(u => amount(lines, u) > 0), short = { m2: "área", m: "longitud", per: "perímetro" };
+  if (!has.length) return { text: "", odd: [] };
+  const parts = has.map(u => {
+    const at = new Map(); for (const l of lines) { const s = checkOf(l, u); if (!at.has(s)) at.set(s, new Set()); at.get(s).add(l.e); if (/^(difiere|estimada|sin medida)$/.test(s)) odd.add(l.e); }
+    const n = s => at.get(s)?.size || 0, out = [];
+    if (n("difiere")) out.push(`${n("difiere")} no ${n("difiere") === 1 ? "cuadra" : "cuadran"}: el modelo suma ${lines.reduce((t, l) => t + (checkOf(l, u) === "difiere" ? l.e.checks[u].declared * l.f : 0), 0).toFixed(2).replace(".", ",")} y la forma ${lines.reduce((t, l) => t + (checkOf(l, u) === "difiere" ? l.e.checks[u].shape * l.f : 0), 0).toFixed(2).replace(".", ",")} ${SYMBOL[u]}`);
+    if (n("sin medida")) out.push(`${n("sin medida")} sin medida`);
+    if (n("estimada")) out.push(`${n("estimada")} ${n("estimada") === 1 ? "estimada" : "estimadas"}`);
+    if (n("calculada")) out.push(at.size === 1 ? "calculada" : `${n("calculada")} ${n("calculada") === 1 ? "calculada" : "calculadas"}`);
+    if (!out.length) out.push(n("dato") ? n("igual") ? `verificada en ${n("igual")}, solo dato en ${n("dato")}` : "solo dato del modelo" : "verificada");
+    return [short[u], out.join("; ")];
+  });
+  if (parts.length === 2 && parts[0][1] === parts[1][1] && !/\d/.test(parts[0][1])) return { text: `Área y ${parts[1][0]}: ${parts[0][1]}`, odd: [...odd] };
+  return { text: parts.map(([u, t]) => `${u[0].toUpperCase()}${u.slice(1)}: ${t}`).join(". "), odd: [...odd] };
+}
 const conceptKey = l => `${l.clase}|${words(l.type)}|${words(l.material)}`;

@@ -38,7 +38,7 @@ td input{font:inherit;font-size:12px;width:100%;min-width:90px;box-sizing:border
 details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
 .cards{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}.cards div{flex:1 1 120px;padding:8px;background:#f7f7fa;border-left:4px solid #0063a3}.cards b{display:block;font-size:17px;font-variant-numeric:tabular-nums}
 .tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}.tabs button{font:inherit;font-size:13px;padding:5px 9px;border:1px solid #6a6e79;border-radius:3px;background:#fff;cursor:pointer}.tabs button[aria-pressed=true]{background:#0063a3;border-color:#0063a3;color:#fff}
-.matrix th:first-child,.matrix td:first-child{position:sticky;left:0;background:#fff;z-index:1;min-width:190px}.matrix thead th:first-child{background:#0063a3}.matrix tr.sum td{font-weight:700;background:#e8f1f8}.matrix tr.sub td{color:#585c65;font-size:12px}
+.matrix th:first-child,.matrix td:first-child{position:sticky;left:0;background:#fff;z-index:1;min-width:190px}.matrix thead th:first-child{background:#0063a3}.matrix td.key{font-weight:600;background:#f4f8fb}.matrix th:nth-child(5),.matrix td.check{text-align:left;min-width:190px;font-size:12px}.matrix tr.sum td{font-weight:700;background:#e8f1f8}.matrix tr.sub td{color:#585c65;font-size:12px}
 .budget input[type=text]{min-width:220px}.budget td{vertical-align:top}.budget select{width:auto;font-size:12px;padding:1px 4px}.tag{font-size:11px;padding:1px 5px;border-radius:3px;background:#fff3d6;color:#6b4a00;white-space:nowrap}.tag.good{background:#e0f3e6;color:#1d5b33}
 </style>
 </head>
@@ -60,8 +60,9 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
   <div class="options" id="filters"></div>
   <h2>Tablas por clasificación</h2>
   <p>Cada capa se cuenta por lo que es, aunque el muro o el piso esté modelado de una sola pieza. Los filtros de arriba también aplican aquí.</p>
+  <p>El área y los metros lineales se comparan con la forma 3D. «Verificada»: el dato del modelo y la forma coinciden. «Calculada»: el modelo no la trae y se midió en la forma. «No cuadra»: tócala para ver esos elementos.</p>
   <div class="tabs" id="tabs" role="group" aria-label="Clasificación"></div>
-  <div class="options"><label>Medida <select id="munit"></select></label><label>Columnas <select id="mcol"><option value="floor">Pisos</option><option value="unitType">Tipos de apartamento</option><option value="room">Espacios</option><option value="thick">Espesores</option><option value="">Solo el total</option></select></label></div>
+  <div class="options"><label>Medida por columna <select id="munit"></select></label><label>Columnas <select id="mcol"><option value="floor">Pisos</option><option value="unitType">Tipos de apartamento</option><option value="room">Espacios</option><option value="thick">Espesores</option><option value="">Solo el total</option></select></label></div>
   <div class="scroll"><table class="matrix" id="matrix"></table></div>
   <button class="b" id="mcopy">Copiar esta tabla</button>
 
@@ -92,7 +93,7 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
   <p>Pulsa un nombre para verlo en el modelo. Con Ctrl sumas varias filas.</p>
   <button class="b" id="reveal">Quitar colores</button><button class="b" id="clear">Quitar filtros</button><button class="b" id="excel">Descargar Excel</button><button class="b" id="copy">Copiar tabla</button>
   <div class="scroll"><table>
-    <thead><tr><th scope="col">Concepto</th><th scope="col">Und</th><th scope="col">Long. m</th><th scope="col">Área m²</th><th scope="col">Vol. m³</th></tr></thead>
+    <thead><tr><th scope="col">Concepto</th><th scope="col">Área m²</th><th scope="col">Long. m</th><th scope="col">Und</th><th scope="col">Vol. m³</th></tr></thead>
     <tbody id="rows"></tbody>
   </table></div>
   <p>«≈» indica una medida tomada de la forma y no de un dato del modelo. Muros y recubrimientos: área de una cara, sin vanos. Un muro entre dos espacios se reparte entre los dos según la cara que da a cada uno; hacia fachada queda completo en el espacio interior. Puertas y ventanas van enteras en un solo espacio, el más pequeño que las rodea.</p>
@@ -124,15 +125,15 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
 <!-- Lectura de propiedades y geometría compartida con el panel de estructura -->
 <script src="../calculo.js?v=19"></script>
 <script src="../geometria.js?v=19"></script>
-<script src="arq.js?v=2"></script>
-<script src="lector.js?v=2"></script>
-<script src="espacios.js?v=2"></script>
-<script src="partidas.js?v=2"></script>
-<script src="presupuesto.js?v=2"></script>
+<script src="arq.js?v=3"></script>
+<script src="lector.js?v=3"></script>
+<script src="espacios.js?v=3"></script>
+<script src="partidas.js?v=3"></script>
+<script src="presupuesto.js?v=3"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "2";
+const VERSION = "3";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -368,7 +369,7 @@ function renderFilters() {
   (() => { const s = el("input", { id: "f-text", type: "search", value: chosen.text || "" }); s.onchange = () => change("text", s.value); return el("label", {}, "Buscar en el nombre", s); })());
 }
 
-const cells = t => [fmt(t.count, 0), (t.approx && t.length ? "≈ " : "") + fmt(t.length), (t.approx && t.area && !t.length ? "≈ " : "") + fmt(t.area), fmt(t.volume)].map(x => el("td", {}, x));
+const cells = t => [(t.approx && t.area && !t.length ? "≈ " : "") + fmt(t.area), (t.approx && t.length ? "≈ " : "") + fmt(t.length), fmt(t.count, 0), fmt(t.volume)].map(x => el("td", {}, x));
 
 function rowsFor(list, path, level, depth = level) {
   const view = VIEWS[$("view").value], by = view[level];
@@ -444,11 +445,12 @@ let tab = "";
 // Filas tipo › material y columnas a elección, como una tabla dinámica.
 function matrixOf(lines, unit, by) {
   const cols = by ? [...new Set(lines.map(byLine[by]))].sort(orderOf(by === "thick" ? "thickness" : by)) : [];
-  const row = (name, own, level) => { const parts = Map.groupBy(own, by ? byLine[by] : () => ""); return { name, own, level, values: cols.map(c => parts.has(c) ? amount(parts.get(c), unit) : 0), total: amount(own, unit) }; };
+  const long = linear(lines), row = (name, own, level) => { const parts = Map.groupBy(own, by ? byLine[by] : () => ""); return { name, own, level, area: amount(own, "m2"), run: amount(own, long), count: amount(own, "und"), check: verdict(own, ["m2", long]), values: cols.map(c => parts.has(c) ? amount(parts.get(c), unit) : 0), total: amount(own, unit) }; };
   const group = (list, f) => [...Map.groupBy(list, f)].sort((a, b) => a[0].localeCompare(b[0], "es", { numeric: true }));
   const rows = group(lines, l => l.type).flatMap(([type, own]) => { const mats = group(own, l => l.material); return mats.length > 1 ? [row(type, own, 0), ...mats.map(([m, l]) => row(m, l, 1))] : [row(mats[0][0] === NO_MATERIAL || words(mats[0][0]) === words(type) ? type : `${type} · ${mats[0][0]}`, own, 0)]; });
-  return { cols, rows, sum: row("Total general", lines, 0) };
+  return { cols, rows, long, sum: row("Total general", lines, 0) };
 }
+const headings = (m, unit) => ["Tipo y material", "Área, m²", UNITS[m.long], "Und", "Verificación", ...(m.cols.length ? [...m.cols, `Total, ${SYMBOL[unit]}`] : [])];
 function renderMatrix() {
   const lines = linesOf(current()), groups = Map.groupBy(lines, l => l.clase), names = Object.keys(CL).filter(k => groups.has(k));
   if (!names.includes(tab)) tab = names[0] || "";
@@ -456,12 +458,16 @@ function renderMatrix() {
   if (!tab) return $("matrix").replaceChildren(el("tbody", {}, el("tr", {}, el("td", {}, "Nada cumple esos filtros."))));
   const own = groups.get(tab), units = Object.keys(UNITS).filter(u => amount(own, u) > 0), unit = units.includes($("munit").value) ? $("munit").value : units.includes(CL[tab][1]) ? CL[tab][1] : units[0];
   $("munit").replaceChildren(...units.map(u => el("option", { value: u, selected: u === unit }, UNITS[u])));
-  const m = matrixOf(own, unit, $("mcol").value), d = /und|anc/.test(unit) ? 0 : 2, cell = v => el("td", {}, v ? fmt(v, d) : ""), body = r => {
+  const m = matrixOf(own, unit, $("mcol").value), d = /und|anc/.test(unit) ? 0 : 2, cell = v => el("td", {}, v ? fmt(v, d) : ""), fixed = r => {
+    const see = r.check.odd.length ? el("button", { type: "button", title: "Ver en el modelo los que hay que revisar" }, r.check.text) : r.check.text;
+    if (r.check.odd.length) see.onclick = () => guarded(() => choose(`verificar:${tab}:${r.name}`, r.check.odd));
+    return [el("td", { className: "key" }, r.area ? fmt(r.area) : ""), el("td", { className: "key" }, r.run ? fmt(r.run) : ""), el("td", {}, fmt(r.count, 0)), el("td", { className: "check" }, r.check.odd.length ? el("div", { className: "name" }, see) : see)];
+  }, body = r => {
     const pick = el("button", { type: "button", title: "Ver en el modelo" }, r.name); pick.onclick = () => guarded(() => choose(`partida:${tab}:${r.name}`, r.own.map(l => l.e)));
     const first = el("td", {}, el("div", { className: "name" }, pick)); if (r.level) first.style.paddingLeft = "22px";
-    return el("tr", { className: r.level ? "sub" : "" }, first, ...r.values.map(cell), cell(r.total));
+    return el("tr", { className: r.level ? "sub" : "" }, first, ...fixed(r), ...r.values.map(cell), ...(m.cols.length ? [cell(r.total)] : []));
   };
-  $("matrix").replaceChildren(el("thead", {}, el("tr", {}, ...["Tipo y material", ...m.cols, `Total, ${SYMBOL[unit]}`].map(c => el("th", { scope: "col" }, c)))), el("tbody", {}, ...m.rows.map(body), el("tr", { className: "sum" }, el("td", {}, "Total general"), ...m.sum.values.map(cell), cell(m.sum.total))));
+  $("matrix").replaceChildren(el("thead", {}, el("tr", {}, ...headings(m, unit).map(c => el("th", { scope: "col" }, c)))), el("tbody", {}, ...m.rows.map(body), el("tr", { className: "sum" }, el("td", {}, "Total general"), ...fixed(m.sum), ...m.sum.values.map(cell), ...(m.cols.length ? [cell(m.sum.total)] : []))));
 }
 
 // ---- Presupuesto ----
@@ -595,9 +601,9 @@ async function buildExcel() {
     { const r = carpentry.rowCount + 1, e = own[0]; carpentry.addRow([AK[e.kind].name, e.type, e.material, e.width, e.height, e.floor, own.length, { formula: `D${r}*E${r}*G${r}`, result: (e.area || 0) * own.length }]); }
   for (const l of layersOf(list)) { const r = layerSheet.rowCount + 1; layerSheet.addRow([l.name, AK[l.kind].name, l.t, l.area, { formula: `C${r}*D${r}`, result: l.volume }]); }
   // Una hoja por clasificación, piso a piso, que suma la hoja «Partidas».
-  const lines = linesOf(list), base = sheet("Partidas", [["Clasificación", 28], ["Tipo", 44], ["Material", 40], ["Espesor m", 11, "0.000"], ["Piso", 18], ["Tipo de apartamento", 20], ["Apartamento", 22], ["Espacio", 24], ["Und", 8, "#,##0"], ["Longitud m", 12, N], ["Área m²", 12, N], ["Volumen m³", 12, "#,##0.000"], ["Perímetro m", 12, N], ["Anclajes", 10, N], ["Dovelas m", 12, N]]), counted = new Set(), COLS = { und: "I", m: "J", m2: "K", m3: "L", per: "M", anc: "N", dov: "O" };
-  for (const l of lines) { const id = `${conceptKey(l)}|${/^(fachada|perfil)$/.test(l.e.kind) && l.e.parent || l.e.key}`, first = !counted.has(id); counted.add(id); base.addRow([CL[l.clase][0], l.type, l.material, l.t || null, l.e.floor, l.unitType, l.unit, l.room, first ? 1 : 0, ...["m", "m2", "m3", "per", "anc", "dov"].map(u => l[u] || null)]); }
-  base.autoFilter = { from: "A1", to: "O1" };
+  const lines = linesOf(list), base = sheet("Partidas", [["Clasificación", 28], ["Tipo", 44], ["Material", 40], ["Espesor m", 11, "0.000"], ["Piso", 18], ["Tipo de apartamento", 20], ["Apartamento", 22], ["Espacio", 24], ["Und", 8, "#,##0"], ["Longitud m", 12, N], ["Área m²", 12, N], ["Volumen m³", 12, "#,##0.000"], ["Perímetro m", 12, N], ["Anclajes", 10, N], ["Dovelas m", 12, N], ["Verificación del área", 20], ["Verificación de longitud o perímetro", 24]]), counted = new Set(), COLS = { und: "I", m: "J", m2: "K", m3: "L", per: "M", anc: "N", dov: "O" };
+  for (const l of lines) { const id = `${conceptKey(l)}|${/^(fachada|perfil)$/.test(l.e.kind) && l.e.parent || l.e.key}`, first = !counted.has(id); counted.add(id); base.addRow([CL[l.clase][0], l.type, l.material, l.t || null, l.e.floor, l.unitType, l.unit, l.room, first ? 1 : 0, ...["m", "m2", "m3", "per", "anc", "dov"].map(u => l[u] || null), l.m2 ? checkOf(l, "m2") : null, l.m || l.per ? checkOf(l, l.m ? "m" : "per") : null]); }
+  base.autoFilter = { from: "A1", to: "Q1" };
   for (const k of Object.keys(CL)) {
     const own = lines.filter(l => l.clase === k); if (!own.length) continue;
     const levels = split(own, "floor").map(([f]) => f), s = sheet(CL[k][0].replace(/[\\/*?:[\]]/g, " ").slice(0, 31), [["Tipo", 44], ["Material", 40], ["Medida", 20], ...levels.map(f => [f, 13, N]), ["Total", 14, N]]), end = s.getColumn(levels.length + 3).letter;
@@ -644,7 +650,7 @@ $("excel").onclick = () => guarded(async () => {
 });
 $("copy").onclick = () => guarded(() => copyText([["Elemento", "Material", "Espesor", "Piso", "Und", "Longitud m", "Área m²", "Volumen m³"], ...memory(current()).flatMap(m => m.rows.map(r => [m.name, r.material, r.thickness, r.floor, r.count, ...[r.length, r.area, r.volume].map(n => n === undefined ? "" : n.toFixed(3).replace(".", ","))]))].map(r => r.join("\t")).join("\n"), "Tabla copiada. Pégala en Excel."));
 for (const id of ["munit", "mcol"]) $(id).onchange = renderMatrix;
-$("mcopy").onclick = () => guarded(() => { const n = v => v ? v.toFixed(3).replace(".", ",") : ""; return copyText([...$("matrix").rows].length ? (() => { const unit = $("munit").value, m = matrixOf(linesOf(current()).filter(l => l.clase === tab), unit, $("mcol").value); return [["Tipo y material", ...m.cols, `Total, ${SYMBOL[unit]}`], ...[...m.rows, m.sum].map(r => [r.level ? `   ${r.name}` : r.name, ...r.values.map(n), n(r.total)])].map(r => r.join("\t")).join("\n"); })() : "", "Tabla copiada. Pégala en Excel."); });
+$("mcopy").onclick = () => guarded(() => { const n = v => v ? v.toFixed(3).replace(".", ",") : ""; return copyText([...$("matrix").rows].length ? (() => { const unit = $("munit").value, m = matrixOf(linesOf(current()).filter(l => l.clase === tab), unit, $("mcol").value); return [headings(m, unit), ...[...m.rows, m.sum].map(r => [r.level ? `   ${r.name}` : r.name, n(r.area), n(r.run), r.count, r.check.text, ...(m.cols.length ? [...r.values.map(n), n(r.total)] : [])])].map(r => r.join("\t")).join("\n"); })() : "", "Tabla copiada. Pégala en Excel."); });
 $("budget").onchange = ev => guarded(async () => { const f = ev.target.files[0]; if (!f) return; say("Leyendo el presupuesto…"); budget = { ...await openBudget(new Uint8Array(await f.arrayBuffer())), name: f.name }; ticks = new Map(); renderBudget(); say("Revisa las propuestas del presupuesto y descarga la copia."); });
 $("bonly").onchange = renderBudget;
 $("bfill").onclick = () => guarded(downloadBudget);

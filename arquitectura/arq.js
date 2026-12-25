@@ -133,6 +133,14 @@ function longSide(area, perimeter) {
   return half > 0 && d > -1e-3 ? (half + Math.sqrt(Math.max(0, d))) / 2 : undefined;
 }
 
+// Compara el dato del modelo con lo medido en la forma 3D: igual, difiere, dato (sin forma para comparar), calculada o estimada con la caja que ocupa.
+function verify(e, unit, declared, shape, slack, share) {
+  const used = { m2: e.area, m: e.length, per: e.perimeter }[unit];
+  if (!(used > 0)) return;
+  const status = declared > 0 ? !(shape > 0) ? "dato" : Math.abs(declared - shape) > Math.max(slack, share * declared) ? "difiere" : "igual" : shape > 0 ? "calculada" : "estimada";
+  e.checks[unit] = { status, declared, shape: shape > 0 ? shape : used };
+}
+
 // raw: lo que entrega el visor. ifc: { mesh, light, layers, names, size, openings, parent } leído del archivo, si se pudo.
 function measureArq(raw, ifc = {}, overrides = {}, limits = LIMITS) {
   const type = typeName(raw.product), cls = plain(raw.cls) || "SIN CLASE", typeKey = `${cls}|${type}`, { mesh, light } = ifc;
@@ -148,6 +156,7 @@ function measureArq(raw, ifc = {}, overrides = {}, limits = LIMITS) {
   const k = AK[kind], e = { ...raw, properties: undefined, box, cls, type, typeKey, kind, name: raw.product?.name || type, mesh, light, parent: ifc.parent, layers, membranes };
 
   const property = find(raw.properties, "material", { text: true })?.value;
+  e.checks = {};
   const names = [...new Set((layers.length ? layers.map(l => l.name) : [...(ifc.names || []), property]).filter(n => !blank(n)).map(cleanName))];
   e.material = names.join(" + ") || NO_MATERIAL;
   e.code = said(raw.properties, "code"); e.place = said(raw.properties, "place"); e.unitSaid = said(raw.properties, "unitOf"); e.unitTypeSaid = said(raw.properties, "unitType");
@@ -160,7 +169,7 @@ function measureArq(raw, ifc = {}, overrides = {}, limits = LIMITS) {
   e.volume = k.measures.includes("V") ? declaredVolume ?? solid ?? (calculated > 0 ? calculated : undefined) : undefined;
   if (k.measures.includes("D")) {
     const props = { w: known(raw.properties, "wide"), h: known(raw.properties, "tall") }, given = ifc.size?.w > 0 && ifc.size?.h > 0 ? ifc.size : props.w && props.h ? props : undefined, s = kind !== "fachada" && given || (box && panelSize(box.min, box.max));
-    if (s?.w > 0 && s?.h > 0) { e.width = s.w; e.height = s.h; e.area = s.w * s.h; e.approx = s !== given; }
+    if (s?.w > 0 && s?.h > 0) { e.width = s.w; e.height = s.h; e.area = s.w * s.h; e.approx = s !== given; verify(e, "m2", s === given ? e.area : 0, s === given ? 0 : e.area, 0, 0); }
   } else if (k.measures.includes("A")) {
     const declared = known(raw.properties, kind === "muro" || kind === "recubrimiento" ? "wall" : "slab");
     // Recubrimiento o muro modelado como suelo, o piso modelado como muro: vale su cara mayor.
@@ -171,13 +180,21 @@ function measureArq(raw, ifc = {}, overrides = {}, limits = LIMITS) {
     e.area = declared ?? shape ?? (e.volume > 0 && thickness ? e.volume / thickness : undefined);
     e.approx = declared === undefined && !(shape > 0);
     if (declared && shape && Math.abs(declared - shape) > Math.max(0.05, 0.03 * declared)) e.areaReal = shape;
+    // Último recurso en un muro: largo por alto de la caja que ocupa. No descuenta vanos.
+    if (!e.area && wallish && box) { const s = panelSize(box.min, box.max); e.area = s.w * s.h || undefined; e.approx = true; }
+    verify(e, "m2", declared, shape, 0.05, 0.03);
   }
-  if (/^(piso|cielo|cubierta|meson)$/.test(kind)) e.perimeter = known(raw.properties, "perimeter") ?? (mesh && outline(mesh) || undefined);
+  if (/^(piso|cielo|cubierta|meson)$/.test(kind)) {
+    const declared = known(raw.properties, "perimeter"), shape = mesh && outline(mesh) || undefined;
+    e.perimeter = declared ?? shape; verify(e, "per", declared, shape, 0.1, 0.03);
+  }
   if (k.measures.includes("L")) {
     const declared = known(raw.properties, "length"), run = kind === "baranda" || kind === "guardaescoba" ? light && pathLength(light.plan) : kind === "perfil" ? box && Math.hypot(...box.max.map((v, i) => v - box.min[i])) : kind === "meson" ? longSide(e.area, e.perimeter) : mesh ? beamLength(mesh) : undefined;
     e.length = kind === "perfil" || kind === "muro" || kind === "recubrimiento" ? run ?? declared : declared ?? run;
-    if (!e.length && box) e.length = Math.max(box.max[0] - box.min[0], box.max[1] - box.min[1]);
+    if (!e.length && box) e.length = panelSize(box.min, box.max).w;
     if (kind === "baranda" && declared === undefined) e.approx = true;
+    // Revit mide el muro por su eje y la forma llega hasta la esquina: hasta 30 cm es lo mismo.
+    verify(e, "m", declared, run, 0.3, 0.05);
   }
   if (kind === "baranda") { const said = plain(type).replace(/,/g, ".").match(/H\s*=\s*(\d+(?:\.\d+)?)|\((\d\.\d+)\s*M\)/), z = box && box.max[2] - box.min[2]; e.height = said ? Number(said[1] || said[2]) : z < 1.6 ? z : undefined; }
   if (/^(muro|recubrimiento)$/.test(kind)) { e.height = box && box.max[2] - box.min[2]; e.openings = ifc.openings || 0; }
@@ -248,6 +265,8 @@ function alertsArq(elements, rooms = [], units = [], limits = LIMITS, spaceNotes
   add("media", "Muros de concreto en arquitectura", "Su material o su nombre dice concreto. Si también están en el modelo de estructura, se contarían dos veces.", is("muro").filter(e => /CONCRET|HORMIGON/.test(plain(`${e.material} ${e.type}`)) && !/BLOQUE|BLOCK/.test(plain(`${e.material} ${e.type}`))));
   add("media", "Muros que atraviesan varios pisos", "Toda su área quedó en el piso de su base. En la vista por espacio sí se reparte.", is("muro", "recubrimiento").filter(e => e.height > 4.5));
   add("media", "Puertas o ventanas con medidas dudosas", "Miden menos de 0,40 m o más de 6 m de ancho, o menos de 0,30 m o más de 5 m de alto.", is("puerta", "ventana").filter(e => e.width < 0.4 || e.width > 6 || e.height < 0.3 || e.height > 5));
+  add("alta", "La longitud declarada no coincide con la forma", "Difieren más de 5 % y de 30 cm. En muros y recubrimientos se usó la forma; en lo demás, la declarada.", own.filter(e => e.checks.m?.status === "difiere"));
+  add("media", "Áreas o longitudes estimadas", "No hay dato ni forma 3D: se midió la caja que ocupa el elemento, sin descontar vanos.", own.filter(e => Object.values(e.checks).some(c => c.status === "estimada")));
   add("media", "Puertas o ventanas sin ancho y alto en el modelo", "La medida sale de la caja que ocupa la forma, que incluye marco y herrajes.", is("puerta", "ventana").filter(e => e.approx));
   add("media", "Nombres genéricos", "El nombre del tipo no dice qué es. Conviene corregirlo en el modelo.", own.filter(e => GENERIC.test(words(e.type)) || e.type === "Sin nombre"));
   add("media", NO_FLOOR, "El modelo no los relaciona con un nivel.", lacks("piso"));
