@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cantidades de arquitectura</title>
+<style>
+body{font:14px/1.4 "Open Sans",system-ui,sans-serif;color:#252a2e;background:#fff;margin:0;padding:12px;max-width:1100px}
+h1{font-size:18px;margin:0 0 8px}h2{font-size:15px;margin:18px 0 6px}
+#status{position:sticky;top:0;z-index:2;margin:0 0 8px;padding:8px;background:#e8f1f8;border-left:4px solid #0063a3;overflow-wrap:anywhere}#status.bad{background:#fbeaea;border-color:#ab1f26}
+[hidden]{display:none!important}
+button,select{font:inherit}
+.b{padding:7px 12px;margin:0 6px 8px 0;border:1px solid #0063a3;border-radius:3px;background:#fff;color:#0063a3;cursor:pointer}
+.b.main{background:#0063a3;color:#fff}.b:disabled{opacity:.5;cursor:default}
+fieldset{border:1px solid #e0e1e9;margin:0 0 8px;padding:6px 10px}fieldset label{display:block;padding:3px 0;overflow-wrap:anywhere}fieldset select{margin-right:6px}
+#view,#scope,#cut{padding:5px;border:1px solid #6a6e79;border-radius:3px;background:#fff;max-width:100%}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:5px 6px;text-align:right;border-bottom:1px solid #e0e1e9;font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:top}
+th:first-child,td:first-child{text-align:left;white-space:normal;min-width:150px;overflow-wrap:anywhere}
+thead th{background:#0063a3;color:#fff;font-weight:600}
+tr.l0>td{font-weight:700;background:#e8f1f8}tr.l1>td{font-weight:600}
+tr.on>td{background:#fff3d6}
+tfoot td{font-weight:700;border-top:2px solid #0063a3}
+.name{display:flex;gap:4px;align-items:flex-start}
+.name button{border:0;background:none;padding:0;color:inherit;font-weight:inherit;text-align:left;cursor:pointer}
+.name .open{flex:0 0 18px;color:#0063a3}
+td select{max-width:170px;font-size:12px;margin:3px 0 0 22px}
+.alert{border-left:4px solid #6a6e79;padding:6px 8px;margin:0 0 6px;background:#f7f7fa}.alert.alta{border-color:#ab1f26}.alert.media{border-color:#e49325}
+tr.face>td{color:#585c65;font-size:12px}
+.options{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}.options label{flex:1 1 150px;font-size:13px}.options input,.options select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:5px;border:1px solid #6a6e79;border-radius:3px;background:#fff}
+#geo{padding:6px 8px;background:#e8f1f8}#geo:empty{display:none}#geo.bad{background:#fdf3e0}
+.alert button{border:0;background:none;padding:0;color:#0063a3;text-decoration:underline;cursor:pointer}
+:focus-visible{outline:3px solid #fbad26;outline-offset:1px}
+#version{color:#585c65;font-size:11px}
+td input{font:inherit;font-size:12px;width:100%;min-width:90px;box-sizing:border-box;padding:3px;border:1px solid #6a6e79;border-radius:3px}
+.left td:not(.n),.left th:not(.n){text-align:left}
+details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
+.cards{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}.cards div{flex:1 1 120px;padding:8px;background:#f7f7fa;border-left:4px solid #0063a3}.cards b{display:block;font-size:17px;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<h1>Cantidades de arquitectura</h1>
+<p id="status" role="status">Conectando…</p>
+<fieldset><legend>Modelos cargados</legend><div id="models"></div></fieldset>
+<div class="options">
+  <label>Qué calcular <select id="scope"><option value="visible">Solo lo visible en la vista actual</option><option value="all">Los modelos elegidos completos</option></select></label>
+  <label>Recubrimiento: muros de menos de (cm) <input type="number" id="thin" min="0.5" max="30" step="0.5" value="8"></label>
+  <label>Mampostería: hasta (cm), más se avisa <input type="number" id="thick" min="5" max="100" step="1" value="30"></label>
+</div>
+<button class="b main" id="read" disabled>Calcular cantidades</button><button class="b" id="reload">Actualizar lista de modelos</button>
+<div id="result" hidden>
+  <p id="origin"></p>
+  <p id="geo" role="status"></p>
+  <p id="pick" hidden><label>Archivo IFC de estos modelos <input type="file" id="file" accept=".ifc" multiple></label></p>
+  <div class="cards" id="cards"></div>
+  <div class="options" id="filters"></div>
+  <p><label>Organizar por <select id="view">
+    <option value="kind">Grupo › elemento › espesor › material › piso</option>
+    <option value="floor">Piso › elemento › material › espesor</option>
+    <option value="material">Material › elemento › espesor › piso</option>
+    <option value="thickness">Espesor › elemento › material › piso</option>
+    <option value="unitType">Tipo de apartamento › apartamento › espacio › elemento</option>
+    <option value="unit">Piso › apartamento › espacio › elemento</option>
+  </select></label></p>
+  <p>Pulsa un nombre para verlo en el modelo. Con Ctrl sumas varias filas.</p>
+  <button class="b" id="reveal">Quitar colores</button><button class="b" id="clear">Quitar filtros</button><button class="b" id="excel">Descargar Excel</button><button class="b" id="copy">Copiar tabla</button>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Concepto</th><th scope="col">Und</th><th scope="col">Long. m</th><th scope="col">Área m²</th><th scope="col">Vol. m³</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+  <p>«≈» indica una medida tomada de la forma y no de un dato del modelo. Muros y recubrimientos: área de una cara, sin vanos. Un muro entre dos espacios se reparte entre los dos según la cara que da a cada uno; hacia fachada queda completo en el espacio interior. Puertas y ventanas van enteras en un solo espacio, el más pequeño que las rodea.</p>
+
+  <h2>Cantidad promedio por tipo de apartamento</h2>
+  <p id="tnote"></p>
+  <div class="scroll"><table><thead id="thead"></thead><tbody id="trows"></tbody></table></div>
+
+  <details id="dunits" open><summary>Apartamentos y espacios</summary>
+    <p>«Modelo» viene de los espacios del IFC; «Deducido», de las zonas que encierran muros, puertas y ventanas. Corrige el nombre, el apartamento o el tipo, y se recordará para este proyecto en este navegador. Para unir los dos pisos de un dúplex, escribe el mismo apartamento en los dos.</p>
+    <div class="scroll"><table class="left"><thead><tr><th scope="col">Apartamento</th><th scope="col">Tipo</th><th scope="col" class="n">Espacios</th><th scope="col" class="n">Área m²</th></tr></thead><tbody id="urows"></tbody></table></div>
+    <div class="scroll"><table class="left"><thead><tr><th scope="col">Piso</th><th scope="col">Espacio</th><th scope="col">Apartamento</th><th scope="col" class="n">Área m²</th><th scope="col" class="n">Piso modelado m²</th><th scope="col" class="n">Muros hacia el espacio m²</th><th scope="col">Origen</th></tr></thead><tbody id="srows"></tbody></table></div>
+    <datalist id="unitlist"></datalist>
+  </details>
+
+  <details><summary>Materiales por capa</summary>
+    <p>Cada capa que el modelo declara en muros, pisos y demás. El volumen es área por espesor de la capa.</p>
+    <div class="scroll"><table class="left"><thead><tr><th scope="col">Material</th><th scope="col">Elemento</th><th scope="col" class="n">Espesor</th><th scope="col" class="n">Área m²</th><th scope="col" class="n">Volumen m³</th></tr></thead><tbody id="lrows"></tbody></table></div>
+  </details>
+
+  <h2>Información faltante y alertas</h2>
+  <div id="alerts"></div>
+  <p>Esta revisión no detecta elementos que nadie modeló, salvo los espacios sin piso, cielo o recubrimiento, ni incluye desperdicio.</p>
+  <button class="b" id="diagnostic">Copiar diagnóstico</button>
+</div>
+<p id="version"></p>
+
+<script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
+<!-- Lectura de propiedades y geometría compartida con el panel de estructura -->
+<script src="../calculo.js?v=19"></script>
+<script src="../geometria.js?v=19"></script>
+<script src="arq.js?v=1"></script>
+<script src="lector.js?v=1"></script>
+<script src="espacios.js?v=1"></script>
+<script>
+"use strict";
+// Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
+const VERSION = "1";
+const $ = id => document.getElementById(id);
+const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
+const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const guarded = async fn => { try { await fn(); } catch (e) { say(e.message || String(e), true); } };
+const attempt = async fn => { try { return await fn(); } catch { return undefined; } };
+const fmt = (n, d = 2) => n === undefined ? "" : n.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+
+let ws, project, raws = [], elements = [], portions = [], place = { rooms: [], units: [], notes: [], decks: [] }, info = new Map(), spaces = [], extra = [], spaceCount = 0;
+let selected = new Map(), open = new Set(), skipped = {}, turn = 0, origin = "";
+const load = (id, empty) => { try { return JSON.parse(localStorage.getItem(id)) || empty; } catch { return empty; } }, save = (id, value) => { try { localStorage.setItem(id, JSON.stringify(value)); } catch { /* dura la sesión */ } };
+const STORE = "arquitectura.tipos", editStore = () => `arquitectura.espacios.${project?.id || ""}`;
+let overrides = load(STORE, {}), edits = { rooms: {}, units: {} };
+const limits = () => ({ thin: Number($("thin").value) / 100 || LIMITS.thin, thick: Number($("thick").value) / 100 || LIMITS.thick });
+
+// GitHub Pages deja la página 10 minutos en caché: si hay una versión nueva, se recarga con otra dirección.
+async function checkVersion() {
+  $("version").textContent = `Versión ${VERSION}`;
+  try {
+    const { version } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
+    const url = new URL(location.href);
+    if (version === VERSION || url.searchParams.get("v") === version) return true;
+    url.searchParams.set("v", version);
+    location.replace(url);
+    return false;
+  } catch { return true; }
+}
+
+const STRUCTURE = /(^|[^A-Z])(EST|STR|E|ESTRUCTURA\w*|STRUCTUR\w*)(?=[^A-Z]|$)/;
+const ARCHITECTURE = /(^|[^A-Z])(ARQ\w*|ARCH\w*)(?=[^A-Z]|$)/;
+// Elementos encendidos en la vista, por modelo. null si el visor no lo informa.
+async function visibleObjects() {
+  const list = await attempt(() => ws.viewer.getObjects(undefined, { visible: true }));
+  return list && new Map(list.map(o => [o.modelId, new Set((o.objects || []).map(x => x.id))]));
+}
+const idsOf = (map, model) => map?.get(model.versionId) || map?.get(model.id);
+
+async function listModels() {
+  const models = await ws.viewer.getModels("loaded"), seen = await visibleObjects(), hidden = m => !!seen?.size && !idsOf(seen, m)?.size, bare = m => plain(m.name).replace(/\.\w+$/, "");
+  const main = models.filter(m => !hidden(m) && ARCHITECTURE.test(bare(m)));
+  $("models").replaceChildren(...models.map(m => {
+    const use = hidden(m) ? "" : main.includes(m) || (!main.length && !STRUCTURE.test(bare(m))) ? "all" : STRUCTURE.test(bare(m)) ? "close" : "";
+    const box = el("select", {}, ...Object.entries({ all: "Arquitectura: cuantificar", close: "Estructura: solo para cerrar espacios", "": "No leer" }).map(([value, text]) => el("option", { value, selected: value === use }, text)));
+    box.model = m;
+    return el("label", {}, box, m.name, hidden(m) ? " (oculto en la vista)" : "");
+  }));
+  $("read").disabled = !models.length;
+  say(main.length > 1 ? `Hay ${main.length} modelos de arquitectura visibles y se sumarían juntos. Si son edificios distintos, deja solo uno en «cuantificar».` : models.length ? "Elige qué leer de cada modelo y pulsa «Calcular cantidades». El de estructura no se cuantifica aquí: sus muros y columnas ayudan a cerrar los espacios." : "Carga en el visor el modelo de arquitectura y pulsa «Actualizar lista de modelos».", !models.length);
+}
+
+async function batches(ids, n, label, fn) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += n) {
+    say(`${label}: ${Math.min(i + n, ids.length)} de ${ids.length}…`);
+    out.push(...(await fn(ids.slice(i, i + n)) || []));
+  }
+  return out;
+}
+
+const HIERARCHY = [2, 1, 3];              // contención espacial, jerarquía espacial, contención
+
+async function readModel(model, visible) {
+  const all = await ws.viewer.getObjects(), mine = all.filter(o => o.modelId === model.versionId || o.modelId === model.id);
+  if (!mine.length) throw new Error(`Trimble no entregó los objetos de ${model.name}. Comprueba que esté visible en el visor.`);
+  const modelId = mine[0].modelId, storeyIds = await attempt(() => ws.viewer.getObjects({ parameter: { class: "IFCBUILDINGSTOREY" } })) || [];
+  const ids = [...new Set([...mine, ...storeyIds.filter(o => o.modelId === modelId)].flatMap(o => o.objects.map(x => x.id)))];
+  const found = await batches(ids, 200, `Leyendo ${model.name}`, part => ws.viewer.getObjectProperties(modelId, part));
+  const floors = new Map(), storeys = found.filter(o => plain(o.class) === "IFCBUILDINGSTOREY" && isFloor(o.product?.name));
+  for (const type of HIERARCHY) for (const s of storeys) for (const child of await attempt(() => ws.viewer.getHierarchyChildren(modelId, [s.id], type, true)) || []) if (!floors.has(child.id)) floors.set(child.id, s.product.name);
+  const shown = visible && idsOf(visible, model), physical = found.filter(o => { const c = plain(o.class); if (!NOT_PHYSICAL.test(c)) return true; skipped[c] = (skipped[c] || 0) + 1; return false; });
+  const boxes = new Map((await batches(physical.map(o => o.id), 200, "Midiendo elementos", part => attempt(() => ws.viewer.getObjectBoundingBoxes(modelId, part)))).map(b => [b.id, b.boundingBox]));
+  // Lo oculto no se cuenta, pero sus muros sí cierran espacios.
+  const list = physical.map(o => ({ modelId, model: model.name, id: o.id, key: `${modelId}|${o.id}`, cls: o.class, product: o.product, properties: o.properties, box: boxes.get(o.id), hidden: !!visible && !shown?.has(o.id), floor: [floors.get(o.id), find(o.properties, "level", { text: true })?.value].find(isFloor) }));
+  const lost = list.filter(o => !o.floor);
+  for (let i = 0; i < lost.length; i += 20) {
+    say(`Buscando el piso: ${i} de ${lost.length}…`);
+    await Promise.all(lost.slice(i, i + 20).map(async o => { const name = (await attempt(() => ws.viewer.getHierarchyParents(modelId, [o.id], 2, false)))?.[0]?.name; o.floor = isFloor(name) ? name : NO_FLOOR; }));
+  }
+  const guids = await batches(list.map(o => o.id), 500, "Identificando elementos", part => attempt(() => ws.viewer.convertToObjectIds(modelId, part)));
+  if (guids.length === list.length) list.forEach((o, i) => { o.ifcId = guids[i]; });
+  return list;
+}
+
+let tokenWaiters = [];
+async function getToken() {
+  const asked = new Promise((done, fail) => { tokenWaiters.push(done); setTimeout(() => fail(new Error("no se autorizó el acceso")), 60000); });
+  asked.catch(() => {});
+  let value = await ws.extension.requestPermission("accesstoken");
+  if (value === "pending") { geoSay("Autoriza el acceso cuando Trimble Connect lo pida: se usa para leer la geometría del IFC."); value = await asked; }
+  if (!/^[^.\s]+\.[^.\s]+\.[^.\s]+$/.test(value)) throw new Error("no se autorizó el acceso");
+  return value;
+}
+
+const geoSay = (text, bad) => { $("geo").textContent = text; $("geo").className = bad ? "bad" : ""; };
+const isIfc = bytes => new TextDecoder().decode(bytes.subarray(0, 200)).includes("ISO-10303-21");
+
+// A veces el visor conserva el archivo original y no hace falta descargarlo.
+async function fromViewer(model) {
+  const blob = (await Promise.race([attempt(() => ws.viewer.getLoadedModel(model.versionId)), new Promise(done => setTimeout(done, 15000))]))?.blob;
+  if (!(blob instanceof Blob)) return;
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return isIfc(bytes) ? bytes : undefined;
+}
+
+const NOT_IFC = /no es un IFC/;
+// El IFC original del modelo, con el permiso del usuario. La dirección de descarga va firmada: no lleva el acceso.
+async function downloadIfc(model) {
+  if (/\.(rvt|dwg|dgn|skp|nwd|nwc)$/i.test(model.name)) throw new Error(`${model.name} no es un IFC`);
+  const token = await getToken(), headers = { Authorization: "Bearer " + token };
+  const get = async (url, options) => { const r = await fetch(url, options); if (!r.ok) throw new Error(`Trimble respondió ${r.status}`); return r; };
+  const region = (await (await get("https://app.connect.trimble.com/tc/api/2.0/regions", { headers })).json()).find(r => r.location === project?.location);
+  const base = new URL(region?.["tc-api"] || "");
+  if (base.protocol !== "https:" || !base.hostname.endsWith(".connect.trimble.com")) throw new Error("servidor de región inesperado");
+  geoSay(`Descargando ${model.name}…`);
+  const { url } = await (await get(`${base.origin}/tc/api/2.0/files/fs/${encodeURIComponent(model.id)}/downloadurl?versionId=${encodeURIComponent(model.versionId)}`, { headers })).json();
+  if (!/^https:/.test(url)) throw new Error("Trimble no entregó la descarga");
+  let file;
+  try { file = await fetch(url); } catch { throw new Error("Trimble no deja descargar el IFC desde el panel"); }
+  if (!file.ok) throw new Error(`la descarga del IFC respondió ${file.status}`);
+  return new Uint8Array(await file.arrayBuffer());
+}
+
+let engine;
+const CDN = "https://cdn.jsdelivr.net/npm/web-ifc@0.0.81/";
+async function loadEngine() {
+  if (engine) return engine;
+  geoSay("Cargando el lector de geometría…");
+  if (!window.WebIFC) await new Promise((done, fail) => document.head.append(el("script", { src: CDN + "web-ifc-api-iife.js", integrity: "sha384-kveyHS7k1MNyqwJKViJJYMRJO5Gcv2Pj8+Ia5Yd0scqLwHGcJA7lOr2uvNovWSbQ", crossOrigin: "anonymous", onload: done, onerror: () => fail(new Error("no se pudo cargar el lector de geometría")) })));
+  const api = new WebIFC.IfcAPI();
+  api.SetWasmPath(CDN, true);
+  await api.Init(undefined, true);
+  return engine = { api };
+}
+
+const stem = name => plain(name).replace(/\.\w+$/, "").trim();
+const property = (r, name) => (r.properties || []).flatMap(s => s.properties || []).find(p => key(p.name) === name && String(p.value ?? "").trim())?.value;
+
+const pause = text => { geoSay(text); return new Promise(done => setTimeout(done, 20)); };
+// Empareja por GUID, o por identificador de Revit, con lo que entregó el visor.
+function wantedIn(name, list) {
+  const own = list.filter(r => stem(r.model) === stem(name)), wanted = new Map();
+  for (const r of own.length ? own : list) { const tag = r.product?.name?.match(/:(\d+)$/)?.[1] || property(r, "REVITID"), global = property(r, "IFCGUID") || r.ifcId; if (tag) wanted.set(`tag:${tag}`, r.key); if (global) wanted.set(longGuid(global), r.key); }
+  return wanted;
+}
+async function addFile({ name, bytes, close }) {
+  const { api } = await loadEngine();
+  await pause(`Leyendo la geometría de ${name}…`);
+  if (!isIfc(bytes)) throw new Error(`${name} no es un IFC sin comprimir`);
+  if (close) { extra.push(...barriers(api, bytes)); return; }
+  const cls = new Map(raws.map(r => [r.key, r.cls])), got = readArq(api, bytes, wantedIn(name, raws), k => cls.get(k), WebIFC);
+  if (!got.info.size) throw new Error(`${name} no corresponde a los modelos calculados`);
+  for (const [k, v] of got.info) info.set(k, v);
+  spaces.push(...got.spaces); spaceCount += got.spaceCount;
+}
+// Del modelo de estructura solo interesan muros y columnas.
+function barriers(api, bytes) {
+  const id = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: false, CIRCLE_SEGMENTS: 16 }), out = [];
+  if (id < 0) throw new Error("no se pudo abrir el modelo de estructura");
+  try {
+    api.StreamAllMeshesWithTypes(id, ["IFCWALL", "IFCWALLSTANDARDCASE", "IFCCOLUMN", "IFCCOLUMNSTANDARDCASE"].map(c => WebIFC[c]).filter(Boolean), flat => { const t = []; placed(api, id, flat, (a, b, c) => t.push(...a, ...b, ...c)); if (t.length) out.push({ mesh: makeMesh(Float64Array.from(t)) }); });
+  } finally { api.CloseModel(id); }
+  return out;
+}
+
+async function compute() {
+  const whole = info.size > 0, plates = raws.some(r => plain(r.cls).startsWith("IFCPLATE"));
+  // Los conjuntos se cuentan por sus piezas. Sin el IFC, solo se sabe por la clase.
+  const single = raws.filter(r => whole ? !info.get(r.key)?.container : !(plain(r.cls) === "IFCCURTAINWALL" && plates) && plain(r.cls) !== "IFCELEMENTASSEMBLY");
+  elements = single.map(r => measureArq(r, info.get(r.key), overrides, limits()));
+  const levels = levelsOf(elements).filter(l => l.walls);
+  for (const e of elements) if (e.floor === NO_FLOOR && e.box && levels.length) { e.floor = (levels.findLast(l => l.z <= e.box.min[2] + 0.5) || levels[0]).floor; e.inferred = true; }
+  await relocate();
+}
+async function relocate() {
+  place = await locate(elements, spaces, extra, edits, pause);
+  portions = elements.filter(e => !e.hidden).flatMap(e => e.shares.map(s => ({ e, f: s.f, room: s.room?.name || OUTSIDE, unit: s.room?.unit || NO_UNIT, unitType: s.room?.type || s.room?.unit || NO_UNIT, ref: s.room })));
+  const n = elements.filter(e => e.mesh || e.light).length, given = place.rooms.filter(r => r.space).length;
+  if (info.size) geoSay(`Forma leída en ${n} de ${elements.length} elementos. ${given ? `El modelo trae ${given} espacios` : spaceCount ? "Los espacios del modelo no traen forma" : "El modelo no trae espacios"}; ${place.rooms.length - given} se dedujeron de los muros.`);
+  selected.clear(); render();
+}
+
+const shownNow = () => elements.filter(e => !e.hidden);
+const warnings = () => alertsArq(shownNow(), place.rooms, place.units, limits(), place.notes);
+
+async function read() {
+  const picks = [...$("models").querySelectorAll("select")].filter(s => s.value).map(s => ({ model: s.model, close: s.value === "close" })), main = picks.filter(p => !p.close);
+  if (!main.length) throw new Error("Elige al menos un modelo para cuantificar.");
+  $("read").disabled = true;
+  try {
+    skipped = {}; info = new Map(); spaces = []; extra = []; spaceCount = 0; saidRooms.clear();
+    const only = $("scope").value === "visible", visible = only ? await visibleObjects() : undefined;
+    if (only && !visible?.size) throw new Error("Trimble no informó qué está visible. Enciende el edificio en el visor o elige «Los modelos elegidos completos».");
+    raws = [];
+    for (const p of main) raws.push(...await readModel(p.model, visible));
+    if (!raws.some(r => !r.hidden)) throw new Error("No hay elementos visibles en los modelos elegidos.");
+    origin = `${only ? "Solo lo visible en la vista al calcular" : "Modelos completos"}: ${main.map(p => p.model.name).join(", ")}.`;
+    $("origin").textContent = origin; $("result").hidden = false; $("pick").hidden = true;
+    const failed = [];
+    for (const p of picks) try { await addFile({ name: p.model.name, bytes: await fromViewer(p.model) || await downloadIfc(p.model), close: p.close }); } catch (e) { failed.push({ ...p, why: e.message }); }
+    say("Calculando…");
+    await compute();
+    const lost = failed.filter(f => !f.close);
+    if (lost.length) { $("pick").hidden = false; geoSay(`Sin la forma 3D de ${lost.map(f => f.model.name).join(", ")} (${lost[0].why}): las cantidades salen solo de las propiedades y no se pueden ubicar por espacio. Elige aquí el archivo IFC desde tu computador; se lee en tu navegador y no se envía a ningún lado.`, true); }
+    else if (failed.length) geoSay(`${$("geo").textContent} No se pudo leer ${failed.map(f => f.model.name).join(", ")} para cerrar espacios: ${failed[0].why}.`, true);
+    say(`${shownNow().length} elementos de arquitectura, en ${place.units.filter(u => !u.common).length} apartamentos.`);
+  } finally { $("read").disabled = false; }
+}
+
+// ---- Tabla y filtros ----
+const BY = { group: p => AK[p.e.kind].group, kind: p => AK[p.e.kind].name, thickness: p => p.e.thicknessName, material: p => p.e.material, floor: p => p.e.floor, type: p => p.e.type, unit: p => p.unit, unitType: p => p.unitType, room: p => p.room };
+const VIEWS = { kind: ["group", "kind", "thickness", "material", "floor", "type"], floor: ["floor", "kind", "material", "thickness", "type"], material: ["material", "kind", "thickness", "floor", "type"], thickness: ["thickness", "kind", "material", "floor", "type"], unitType: ["unitType", "unit", "room", "kind", "type"], unit: ["floor", "unit", "room", "kind", "type"] };
+const KIND_ORDER = Object.values(AK).map(k => k.name), LAST = [COMMON, DUCT, NO_UNIT, OUTSIDE];
+const orderOf = by => by === "floor" ? floorOrderArq(elements) : by === "kind" ? (a, b) => KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b) : by === "thickness" ? (a, b) => (toNumber(a) ?? 1e6 + a.length) - (toNumber(b) ?? 1e6 + b.length) : (a, b) => LAST.indexOf(a) - LAST.indexOf(b) || a.localeCompare(b, "es", { numeric: true });
+function split(list, by) { const order = orderOf(by); return [...Map.groupBy(list, BY[by])].sort((a, b) => order(a[0], b[0])); }
+
+const FILTERS = { kind: "Elemento", material: "Material", thickness: "Espesor", floor: "Piso", unitType: "Tipo de apartamento", unit: "Apartamento", room: "Espacio" }, chosen = {};
+const STATES = { "": "Todo", missing: "Con información faltante", material: "Sin material", espesor: "Sin espesor", espacio: "Sin espacio", grupo: "Por clasificar" };
+const passes = (p, skip) => Object.entries(FILTERS).every(([by]) => by === skip || !chosen[by] || BY[by](p) === chosen[by])
+  && (skip === "state" || !chosen.state || (chosen.state === "missing" ? missing(p.e).length : missing(p.e).includes(chosen.state)))
+  && (!chosen.text || words(`${p.e.name} ${p.e.type} ${p.e.material}`).includes(words(chosen.text)));
+const current = () => portions.filter(p => passes(p));
+
+function renderFilters() {
+  const change = (by, value) => { chosen[by] = value; selected.clear(); render(by); };
+  $("filters").replaceChildren(...Object.entries(FILTERS).map(([by, title]) => {
+    // Cada lista ofrece solo lo que existe con los demás filtros.
+    const names = split(portions.filter(p => passes(p, by)), by).map(([n]) => n).filter(n => n !== "No aplica");
+    if (chosen[by] && !names.includes(chosen[by])) names.push(chosen[by]);
+    const s = el("select", { id: `f-${by}` }, el("option", { value: "" }, "Todos"), ...names.map(n => el("option", { value: n, selected: n === chosen[by] }, n)));
+    s.onchange = () => change(by, s.value);
+    return el("label", {}, title, s);
+  }), (() => { const s = el("select", { id: "f-state" }, ...Object.entries(STATES).map(([value, text]) => el("option", { value, selected: value === (chosen.state || "") }, text))); s.onchange = () => change("state", s.value); return el("label", {}, "Información", s); })(),
+  (() => { const s = el("input", { id: "f-text", type: "search", value: chosen.text || "" }); s.onchange = () => change("text", s.value); return el("label", {}, "Buscar en el nombre", s); })());
+}
+
+const cells = t => [fmt(t.count, 0), (t.approx && t.length ? "≈ " : "") + fmt(t.length), (t.approx && t.area && !t.length ? "≈ " : "") + fmt(t.area), fmt(t.volume)].map(x => el("td", {}, x));
+
+function rowsFor(list, path, level, depth = level) {
+  const view = VIEWS[$("view").value], by = view[level];
+  if (by === "thickness" && list.every(p => p.e.thicknessName === "No aplica")) return rowsFor(list, path, level + 1, depth);
+  const nodes = by ? split(list, by) : [...Map.groupBy(list, p => p.e)].map(([e, own]) => [`${e.name}${e.width ? `, ${fmt(e.width)} x ${fmt(e.height)}` : ""}${missing(e).length ? ` · falta ${missing(e).join(", ")}` : ""}`, own]);
+  return nodes.flatMap(([name, own]) => {
+    const id = JSON.stringify([...path, by ? name : own[0].e.key]), isOpen = open.has(id), pick = el("button", { type: "button", title: "Ver en el modelo" }, name);
+    pick.setAttribute("aria-pressed", selected.has(id));
+    pick.onclick = ev => guarded(() => choose(id, own.map(p => p.e), ev.ctrlKey || ev.metaKey));
+    const toggle = by ? el("button", { type: "button", className: "open" }, isOpen ? "▾" : "▸") : el("span", { className: "open" });
+    if (by) { toggle.setAttribute("aria-label", `${isOpen ? "Cerrar" : "Abrir"} ${name}`); toggle.setAttribute("aria-expanded", isOpen); toggle.onclick = () => { isOpen ? open.delete(id) : open.add(id); renderRows(id); }; }
+    toggle.dataset.id = id;
+    const first = el("td", {}, el("div", { className: "name" }, toggle, pick));
+    first.style.paddingLeft = `${6 + depth * 12}px`;
+    if (by === "type") first.append(mover(own));
+    return [el("tr", { className: `l${depth}${selected.has(id) ? " on" : ""}` }, first, ...cells(totalsArq(own))), ...(isOpen && by ? rowsFor(own, [...path, name], level + 1, depth + 1) : [])];
+  });
+}
+function mover(own) {
+  const s = el("select", {}, ...Object.entries(AK).map(([k, v]) => el("option", { value: k, selected: k === own[0].e.kind }, v.name)));
+  s.setAttribute("aria-label", `Grupo de ${own[0].e.type}`);
+  s.onchange = () => guarded(async () => {
+    for (const t of new Set(own.map(p => p.e.typeKey))) overrides[t] = s.value;
+    save(STORE, overrides);
+    await compute();
+    say(`«${own[0].e.type}» quedó en ${AK[s.value].name}. Se recordará en este navegador.`);
+  });
+  return s;
+}
+function renderRows(focus) {
+  const list = current();
+  $("rows").replaceChildren(...rowsFor(list, [$("view").value], 0));
+  if (!list.length) $("rows").append(el("tr", {}, el("td", { colSpan: 5 }, "Nada cumple esos filtros.")));
+  if (focus) [...$("rows").querySelectorAll("button.open")].find(b => b.dataset.id === focus)?.focus();
+}
+
+// Promedio por apartamento de cada tipo: lo que se multiplica por el número de apartamentos en el presupuesto.
+function typeTable() {
+  const types = [...Map.groupBy(place.units.filter(u => !u.common), u => u.type)].sort((a, b) => a[0].localeCompare(b[0], "es", { numeric: true })), kinds = Object.keys(AK).filter(k => !AK[k].out);
+  const measure = { "m²": "area", m: "length", und: "count" };
+  return { types, rows: kinds.map(k => ({ kind: k, unit: AK[k].unit, values: types.map(([, l]) => l.reduce((t, u) => t + (u.sums.get(k)?.[measure[AK[k].unit]] || 0), 0) / l.length) })).filter(r => r.values.some(Boolean)) };
+}
+function renderTypes() {
+  const { types, rows } = typeTable();
+  $("tnote").textContent = types.length ? "Cantidades de un apartamento de cada tipo. No incluye zonas comunes ni lo que quedó sin apartamento." : "Todavía no hay apartamentos reconocidos. Hacen falta los espacios del modelo, o que muros, puertas y ventanas los cierren.";
+  $("thead").replaceChildren(el("tr", {}, el("th", { scope: "col" }, "Elemento"), ...types.map(([n, l]) => el("th", { scope: "col" }, `${n}: ${l.length} ${l.length === 1 ? "apto" : "aptos"}`))));
+  $("trows").replaceChildren(...(types.length ? [el("tr", {}, el("td", {}, "Área interior, m²"), ...types.map(([, l]) => el("td", {}, fmt(l.reduce((t, u) => t + u.area, 0) / l.length))))] : []), ...rows.map(r => el("tr", {}, el("td", {}, `${AK[r.kind].name}, ${r.unit}`), ...r.values.map(v => el("td", {}, v ? fmt(v) : "")))));
+}
+
+function renderSpaces() {
+  const edit = (value, label, done, list) => { const i = el("input", { value }); if (list) i.setAttribute("list", list); i.setAttribute("aria-label", label); i.onchange = () => guarded(async () => { done(i.value.trim()); save(editStore(), edits); await relocate(); say("Corrección guardada en este navegador."); }); return el("td", {}, i); };
+  const see = (text, id, list) => { const b = el("button", { type: "button", title: "Ver en el modelo" }, text); b.onclick = () => guarded(() => choose(id, list)); return el("td", {}, el("div", { className: "name" }, b)); };
+  const num = v => el("td", { className: "n" }, fmt(v)), keep = (map, id, field, value) => { map[id] = { ...map[id], [field]: value || undefined }; };
+  $("urows").replaceChildren(...place.units.map(u => el("tr", {}, see(u.name, `apto:${u.name}`, u.rooms.flatMap(r => r.elements)), u.common ? el("td", {}, "") : edit(u.type, `Tipo de ${u.name}`, v => keep(edits.units, u.name, "type", v)), el("td", { className: "n" }, u.rooms.length), num(u.area))));
+  const order = floorOrderArq(elements);
+  $("srows").replaceChildren(...[...place.rooms].sort((a, b) => order(a.floor, b.floor) || a.unit.localeCompare(b.unit, "es", { numeric: true })).map(r => el("tr", {}, see(r.floor, `espacio:${r.key}`, r.elements), edit(r.name, "Nombre del espacio", v => keep(edits.rooms, r.key, "name", v)), edit(r.unit, `Apartamento de ${r.name}`, v => keep(edits.rooms, r.key, "unit", v), "unitlist"), num(r.area), num(r.floorArea), num(r.wallArea), el("td", {}, r.source))));
+  $("unitlist").replaceChildren(...place.units.map(u => el("option", { value: u.name })));
+}
+
+function render(focus) {
+  renderFilters(); renderRows();
+  const list = current(), card = (title, kinds, field) => { const own = list.filter(p => kinds.includes(p.e.kind)); return own.length && el("div", {}, title, el("b", {}, field === "count" ? `${new Set(own.map(p => p.e)).size} und` : !own.some(p => p.e[field] > 0) ? "sin dato" : `${fmt(own.reduce((t, p) => t + (p.e[field] || 0) * p.f, 0))} ${field === "length" ? "m" : "m²"}`)); };
+  $("cards").replaceChildren(...[card("Mampostería", ["muro"], "area"), card("Recubrimientos", ["recubrimiento"], "area"), card("Pisos", ["piso"], "area"), card("Ventanería", ["ventana", "fachada"], "area"), card("Puertas", ["puerta"], "count"), card("Barandas", ["baranda"], "length"), card("Mobiliario", ["mobiliario"], "count"), card("Por clasificar", ["otro"], "count")].filter(Boolean));
+  renderTypes(); renderSpaces();
+  $("lrows").replaceChildren(...layersOf(list).map(l => el("tr", {}, el("td", {}, l.name), el("td", {}, AK[l.kind].name), el("td", { className: "n" }, cm(l.t)), el("td", { className: "n" }, fmt(l.area)), el("td", { className: "n" }, fmt(l.volume, 3)))));
+  $("alerts").replaceChildren(...warnings().map(x => { const see = el("button", { type: "button" }, "Ver en el modelo"); see.onclick = () => guarded(() => choose(`alerta:${x.title}`, x.elements)); return el("div", { className: `alert ${x.level}` }, el("strong", {}, `${x.title}: ${x.count}. `), `${x.help} `, x.elements.length ? see : ""); }));
+  if (focus) $(`f-${focus}`)?.focus();
+}
+
+// ---- Selección en el visor ----
+const selector = list => ({ modelObjectIds: [...Map.groupBy(list, e => e.modelId)].map(([modelId, own]) => ({ modelId, objectRuntimeIds: own.map(e => e.id), recursive: true })) });
+const HIGHLIGHT = { r: 251, g: 140, b: 0, a: 255 }, GHOST = { r: 170, g: 175, b: 185, a: 50 };
+async function choose(id, list, add) {
+  const now = ++turn;
+  if (add && selected.has(id)) selected.delete(id); else { if (!add) selected.clear(); selected.set(id, list); }
+  renderRows();
+  const own = [...new Set([...selected.values()].flat())];
+  if (!own.length) return reveal();
+  for (const step of [() => ws.viewer.setObjectState(undefined, { color: "reset" }), () => ws.viewer.setObjectState(undefined, { color: GHOST }), () => ws.viewer.setObjectState(selector(own), { color: HIGHLIGHT }), () => ws.viewer.setSelection(selector(own), "set"), () => ws.viewer.setCamera(selector(own))]) { if (now !== turn) return; await step(); }
+  say(`En el modelo: ${own.length} elementos.`);
+}
+async function reveal() {
+  turn++; selected.clear(); renderRows();
+  await ws.viewer.setObjectState(undefined, { color: "reset" });
+  await ws.viewer.setSelection({ selected: true }, "remove");
+  say("El modelo volvió a sus colores normales.");
+}
+
+// ---- Excel ----
+async function loadExcel() {
+  if (window.ExcelJS) return;
+  await new Promise((done, fail) => document.head.append(el("script", { src: "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js", integrity: "sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz", crossOrigin: "anonymous", onload: done, onerror: () => fail(new Error("No se pudo cargar el generador de Excel. Usa «Copiar tabla».")) })));
+}
+
+const memory = list => split(list, "kind").map(([name, own]) => ({ name, kind: own[0].e.kind, rows: split(own, "material").flatMap(([m, a]) => split(a, "thickness").flatMap(([t, b]) => split(b, "floor").map(([f, c]) => ({ material: m, thickness: t, floor: f, ...totalsArq(c) })))), ...totalsArq(own) }));
+
+async function buildExcel() {
+  await loadExcel();
+  say("Preparando el Excel…");
+  const list = current(), book = new ExcelJS.Workbook(), bold = { bold: true }, fill = argb => ({ type: "pattern", pattern: "solid", fgColor: { argb } }), N = "#,##0.00";
+  const sheet = (name, columns) => {
+    const s = book.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] });
+    s.columns = columns.map(([header, width, numFmt]) => ({ header, width, style: numFmt ? { numFmt } : {} }));
+    s.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: "FFFFFFFF" } }; c.fill = fill("FF0063A3"); c.alignment = { wrapText: true, vertical: "middle" }; });
+    return s;
+  };
+  const last = list.length + 1, range = c => `Detalle!$${c}$2:$${c}$${last}`, sums = (where, c, v) => v === undefined ? null : { formula: `SUMIFS(${range(c)},${where})`, result: v };
+  const memo = sheet("Memoria", [["Grupo", 28], ["Elemento", 28], ["Material", 40], ["Espesor", 13], ["Piso", 22], ["Und", 9, "#,##0"], ["Longitud m", 13, N], ["Área m²", 13, N], ["Volumen m³", 13, N]]);
+  const byFloor = sheet("Resumen por piso", [["Elemento", 30], ["Medida", 9], ...split(list, "floor").map(([f]) => [f, 14, N]), ["Total", 14, N]]);
+  const { types, rows } = typeTable();
+  const byType = sheet("Por tipo de apartamento", [["Elemento", 30], ["Medida", 9], ...types.map(([t]) => [t, 16, N])]);
+  const roomSheet = sheet("Espacios", [["Piso", 18], ["Apartamento", 24], ["Tipo", 20], ["Espacio", 26], ["Área m²", 11, N], ["Piso modelado m²", 14, N], ["Muros hacia el espacio m²", 16, N], ["Origen", 12]]);
+  const carpentry = sheet("Puertas y ventanas", [["Elemento", 14], ["Tipo", 44], ["Material", 34], ["Ancho m", 10, N], ["Alto m", 10, N], ["Piso", 18], ["Und", 8, "#,##0"], ["Área m²", 11, N]]);
+  const layerSheet = sheet("Materiales por capa", [["Material", 40], ["Elemento", 28], ["Espesor m", 11, "0.000"], ["Área m²", 13, N], ["Volumen m³", 13, "#,##0.000"]]);
+  const detail = sheet("Detalle", [["Grupo", 26], ["Elemento", 26], ["Material", 36], ["Espesor", 12], ["Piso", 18], ["Tipo de apartamento", 20], ["Apartamento", 22], ["Espacio", 24], ["Tipo", 40], ["Nombre", 40], ["Und", 7, "#,##0"], ["Parte del elemento", 11, "0.0%"], ["Longitud m", 12, N], ["Área m²", 12, N], ["Volumen m³", 12, "#,##0.000"], ["Ancho m", 10, N], ["Alto m", 10, N], ["Vanos del muro m²", 12, N], ["Falta", 26], ["Código", 16], ["De dónde sale el espesor", 22], ["Clase IFC", 22], ["Modelo", 30], ["GUID", 26]]);
+  const seen = new Set();
+  for (const p of split(list, "kind").flatMap(([, own]) => split(own, "floor").flatMap(([, l]) => l))) {
+    const { e, f } = p, first = !seen.has(e); seen.add(e);
+    const part = v => v === undefined ? null : v * f;
+    detail.addRow([BY.group(p), BY.kind(p), e.material, e.thicknessName, e.floor, p.unitType, p.unit, p.room, e.type, e.name, first ? 1 : 0, f, part(e.length), part(e.area), part(e.volume), e.width, e.height, first ? e.openings || null : null, missing(e).join(", "), e.code, e.thicknessSource, e.cls, e.model, e.ifcId]);
+  }
+  detail.autoFilter = { from: "A1", to: "X1" };
+
+  // Los resúmenes suman el detalle con fórmulas: si se corrige una fila, se actualizan.
+  for (const m of memory(list)) {
+    const start = memo.rowCount + 1;
+    for (const x of m.rows) { const r = memo.rowCount + 1, w = `${range("B")},$B${r},${range("C")},$C${r},${range("D")},$D${r},${range("E")},$E${r}`; memo.addRow([AK[m.kind].group, m.name, x.material, x.thickness, x.floor, sums(w, "K", x.count), sums(w, "M", x.length), sums(w, "N", x.area), sums(w, "O", x.volume)]); }
+    const end = memo.rowCount, sub = (c, v) => v === undefined ? null : { formula: `SUM(${c}${start}:${c}${end})`, result: v };
+    memo.addRow([AK[m.kind].group, `Total ${m.name}`, "", "", "", sub("F", m.count), sub("G", m.length), sub("H", m.area), sub("I", m.volume)]).eachCell({ includeEmpty: true }, c => { c.font = bold; c.fill = fill("FFE8F1F8"); });
+  }
+  const FIELD = { "m²": ["N", "area"], m: ["M", "length"], und: ["K", "count"], "m³": ["O", "volume"] }, floors = split(list, "floor").map(([f]) => f);
+  for (const [name, own] of split(list, "kind")) {
+    const r = byFloor.rowCount + 1, [c, field] = FIELD[AK[own[0].e.kind].unit], values = floors.map((f, i) => sums(`${range("B")},$A${r},${range("E")},${byFloor.getColumn(i + 3).letter}$1`, c, totalsArq(own.filter(p => p.e.floor === f))[field] || 0));
+    byFloor.addRow([name, AK[own[0].e.kind].unit, ...values, { formula: `SUM(C${r}:${byFloor.getColumn(floors.length + 2).letter}${r})`, result: values.reduce((t, v) => t + v.result, 0) }]);
+  }
+  byType.addRow(["Número de apartamentos", "und", ...types.map(([, l]) => l.length)]);
+  byType.addRow(["Área interior promedio", "m²", ...types.map(([, l]) => l.reduce((t, u) => t + u.area, 0) / l.length)]);
+  for (const r of rows) byType.addRow([`${AK[r.kind].name}, por apartamento`, r.unit, ...r.values]);
+  for (const r of place.rooms) roomSheet.addRow([r.floor, r.unit, r.type, r.name, r.area, r.floorArea, r.wallArea, r.source]);
+  const pieces = [...new Set(list.map(p => p.e))].filter(e => /^(puerta|ventana)$/.test(e.kind)), order = floorOrderArq(elements);
+  for (const own of [...Map.groupBy(pieces, e => [e.kind, e.type, e.material, e.width?.toFixed(2), e.height?.toFixed(2), e.floor].join("|")).values()].sort((a, b) => a[0].kind.localeCompare(b[0].kind) || a[0].type.localeCompare(b[0].type, "es", { numeric: true }) || order(a[0].floor, b[0].floor)))
+    { const r = carpentry.rowCount + 1, e = own[0]; carpentry.addRow([AK[e.kind].name, e.type, e.material, e.width, e.height, e.floor, own.length, { formula: `D${r}*E${r}*G${r}`, result: (e.area || 0) * own.length }]); }
+  for (const l of layersOf(list)) { const r = layerSheet.rowCount + 1; layerSheet.addRow([l.name, AK[l.kind].name, l.t, l.area, { formula: `C${r}*D${r}`, result: l.volume }]); }
+  const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
+  for (const x of warnings()) { if (!x.elements.length) warn.addRow([x.level, x.title, x.help]); for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, e.ifcId]); }
+  const filters = Object.entries({ ...FILTERS, state: "Información", text: "Buscar" }).filter(([k]) => chosen[k]).map(([k, t]) => `${t}: ${k === "state" ? STATES[chosen[k]] : chosen[k]}`);
+  warn.addRow(["nota", "Criterios", "Área de muros y recubrimientos: una cara, sin vanos. Un muro entre dos espacios se reparte según la cara que da a cada uno. Puertas y ventanas, enteras en un solo espacio. No incluye desperdicio ni elementos sin modelar."]);
+  warn.addRow(["nota", "Origen", `Proyecto ${project?.name || ""}. ${origin} ${filters.length ? `Filtros: ${filters.join("; ")}.` : "Sin filtros."} Generado el ${new Date().toLocaleString("es-CO")}, versión ${VERSION}.`]);
+  return book.xlsx.writeBuffer();
+}
+
+async function copyText(text, done) {
+  const area = el("textarea", { value: text });
+  document.body.append(area); area.select();
+  const ok = document.execCommand("copy"); area.remove();
+  if (!ok) await navigator.clipboard.writeText(text);
+  say(done);
+}
+
+$("read").onclick = () => guarded(read);
+$("reload").onclick = () => guarded(async () => { if (ws) await listModels(); });
+$("view").onchange = () => { selected.clear(); open.clear(); renderRows(); };
+$("clear").onclick = () => { for (const k in chosen) delete chosen[k]; selected.clear(); render(); };
+$("reveal").onclick = () => guarded(reveal);
+for (const id of ["thin", "thick"]) $(id).onchange = () => { save("arquitectura.limites", { thin: $("thin").value, thick: $("thick").value }); if (raws.length) guarded(compute); };
+$("file").onchange = ev => guarded(async () => {
+  const files = [...ev.target.files], names = [];
+  for (const f of files) { const pick = [...$("models").querySelectorAll("select")].find(s => stem(s.model.name) === stem(f.name)); await addFile({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), close: pick?.value === "close" }); names.push(f.name); }
+  ev.target.value = "";
+  if (names.length) { await compute(); $("pick").hidden = true; say(`Calculado con ${names.join(", ")}.`); }
+});
+$("excel").onclick = () => guarded(async () => {
+  const url = URL.createObjectURL(new Blob([await buildExcel()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  el("a", { href: url, download: `Arquitectura ${(project?.name || "proyecto").replace(/[\\/:*?"<>|]/g, " ")} ${new Date().toLocaleDateString("sv")}.xlsx` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  say("Excel listo, con los filtros que tengas puestos. Si no se descargó, usa «Copiar tabla».");
+});
+$("copy").onclick = () => guarded(() => copyText([["Elemento", "Material", "Espesor", "Piso", "Und", "Longitud m", "Área m²", "Volumen m³"], ...memory(current()).flatMap(m => m.rows.map(r => [m.name, r.material, r.thickness, r.floor, r.count, ...[r.length, r.area, r.volume].map(n => n === undefined ? "" : n.toFixed(3).replace(".", ","))]))].map(r => r.join("\t")).join("\n"), "Tabla copiada. Pégala en Excel."));
+$("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
+  version: VERSION, origen: origin, geometria: $("geo").textContent, elementos: elements.length, omitidos: skipped, niveles: place.decks,
+  tipos: [...Map.groupBy(elements, e => `${e.kind} | ${e.cls} | ${e.type} | ${e.thicknessName} | ${e.material}`)].map(([k, l]) => `${k}: ${l.length}, ${fmt(l.reduce((t, e) => t + (e.area || 0), 0))} m²`).slice(0, 250),
+  pisos: split(elements.map(e => ({ e, f: 1 })), "floor").map(([f, l]) => `${f}: ${l.length}`),
+  espaciosDelModelo: spaces.slice(0, 60).map(s => [s.number, s.long, s.type, ...s.zones].filter(Boolean).join(" | ")),
+  propiedadesDeUnEspacio: spaces[0]?.properties,
+  apartamentos: place.units.slice(0, 80).map(u => `${u.name} | ${u.type} | ${fmt(u.area)} m² | ${u.rooms.map(r => `${r.name} ${fmt(r.area)}`).slice(0, 12).join("; ")}`),
+  alertas: warnings().map(x => `${x.title}: ${x.count}`),
+  // Un ejemplo de cada grupo, para saber qué propiedades trae el modelo.
+  ejemplos: Object.fromEntries([...new Map(elements.map(e => [e.kind, e.key]))].map(([kind, k]) => { const r = raws.find(x => x.key === k); return [kind, { clase: r.cls, producto: r.product, propiedades: (r.properties || []).map(s => `${s.name}: ${(s.properties || []).map(p => `${p.name}=${p.value}`).join("; ")}`.slice(0, 900)) }]; }))
+}, (k, v) => typeof v === "bigint" ? String(v) : v, 1), "Diagnóstico copiado. Pégalo en el chat con Claude."));
+
+guarded(async () => {
+  if (!await checkVersion()) return;
+  if (window.parent === window) return say("Abre esta página desde el visor 3D de Trimble Connect.", true);
+  ws = await TrimbleConnectWorkspace.connect(window.parent, (event, arg) => {
+    if (event === "extension.accessToken" && arg.data !== "pending") { tokenWaiters.forEach(done => done(arg.data)); tokenWaiters = []; }
+  }, 30000);
+  project = await attempt(() => ws.project.getProject());
+  edits = { rooms: {}, units: {}, ...load(editStore(), {}) };
+  const old = load("arquitectura.limites", {}); for (const id of ["thin", "thick"]) if (old[id]) $(id).value = old[id];
+  await listModels();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,250 @@
+"use strict";
+// Clasificación, medidas y alertas de arquitectura. Usa las funciones de lectura de ../calculo.js y ../geometria.js.
+// Medidas de cada grupo: L longitud, A área, V volumen, T espesor, D ancho y alto.
+const AK = {
+  muro:           { group: "1. Muros y recubrimientos", name: "Muros y mampostería", measures: "LAVT", unit: "m²" },
+  recubrimiento:  { group: "1. Muros y recubrimientos", name: "Recubrimientos de muro", measures: "LAVT", unit: "m²" },
+  guardaescoba:   { group: "1. Muros y recubrimientos", name: "Guardaescobas y remates", measures: "L", unit: "m" },
+  piso:           { group: "2. Pisos, cielos y cubiertas", name: "Pisos", measures: "AVT", unit: "m²" },
+  cielo:          { group: "2. Pisos, cielos y cubiertas", name: "Cielos", measures: "AT", unit: "m²" },
+  cubierta:       { group: "2. Pisos, cielos y cubiertas", name: "Cubiertas", measures: "AVT", unit: "m²" },
+  ventana:        { group: "3. Ventanería y puertas", name: "Ventanas", measures: "AD", unit: "und" },
+  fachada:        { group: "3. Ventanería y puertas", name: "Paneles de fachada y divisiones", measures: "AD", unit: "m²" },
+  perfil:         { group: "3. Ventanería y puertas", name: "Perfiles de fachada", measures: "L", unit: "m" },
+  puerta:         { group: "3. Ventanería y puertas", name: "Puertas", measures: "AD", unit: "und" },
+  baranda:        { group: "4. Barandas y pasamanos", name: "Barandas y pasamanos", measures: "L", unit: "m" },
+  mobiliario:     { group: "5. Mobiliario y aparatos", name: "Mobiliario", measures: "", unit: "und" },
+  aparato:        { group: "5. Mobiliario y aparatos", name: "Aparatos y equipos", measures: "", unit: "und" },
+  estructura:     { group: "6. Fuera de arquitectura", name: "Estructura y escaleras dentro del modelo", measures: "V", unit: "m³", out: true },
+  otro:           { group: "7. Por clasificar", name: "Por clasificar", measures: "V", unit: "und", out: true }
+};
+const LIMITS = { thin: 0.08, thick: 0.30 };   // m. Menos de «thin» es recubrimiento; más de «thick» se avisa.
+
+const APPLIANCE = /SANITARIO|INODORO|TOILET|\bWC\b|LAVAMANOS|LAVABO|LAVAPLATOS|FREGADERO|\bSINK\b|DUCHA|SHOWER|GRIFER|ORINAL|URINAL|LAVADERO|LAVADORA|SECADORA|WASHER|ESTUFA|COOKTOP|\bHORNO|\bOVEN|NEVERA|REFRIGER|NEVECON|CALENTADOR|CAMPANA EXTRACTORA|MICROONDAS|\bTINA\b|JACUZZI|ASCENSOR|ELEVATOR|LAMPARA|LUMINARIA/;
+const FURNITURE = /MUEBLE|MOBILIARIO|CLOSET|ARMARIO|\bCAMA\b|\bBED\b|\bSOFA|\bSILLA|\bMESA\b|ESCRITORIO|GABINETE|CABINET|ENTREPANO|MESON|COUNTERTOP|VANITY|COCINA|BIBLIOTECA|NOCHERO|COMEDOR|TOCADOR/;
+const FINISHED = /PORCELAN|CERAMIC|MADERA|LAMINAD|\bSPC\b|VINIL|ALFOMBRA|GRANITO|MARMOL|PIEDRA|TABLETA|TABLON|GRES|ACABAD|ENCHAPE|\bDECK\b|AFINAD|MORTERO|ALISTAD|IMPERMEAB|ADOQUIN|GRAMA|CESPED|PINTURA|EPOX|BALDOSA|TERRAZO|MICROCEMENTO/;
+const SKIRTING = /GUARDAESCOBA|ZOCALO|SKIRT|BASEBOARD|CORNISA|MOLDURA|MEDIACANA|\bREMATE/;
+const RAIL = /BARAND|PASAMANO|RAILING|HANDRAIL|GUARDRAIL/;
+const CEILING = /CIELO|CEILING|FALSO TECHO|PLAFON/;
+const COVER = /ENCHAPE|PANETE|REVOQUE|ESTUCO|RECUBR|REVEST|PINTURA|GRAFIADO|GRANIPLAST|PORCELAN|CERAMIC/;
+
+function classifyArq(cls, name, thickness, { parent, limits = LIMITS } = {}) {
+  const c = plain(cls), n = words(name), has = re => re.test(n);
+  if (/^IFC(REINFORC|TENDON|STAIR|RAMP|FOOTING|PILE|BEAM|COLUMN)/.test(c)) return has(RAIL) ? "baranda" : "estructura";
+  if (c.startsWith("IFCDOOR")) return "puerta";
+  if (c.startsWith("IFCWINDOW")) return "ventana";
+  if (/^IFC(CURTAINWALL|PLATE)/.test(c)) return "fachada";
+  if (c.startsWith("IFCMEMBER")) return parent || has(/MONTANTE|MULLION|PERFIL|TRAVESANO/) ? "perfil" : has(RAIL) ? "baranda" : "estructura";
+  if (c.startsWith("IFCRAILING")) return "baranda";
+  if (/^IFC(FURNI|SYSTEMFURNI)/.test(c)) return has(APPLIANCE) ? "aparato" : "mobiliario";
+  if (/^IFC(SANITARY|FLOWTERMINAL|WASTETERMINAL|ELECTRICAPPLIANCE|LIGHTFIXTURE|TRANSPORT|FLOWSTORAGE|TANK|FLOWCONTROLLER|ENERGYCONVERSION|OUTLET|AIRTERMINAL)/.test(c)) return "aparato";
+  if (has(SKIRTING)) return "guardaescoba";
+  if (c.startsWith("IFCCOVERING")) return has(CEILING) ? "cielo" : has(/PISO|FLOOR|SUELO/) ? "piso" : has(/CUBIERTA|ROOF/) ? "cubierta" : "recubrimiento";
+  if (c.startsWith("IFCROOF")) return "cubierta";
+  if (c.startsWith("IFCSLAB")) {
+    if (has(CEILING)) return "cielo";
+    if (has(/CUBIERTA|\bROOF|\bTEJA|TECHO/)) return "cubierta";
+    if (has(FINISHED)) return "piso";
+    return has(/\bLOSAS?\b|\bPLACA\b|LANDING|DESCANSO|CONCRETO ESCALERA|CONTRAPISO|ENTREPISO|BASESLAB/) ? "estructura" : "piso";
+  }
+  if (c.startsWith("IFCWALL")) return thickness ? thickness < limits.thin - 0.0005 ? "recubrimiento" : "muro" : has(COVER) ? "recubrimiento" : "muro";
+  if (has(RAIL)) return "baranda";
+  if (has(/\bPUERTA|\bDOOR/)) return "puerta";
+  if (has(/VENTANA|WINDOW/)) return "ventana";
+  if (has(APPLIANCE)) return "aparato";
+  if (has(FURNITURE)) return "mobiliario";
+  if (has(CEILING)) return "cielo";
+  if (has(COVER)) return "recubrimiento";
+  if (has(/\bPISO\b(?! \d)|\bSUELO/)) return "piso";
+  return "otro";
+}
+
+// Espesor escrito en el nombre: «e=0.12», «Muro 12 cm», «Ladrillo_0.15m». No toma formatos como 60x60 cm.
+function namedThickness(name) {
+  const s = plain(name).replace(/,/g, "."), N = "(\\d+(?:\\.\\d+)?)";
+  const m = s.match(new RegExp(`(?:^|[^A-Z])(?:E|ESP|ESPESOR)[\\s=_:.]*${N}\\s*(CM|MM|M)?(?![A-Z0-9])`)) || s.match(new RegExp(`(?:^|[^\\d.X])(?<!X\\s*)${N}\\s*(CM|MM|M)(?![A-Z0-9²]|\\s*X)`));
+  if (!m) return undefined;
+  const v = Number(m[1]), t = m[2] === "MM" ? v / 1000 : m[2] === "CM" ? v / 100 : m[2] === "M" || v < 1 ? v : v <= 60 ? v / 100 : v / 1000;
+  return t >= 0.001 && t <= 1 ? t : undefined;
+}
+
+Object.assign(NAMES, {
+  thick: ["THICKNESS", "ESPESOR", "GROSOR", "WIDTH", "ANCHURA", "GROSORPREDETERMINADO", "DEFAULTTHICKNESS"],
+  wide: ["OVERALLWIDTH", "ANCHO", "ANCHURA", "WIDTH"], tall: ["OVERALLHEIGHT", "ALTO", "ALTURA", "HEIGHT"],
+  place: ["UBICACIONESPACIO", "UBICACIONESPACIOS", "UBICACION", "ESPACIO", "ROOM", "HABITACION", "AMBIENTE", "LOCATION"],
+  unitOf: ["APARTAMENTO", "APTO", "NUMERODEAPARTAMENTO", "UNIDAD", "VIVIENDA"], unitType: ["TIPODEAPARTAMENTO", "TIPOAPARTAMENTO", "TIPODEAPTO", "TIPOAPTO", "TIPODEUNIDAD", "TIPODEVIVIENDA"],
+  code: ["CODIGOPPTO", "CODIGOPRESUPUESTO", "CODIGODEMONTAJE", "ASSEMBLYCODE", "NOTACLAVE", "KEYNOTE"]
+});
+Object.assign(MEASURE, { thick: 0, wide: 0, tall: 0 });
+const known = (properties, what) => { const p = find(properties, what); return p?.known && p.value > 0 ? p.value : undefined; };
+const said = (properties, what) => { const v = find(properties, what, { text: true })?.value; return v && !/^(<.*>|NINGUN[OA]?|NONE|N\/?A|-+|0)$/.test(plain(v).trim()) ? v : undefined; };
+
+const NO_THICKNESS = "Sin espesor";
+const cm = t => `${String(Math.round(t * 1000) / 10).replace(".", ",")} cm`;
+const cleanName = s => String(s).replace(/[*?~<>=]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+const blank = s => !s || /^<.*>$|POR CATEGORIA|BY CATEGORY|^DEFAULT|SIN ASIGNAR|UNASSIGNED/.test(plain(s));
+
+// Largo de un recorrido (barandas, guardaescobas). Toma puntos separados 25 cm, empezando por los extremos, y los une con el árbol más corto.
+function pathLength(points) {
+  if (!(points?.length > 1)) return undefined;
+  const zs = points.map(p => p[2]), top = zs.reduce((a, b) => Math.max(a, b)), start = points.reduce((m, p) => p[0] + p[1] * 1e-3 < m[0] + m[1] * 1e-3 ? p : m), away = points.map(p => Math.hypot(p[0] - start[0], p[1] - start[1])), picks = [];
+  for (let i = away.indexOf(away.reduce((a, b) => Math.max(a, b))); away[i] > 0.25 || !picks.length;) {
+    const q = points[i]; picks.push(q);
+    if (picks.length === 1) away.fill(Infinity);
+    let next = 0;
+    points.forEach((p, k) => { away[k] = Math.min(away[k], Math.hypot(p[0] - q[0], p[1] - q[1])); if (away[k] > away[next]) next = k; });
+    i = next;
+  }
+  // La altura del pasamanos junto a cada punto. Si casi no cambia, la baranda es horizontal.
+  const list = picks.map(q => [q[0], q[1], points.reduce((z, p) => Math.abs(p[0] - q[0]) < 0.12 && Math.abs(p[1] - q[1]) < 0.12 ? Math.max(z, p[2]) : z, -Infinity)]), flat = top - Math.min(...list.map(p => p[2])) < 0.35;
+  const best = list.map(() => Infinity), used = list.map(() => false); best[0] = 0;
+  let total = 0;
+  for (let n = 0; n < list.length; n++) {
+    let i = -1; for (let k = 0; k < list.length; k++) if (!used[k] && (i < 0 || best[k] < best[i])) i = k;
+    used[i] = true; total += best[i];
+    for (let k = 0; k < list.length; k++) if (!used[k]) best[k] = Math.min(best[k], Math.hypot(list[k][0] - list[i][0], list[k][1] - list[i][1], flat ? 0 : list[k][2] - list[i][2]));
+  }
+  return total;
+}
+
+// Ancho y alto de un panel, puerta o ventana según la caja que ocupa. Girado en planta, manda la diagonal.
+function panelSize(min, max) {
+  const dx = max[0] - min[0], dy = max[1] - min[1];
+  return { w: Math.min(dx, dy) < 0.35 ? Math.max(dx, dy) : Math.hypot(dx, dy), h: max[2] - min[2] };
+}
+
+// raw: lo que entrega el visor. ifc: { mesh, light, layers, names, size, openings, parent } leído del archivo, si se pudo.
+function measureArq(raw, ifc = {}, overrides = {}, limits = LIMITS) {
+  const type = typeName(raw.product), cls = plain(raw.cls) || "SIN CLASE", typeKey = `${cls}|${type}`, { mesh, light } = ifc;
+  const label = `${raw.product?.name || ""} ${/^IFC/i.test(raw.product?.objectType || "") ? "" : raw.product?.objectType || ""}`;
+  const b = mesh || light, box = b ? { min: b.min, max: b.max } : raw.box && { min: ["x", "y", "z"].map(k => raw.box.min[k]), max: ["x", "y", "z"].map(k => raw.box.max[k]) };
+  const solid = mesh && !mesh.open && mesh.volume > 1e-6 ? mesh.volume : undefined, wallish = /^IFC(WALL|CURTAIN)/.test(cls);
+  const calculated = find(raw.properties, "volume", { calculated: true })?.value, declaredVolume = known(raw.properties, "volume");
+  const layers = (ifc.layers || []).filter(l => l.t > 0), layered = layers.reduce((t, l) => t + l.t, 0);
+  const side = mesh && faceArea(mesh, wallish ? "muro" : "losa"), measured = solid && side > 0 ? solid / side : undefined;
+  const nominal = [[layered, "Capas del modelo"], [known(raw.properties, "thick"), "Propiedad del modelo"], [namedThickness(`${type} ${raw.product?.name || ""}`), "Nombre del tipo"]].find(t => t[0] > 0);
+  const [thickness, thicknessSource] = nominal || (measured ? [measured, "Forma 3D"] : [undefined, ""]);
+  const kind = AK[overrides[typeKey]] ? overrides[typeKey] : classifyArq(cls, label, thickness, { parent: ifc.parent, limits });
+  const k = AK[kind], e = { ...raw, properties: undefined, box, cls, type, typeKey, kind, name: raw.product?.name || type, mesh, light, parent: ifc.parent, layers };
+
+  const property = find(raw.properties, "material", { text: true })?.value;
+  const names = [...new Set((layers.length ? layers.map(l => l.name) : [...(ifc.names || []), property]).filter(n => !blank(n)).map(cleanName))];
+  e.material = names.join(" + ") || NO_MATERIAL;
+  e.code = said(raw.properties, "code"); e.place = said(raw.properties, "place"); e.unitSaid = said(raw.properties, "unitOf"); e.unitTypeSaid = said(raw.properties, "unitType");
+
+  if (k.measures.includes("T") && thickness) {
+    // Un muro se modela por milímetros: se redondea para poder agrupar y filtrar.
+    e.thickness = Math.round(thickness * 1000) / 1000; e.thicknessSource = thicknessSource;
+    if (nominal && measured && Math.abs(measured - thickness) > Math.max(0.01, 0.1 * thickness)) e.thicknessReal = measured;
+  }
+  e.volume = k.measures.includes("V") ? declaredVolume ?? solid ?? (calculated > 0 ? calculated : undefined) : undefined;
+  if (k.measures.includes("D")) {
+    const props = { w: known(raw.properties, "wide"), h: known(raw.properties, "tall") }, given = ifc.size?.w > 0 && ifc.size?.h > 0 ? ifc.size : props.w && props.h ? props : undefined, s = kind !== "fachada" && given || (box && panelSize(box.min, box.max));
+    if (s?.w > 0 && s?.h > 0) { e.width = s.w; e.height = s.h; e.area = s.w * s.h; e.approx = s !== given; }
+  } else if (k.measures.includes("A")) {
+    const declared = known(raw.properties, kind === "muro" || kind === "recubrimiento" ? "wall" : "slab");
+    // Recubrimiento o muro modelado como suelo, o piso modelado como muro: vale su cara mayor.
+    const flat = mesh && Math.max(faceArea(mesh, "losa"), kind === "muro" || kind === "recubrimiento" ? faceArea(mesh, "muro") : 0);
+    let shape = flat || undefined;
+    // En un muro curvo las caras miran a muchos lados: el área sale del volumen y el espesor.
+    if (wallish && nominal && solid && solid / thickness > 1.05 * (shape || 0)) shape = solid / thickness;
+    e.area = declared ?? shape ?? (e.volume > 0 && thickness ? e.volume / thickness : undefined);
+    e.approx = declared === undefined && !(shape > 0);
+    if (declared && shape && Math.abs(declared - shape) > Math.max(0.05, 0.03 * declared)) e.areaReal = shape;
+  }
+  if (k.measures.includes("L")) {
+    const declared = known(raw.properties, "length"), run = kind === "baranda" || kind === "guardaescoba" ? light && pathLength(light.plan) : kind === "perfil" ? box && Math.hypot(...box.max.map((v, i) => v - box.min[i])) : mesh ? beamLength(mesh) : undefined;
+    e.length = kind === "perfil" || kind === "muro" || kind === "recubrimiento" ? run ?? declared : declared ?? run;
+    if (!e.length && box) e.length = Math.max(box.max[0] - box.min[0], box.max[1] - box.min[1]);
+    if (kind === "baranda" && declared === undefined) e.approx = true;
+  }
+  if (/^(muro|recubrimiento)$/.test(kind)) { e.height = box && box.max[2] - box.min[2]; e.openings = ifc.openings || 0; }
+  if (/^(mobiliario|aparato)$/.test(kind) && box) { const [x, y, z] = box.max.map((v, i) => v - box.min[i]); e.width = Math.max(x, y); e.depth = Math.min(x, y); e.height = z; }
+  e.thicknessName = e.thickness ? cm(e.thickness) : k.measures.includes("T") ? NO_THICKNESS : "No aplica";
+  return e;
+}
+
+// Cota de cada piso: la base más repetida de sus muros, o lo que haya.
+function levelsOf(elements) {
+  const out = [];
+  for (const [floor, own] of Map.groupBy(elements.filter(e => e.box && e.floor !== NO_FLOOR), e => e.floor)) {
+    const walls = own.filter(e => e.kind === "muro"), doors = own.filter(e => e.kind === "puerta"), base = l => median(l.map(e => e.box.min[2]));
+    out.push({ floor, z: base(walls.length ? walls : doors.length ? doors : own), walls: walls.length });
+  }
+  return out.sort((a, b) => a.z - b.z);
+}
+function floorOrderArq(elements) {
+  const z = new Map(levelsOf(elements).map(l => [l.floor, l.z])), at = f => f === NO_FLOOR ? Infinity : z.get(f) ?? 1e9;
+  return (a, b) => (at(a) - at(b)) || a.localeCompare(b, "es", { numeric: true });
+}
+
+// portions: [{ e, f, … }], f = parte del elemento que corresponde a la fila.
+function totalsArq(portions) {
+  const every = portions.every(p => AK[p.e.kind].out), own = every ? portions : portions.filter(p => !AK[p.e.kind].out), kinds = new Set(own.map(p => p.e.kind));
+  const sum = f => kinds.size === 1 && own.some(p => p.e[f] !== undefined) ? own.reduce((t, p) => t + (p.e[f] || 0) * p.f, 0) : undefined;
+  return { count: new Set(own.map(p => p.e.key)).size, length: sum("length"), area: sum("area"), volume: sum("volume"), approx: own.some(p => p.e.approx) };
+}
+
+// Capas de muros, pisos y demás: material y espesor con su área y volumen.
+function layersOf(portions) {
+  const rows = new Map();
+  for (const { e, f } of portions) if (!AK[e.kind].out && e.area > 0) for (const l of e.layers) {
+    const name = blank(l.name) ? NO_MATERIAL : cleanName(l.name), id = `${name}|${Math.round(l.t * 1e4)}|${e.kind}`, r = rows.get(id) || { name, t: l.t, kind: e.kind, area: 0, volume: 0, elements: new Set() };
+    r.area += e.area * f; r.volume += e.area * f * l.t; r.elements.add(e); rows.set(id, r);
+  }
+  return [...rows.values()].sort((a, b) => a.name.localeCompare(b.name, "es") || a.t - b.t);
+}
+
+// Datos que faltan en un elemento, para el filtro «con información faltante».
+function missing(e) {
+  const k = AK[e.kind], out = [];
+  if (k.out && e.kind !== "otro") return out;
+  if (e.kind === "otro") out.push("grupo");
+  if (e.material === NO_MATERIAL) out.push("material");
+  if (k.measures.includes("T") && !e.thickness) out.push("espesor");
+  if (k.measures.includes("A") && !(e.area > 0)) out.push("área");
+  if (k.measures.includes("L") && !(e.length > 0)) out.push("longitud");
+  if (e.floor === NO_FLOOR) out.push("piso");
+  if (!e.shares?.some(s => s.room)) out.push("espacio");
+  return out;
+}
+
+const GENERIC = /^(BASIC WALL|MURO BASICO|FLOOR|SUELO)?[ :]*(GENERIC|GENERICO|POR DEFECTO|DEFAULT|TIPO \d+|SIN NOMBRE|FAMILY\d*|FAMILIA\d*)\b/;
+function alertsArq(elements, rooms = [], units = [], limits = LIMITS, spaceNotes = []) {
+  const out = [], add = (level, title, help, list, count) => { if (list.length) out.push({ level, title, help, elements: list, count: count ?? list.length }); };
+  const own = elements.filter(e => !AK[e.kind].out), is = (...k) => own.filter(e => k.includes(e.kind)), lacks = what => own.filter(e => missing(e).includes(what));
+  const n = v => v.toFixed(2).replace(".", ",");
+  add("alta", "Por clasificar", "No se reconoció qué son y no suman. Asígnales un grupo en la tabla.", elements.filter(e => e.kind === "otro"));
+  add("alta", "Sin material", "El modelo no les asocia ningún material, así que no se pueden presupuestar por material.", lacks("material"));
+  add("alta", "Sin espesor", "Ni las capas, ni las propiedades, ni el nombre, ni la forma dicen el espesor.", lacks("espesor"));
+  add("alta", "Sin área o sin longitud", "No suman en su medida principal. La forma 3D no se pudo leer y el modelo no trae el dato.", [...new Set([...lacks("área"), ...lacks("longitud")])]);
+  const same = Map.groupBy(own.filter(e => e.box), e => [e.kind, ...e.box.min, ...e.box.max].map(v => typeof v === "number" ? Math.round(v * 100) : v).join());
+  add("alta", "Posibles duplicados", "Elementos del mismo grupo que ocupan exactamente el mismo espacio. Se están sumando todos.", [...same.values()].filter(l => l.length > 1).flat());
+  add("alta", "El espesor del nombre o las capas no coincide con la forma", "Difieren más de 1 cm y de 10 %. Se usó el declarado; revisa cuál es el correcto.", own.filter(e => e.thicknessReal));
+  add("alta", "El área declarada no coincide con la forma", "Difieren más de 3 %. Se usó la declarada; puede faltar descontar un vano.", own.filter(e => e.areaReal));
+  add("media", `Muros de más de ${cm(limits.thick)}`, "Se salen del rango usual de mampostería. Comprueba que no sean estructura o muros compuestos.", is("muro").filter(e => e.thickness > limits.thick + 0.0005));
+  add("media", "Muros de concreto en arquitectura", "Su material o su nombre dice concreto. Si también están en el modelo de estructura, se contarían dos veces.", is("muro").filter(e => /CONCRET|HORMIGON/.test(plain(`${e.material} ${e.type}`)) && !/BLOQUE|BLOCK/.test(plain(`${e.material} ${e.type}`))));
+  add("media", "Muros que atraviesan varios pisos", "Toda su área quedó en el piso de su base. En la vista por espacio sí se reparte.", is("muro", "recubrimiento").filter(e => e.height > 4.5));
+  add("media", "Puertas o ventanas con medidas dudosas", "Miden menos de 0,40 m o más de 6 m de ancho, o menos de 0,30 m o más de 5 m de alto.", is("puerta", "ventana").filter(e => e.width < 0.4 || e.width > 6 || e.height < 0.3 || e.height > 5));
+  add("media", "Puertas o ventanas sin ancho y alto en el modelo", "La medida sale de la caja que ocupa la forma, que incluye marco y herrajes.", is("puerta", "ventana").filter(e => e.approx));
+  add("media", "Nombres genéricos", "El nombre del tipo no dice qué es. Conviene corregirlo en el modelo.", own.filter(e => GENERIC.test(words(e.type)) || e.type === "Sin nombre"));
+  add("media", NO_FLOOR, "El modelo no los relaciona con un nivel.", lacks("piso"));
+  add("media", "Sin espacio", "No quedaron frente a ningún espacio, así que no entran en ningún apartamento. Es normal en fachadas, cubiertas y exteriores.", lacks("espacio"));
+  const coded = own.filter(e => e.code);
+  if (coded.length) add("baja", "Sin código de presupuesto", "Otros elementos del modelo sí lo traen.", own.filter(e => !e.code));
+  add("baja", "Estructura y escaleras dentro del modelo", "Van aparte y no suman aquí. Las escaleras ya se cuantifican en el panel de estructura.", elements.filter(e => e.kind === "estructura"));
+  add("baja", "Barandas medidas en su forma", "El modelo no trae su longitud. Se midió el recorrido del pasamanos.", is("baranda").filter(e => e.approx));
+  const at = r => r.elements || [], list = l => l.slice(0, 12).map(r => `${r.unit?.startsWith(r.floor) ? "" : `${r.floor} `}${r.unit ? `${r.unit} ` : ""}${r.name}`).join("; ") + (l.length > 12 ? "…" : ""), real = rooms.filter(r => r.use !== DUCT && r.use !== BALCONY);
+  const bare = real.filter(r => r.floorArea < 0.8 * r.area);
+  add("media", "Espacios sin piso completo", `Los pisos modelados cubren menos de 80 % del espacio: ${list(bare)}.`, bare.flatMap(at), bare.length);
+  if (is("cielo").length) { const open = real.filter(r => !r.kinds.has("cielo")); add("baja", "Espacios sin cielo", `Otros espacios sí lo tienen: ${list(open)}.`, open.flatMap(at), open.length); }
+  if (is("recubrimiento").length) { const wet = real.filter(r => /BANO|COCINA|DUCHA|ROPAS/.test(plain(r.name)) && !r.kinds.has("recubrimiento")); add("media", "Baños, cocinas o ropas sin recubrimiento de muro", `No hay enchape modelado en: ${list(wet)}.`, wet.flatMap(at), wet.length); }
+  // Apartamentos del mismo tipo deberían traer lo mismo.
+  for (const [type, group] of Map.groupBy(units.filter(u => u.type && !u.common), u => u.type)) for (const kind of ["puerta", "ventana", "aparato", "muro", "piso", "recubrimiento"]) {
+    if (group.length < 3) break;
+    const by = AK[kind].unit === "und" ? "count" : "area", value = u => u.sums.get(kind)?.[by] || 0, mid = median(group.map(value)), odd = group.filter(u => Math.abs(value(u) - mid) > (by === "count" ? 0.5 : Math.max(0.5, 0.05 * mid)));
+    if (odd.length && odd.length < group.length / 2) add("media", `${type}: ${AK[kind].name.toLowerCase()} distintas entre apartamentos iguales`, `Lo usual en este tipo es ${by === "count" ? mid : `${n(mid)} m²`}. Se salen: ${odd.map(u => `${u.name} (${by === "count" ? value(u) : n(value(u))})`).join(", ")}.`, odd.flatMap(u => u.rooms.flatMap(at)).filter(e => e.kind === kind), odd.length);
+  }
+  for (const note of spaceNotes) out.push({ level: "alta", title: "Revisar espacios y apartamentos", help: note, elements: [], count: 1 });
+  return out.sort((a, b) => ["alta", "media", "baja"].indexOf(a.level) - ["alta", "media", "baja"].indexOf(b.level));
+}
