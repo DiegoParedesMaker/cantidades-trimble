@@ -384,4 +384,4 @@ function alerts(elements, overlaps = [], noGeometry = []) {
   return out;
 }
 
-if (typeof module !== "undefined") module.exports = { isFloor, inferFloors, markStairs, compareStairs, jointElement, settleCaps, sectionOf, isStair, floorLevels, strengthOf, materialOf, contrast, classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };
+if (typeof module !== "undefined") module.exports = { plain, words, isFloor, inferFloors, markStairs, compareStairs, jointElement, settleCaps, sectionOf, isStair, floorLevels, strengthOf, materialOf, contrast, classify, measure, totals, alerts, floorOrder, KINDS, NO_FLOOR, NOT_PHYSICAL, toNumber };
