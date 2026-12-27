@@ -8,7 +8,7 @@ function placed(api, id, flat, triangle) {
     const v = api.GetVertexArray(geometry.GetVertexData(), geometry.GetVertexDataSize()), index = api.GetIndexArray(geometry.GetIndexData(), geometry.GetIndexDataSize());
     const mirrored = f[0] * (f[5] * f[10] - f[6] * f[9]) - f[4] * (f[1] * f[10] - f[2] * f[9]) + f[8] * (f[1] * f[6] - f[2] * f[5]) < 0;
     const at = i => { const p = index[i] * 6, x = v[p], y = v[p + 1], z = v[p + 2]; return [f[0] * x + f[4] * y + f[8] * z + f[12], -(f[2] * x + f[6] * y + f[10] * z + f[14]), f[1] * x + f[5] * y + f[9] * z + f[13]]; };
-    for (let i = 0; i < index.length; i += 3) triangle(at(i), at(i + (mirrored ? 2 : 1)), at(i + (mirrored ? 1 : 2)));
+    for (let i = 0; i < index.length; i += 3) triangle(at(i), at(i + (mirrored ? 2 : 1)), at(i + (mirrored ? 1 : 2)), index.length / 3);
     geometry.delete?.();
   }
 }
@@ -31,7 +31,7 @@ function lightShape(boxed) {
 }
 
 // «Model Group:APTO TIPO 1:12345» → «APTO TIPO 1».
-const groupName = s => String(s || "Grupo sin nombre").replace(/^(model group|grupos? de modelo|grupo modelo|attached detail group)\s*:\s*/i, "").replace(/:\d+$/, "").trim();
+const groupName = s => String(s || "Grupo sin nombre").replace(/^(model group|grupos? de modelo|grupo modelo|attached detail group)\s*:\s*/i, "").replace(/:\d+$/, "").replace(/\s*\((members excluded|miembros excluidos)\)/i, "").trim();
 const val = v => v && typeof v === "object" && "value" in v ? v.value : v;
 
 function lengthFactor(api, id, codes) {
@@ -60,7 +60,7 @@ function readArq(api, bytes, wanted, classOf, codes) {
       if (!key) return;
       const cls = plain(classOf(key));
       if (cls.startsWith("IFCRAILING")) {   // zócalos, cárcamos y mesones se modelan como baranda y necesitan su cara superior
-        const s = lightShape(false), t = []; placed(api, id, flat, (a, b, c) => { s.add(a, b, c); if (t.length < 180000) t.push(...a, ...b, ...c); });
+        const s = lightShape(false), t = []; placed(api, id, flat, (a, b, c, size) => { s.add(a, b, c); if (size <= 5000 && t.length < 180000) t.push(...a, ...b, ...c); });   // las piezas muy detalladas, como un lavaplatos, no forman el mesón
         at(key).light = s.done(); if (t.length && t.length < 180000) at(key).mesh = makeMesh(Float64Array.from(t)); return;
       }
       if (LIGHT.test(cls) || BOXED.test(cls)) { const s = lightShape(BOXED.test(cls)); placed(api, id, flat, s.add); at(key).light = s.done(); return; }

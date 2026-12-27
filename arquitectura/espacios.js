@@ -260,19 +260,26 @@ function nameUnits(rooms, elements, edits, notes) {
   const cooks = r => r.uses.includes("Cocina") || /COCINA/.test(plain(r.name)), links = [];
   const link = (own, type) => { const list = [...own].filter(r => !r.common && r.use !== DUCT); if (list.filter(cooks).length === 1) { links.push(list); if (type) for (const r of list) r.groupType ??= type; return true; } };
   const inGroup = new Map();
-  for (const e of elements) if (e.groups?.length && /^(piso|cielo|mobiliario|aparato|meson|recubrimiento)$/.test(e.kind)) for (const g of e.groups) for (const { room: r, f } of e.shares) if (r?.kinds && f >= 0.5) { if (!inGroup.has(g)) inGroup.set(g, new Map()); inGroup.get(g).set(r, (inGroup.get(g).get(r) || 0) + 1); }
+  for (const e of elements) if (e.groups?.length && /^(piso|cielo|mobiliario|aparato|meson|recubrimiento)$/.test(e.kind)) for (const g of e.groups) for (const { room: r, f } of e.shares) if (r?.kinds && (f >= 0.5 || (/^(piso|cielo)$/.test(e.kind) && (e.area || 0) * f >= 0.5 * r.area))) { if (!inGroup.has(g)) inGroup.set(g, new Map()); inGroup.get(g).set(r, (inGroup.get(g).get(r) || 0) + 1); }
   // De los grupos anidados manda el mayor que aún tiene una sola cocina. Un espacio es del grupo que más elementos le pone.
   const best = new Map(); for (const [g, own] of inGroup) if ([...own.keys()].filter(cooks).length === 1) for (const [r, n] of own) if (!(best.get(r)?.n > n) && !(best.get(r)?.n === n && best.get(r).size >= own.size)) best.set(r, { g, n, size: own.size });
-  for (const [g, own] of Map.groupBy([...best], ([, b]) => b.g)) link(own.map(([r]) => r), g.name);
+  for (const [g, own] of Map.groupBy([...best], ([, b]) => b.g)) if (link(own.map(([r]) => r), g.name)) for (const r of links.at(-1)) r.groupRef = g;
   for (const e of elements) if (/^(piso|cielo)$/.test(e.kind) && e.shares.length > 1) link(e.shares.filter(s => s.room?.kinds && !s.room.told && (e.area || 0) * s.f >= Math.max(0.5, 0.3 * s.room.area)).map(s => s.room));
   // Una circulación con puertas hacia varios de esos apartamentos es zona común.
   const kitchenOf = new Map(); for (const own of links) { const k = own.find(cooks); for (const r of own) kitchenOf.set(r, k); }
   for (const r of rooms) if (!kitchenOf.has(r) && !r.unit && !r.uses.length) { const near = new Set([...r.doors].flatMap(d => d.around).map(x => kitchenOf.get(x)).filter(Boolean)); if (near.size > 1) r.common = true; }
   let parent; const top = r => { while (parent.get(r) !== r) r = parent.get(r); return r; };
+  // Dos grupos de Revit distintos nunca son el mismo apartamento. Lo que está fuera del grupo solo se le une si es pequeño (un ducto, un clóset) o si comparte su piso.
+  const side = new Map(), bind = (a, b, sure) => {
+    const x = top(a), y = top(b), g = side.get(x), h = side.get(y);
+    if (x === y || (g && h && g !== h) || (!sure && !!g !== !!h && (g ? b : a).area >= 6)) return;
+    parent.set(x, y); if (g) side.set(y, g);
+  };
   const join = () => {
     parent = new Map(rooms.map(r => [r, r]));
-    for (const own of links) { const list = own.filter(r => !r.common); for (const r of list) parent.set(top(r), top(list[0])); }
-    for (const d of doors) if (!entry(d)) for (const [a, b] of d.around.flatMap((a, i) => d.around.slice(i + 1).map(b => [a, b]))) if (!a.common && !b.common && !(a.told && b.told) && a.use !== DUCT && b.use !== DUCT) parent.set(top(a), top(b));
+    side.clear(); for (const r of rooms) if (r.groupRef) side.set(r, r.groupRef);
+    for (const own of links) { const list = own.filter(r => !r.common); for (const r of list) bind(r, list[0], true); }
+    for (const d of doors) if (!entry(d)) for (const [a, b] of d.around.flatMap((a, i) => d.around.slice(i + 1).map(b => [a, b]))) if (!a.common && !b.common && !(a.told && b.told) && a.use !== DUCT && b.use !== DUCT) bind(a, b);
     return Map.groupBy(rooms.filter(r => !r.common && r.use !== DUCT), top);
   };
   // Varias cocinas unidas por puertas son varios apartamentos: el hall es el espacio que, al quitarlo, las separa.
@@ -287,7 +294,7 @@ function nameUnits(rooms, elements, edits, notes) {
   // Un balcón o patio se une por su ventana corrediza.
   const alone = r => !r.told && !r.common && r.use !== DUCT && !doors.some(d => d.around.includes(r));
   for (const w of elements) if (/^(ventana|fachada)$/.test(w.kind) && w.around?.length === 2) { const [a, b] = w.around; if (alone(a) !== alone(b) && !a.common && !b.common && a.use !== DUCT && b.use !== DUCT) {
-    parent.set(top(a), top(b));
+    bind(a, b);
     const out = alone(a) ? a : b; if (!out.space && !out.use) { out.use = /CABINA|DUCHA/.test(labelOf(w)) ? "Ducha" : BALCONY; if (/^Espacio de /.test(out.name)) out.name = out.use; }
   } }
 
@@ -308,6 +315,8 @@ function nameUnits(rooms, elements, edits, notes) {
     if (r.common) { r.unit = COMMON; if (!r.use && !edits.rooms?.[r.key]?.name) r.name = `Hall o circulación de ${r.area.toFixed(1).replace(".", ",")} m²`; }
     r.unit ??= r.use === DUCT ? DUCT : NO_UNIT;
   }
+  // Un modelo sin camas: los espacios habitables que quedan sin nombre son sus alcobas.
+  if (!rooms.some(r => r.uses.includes("Alcoba"))) for (const r of rooms) if (r.unit && r.guessed && !r.common && !r.use && !r.space && r.area >= 5 && !edits.rooms?.[r.key]?.name) r.name = r.use = "Alcoba o estudio";
   for (const [name, own] of Map.groupBy(rooms.filter(r => r.unit && !r.common && r.guessed), r => r.unit)) if (kitchens(own) > 1) notes.push(`${name} reúne ${kitchens(own)} cocinas: probablemente son varios apartamentos. Sepáralos en la tabla de espacios.`);
   const units = [...Map.groupBy(rooms, r => r.unit)].map(([name, own]) => ({ name, rooms: own, area: own.reduce((t, r) => t + r.area, 0), common: [COMMON, DUCT, NO_UNIT].includes(name), type: own.find(r => r.type)?.type || own.find(r => r.groupType && !r.common)?.groupType, guessed: own.some(r => r.guessed), floor: own[0].floor }));
   // Mismo tipo: los mismos usos y los mismos espacios interiores, con hasta 4 % o 25 dm² de diferencia. El balcón y el espejo no cambian el tipo.

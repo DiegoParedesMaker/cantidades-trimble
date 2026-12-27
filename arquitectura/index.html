@@ -137,16 +137,16 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
 <!-- Lectura de propiedades y geometría compartida con el panel de estructura -->
 <script src="../calculo.js?v=19"></script>
 <script src="../geometria.js?v=19"></script>
-<script src="arq.js?v=7"></script>
-<script src="lector.js?v=7"></script>
-<script src="espacios.js?v=7"></script>
-<script src="partidas.js?v=7"></script>
-<script src="presupuesto.js?v=7"></script>
-<script src="corregir.js?v=7"></script>
+<script src="arq.js?v=8"></script>
+<script src="lector.js?v=8"></script>
+<script src="espacios.js?v=8"></script>
+<script src="partidas.js?v=8"></script>
+<script src="presupuesto.js?v=8"></script>
+<script src="corregir.js?v=8"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "7";
+const VERSION = "8";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -633,12 +633,22 @@ function onPicked(arg) {
   if (own.length && own.length === marked.length && own.every(e => marked.includes(e))) return;   // es lo que marcó el panel
   picked = own; renderBar();
 }
+// Se usa el aislar de Trimble: apagar todo y encender lo elegido lo deja oculto dentro de su piso o su modelo apagado.
+async function isolate3D(own) {   // 4 y 3: piezas de un conjunto
+  const list = [];
+  for (const [modelId, mine] of Map.groupBy(own, e => e.modelId)) {
+    const ids = mine.map(e => e.id), all = new Set(ids);
+    for (const type of [4, 3]) for (const part of await attempt(() => ws.viewer.getHierarchyChildren(modelId, ids, type, true)) || []) all.add(part.id);
+    list.push({ modelId, entityIds: [...all] });
+  }
+  const done = await ws.viewer.isolateEntities(list), seen = done !== false && await visibleObjects();
+  if (done === false || (seen?.size && !own.some(e => seen.get(e.modelId)?.has(e.id)))) { await restore(); throw new Error("Trimble no pudo aislar estos elementos. La vista quedó como estaba."); }
+}
+// Con la vista ya aislada, elegir otra fila aísla la nueva.
 async function mark(own, now, isolate) {
   if (isolate && !seenBefore) { const seen = await visibleObjects() || new Map(); if (now !== turn) return; seenBefore = seen; }
   marked = own; picked = []; renderBar();
-  const target = selector(own), steps = [() => ws.viewer.setObjectState(undefined, { color: "reset" }), () => ws.viewer.setObjectState(undefined, { color: GHOST }), () => ws.viewer.setObjectState(target, { color: HIGHLIGHT }), () => ws.viewer.setSelection(target, "set"), () => ws.viewer.setCamera(target)];
-  // Con la vista ya aislada, elegir otra fila aísla la nueva.
-  if (seenBefore) steps.unshift(() => show(undefined, false), () => show(target, true));
+  const target = selector(own), steps = [() => ws.viewer.setObjectState(undefined, { color: "reset" }), () => ws.viewer.setObjectState(undefined, { color: GHOST }), () => ws.viewer.setObjectState(target, { color: HIGHLIGHT }), () => ws.viewer.setSelection(target, "set"), ...(seenBefore ? [() => isolate3D(own)] : []), () => ws.viewer.setCamera(target)];
   for (const step of steps) { if (now !== turn) return; await step(); }
   say(seenBefore ? `Vista aislada: ${many(own)}. Las cantidades no cambian.` : `En el modelo: ${many(own)}.`);
 }
@@ -791,10 +801,11 @@ $("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
   version: VERSION, origen: origin, geometria: $("geo").textContent, elementos: elements.length, omitidos: skipped, niveles: place.decks,
   tipos: [...Map.groupBy(elements, e => `${e.kind} | ${e.cls} | ${e.type} | ${e.thicknessName} | ${e.material}`)].map(([k, l]) => `${k}: ${l.length}, ${fmt(l.reduce((t, e) => t + (e.area || 0), 0))} m²`).slice(0, 250),
   pisos: split(elements.map(e => ({ e, f: 1 })), "floor").map(([f, l]) => `${f}: ${l.length}`),
+  zonasPorPiso: [...Map.groupBy(place.units.filter(u => !u.common), u => u.floor)].map(([f, l]) => `${f}: ${l.length} apartamentos`),
   gruposDeRevit: [...Map.groupBy(groups, g => g.name)].map(([name, l]) => `${name}: ${l.length} veces, ${l.map(g => g.count).slice(0, 6).join("/")} elementos`).slice(0, 120),
   espaciosDelModelo: spaces.slice(0, 60).map(s => [s.number, s.long, s.type, ...s.zones].filter(Boolean).join(" | ")),
   propiedadesDeUnEspacio: spaces[0]?.properties,
-  apartamentos: place.units.slice(0, 80).map(u => `${u.name} | ${u.type} | ${fmt(u.area)} m² | ${u.rooms.map(r => `${r.name} ${fmt(r.area)}`).slice(0, 12).join("; ")}`),
+  apartamentos: place.units.slice(0, 160).map(u => `${u.name} | ${u.type} | ${fmt(u.area)} m² | ${u.rooms.map(r => `${r.name} ${fmt(r.area)}`).slice(0, 14).join("; ")}`),
   alertas: warnings().map(x => `${x.title}: ${x.count}`),
   // Un ejemplo de cada grupo, para saber qué propiedades trae el modelo.
   ejemplos: Object.fromEntries([...new Map(elements.map(e => [e.kind, e.key]))].map(([kind, k]) => { const r = raws.find(x => x.key === k); return [kind, { clase: r.cls, producto: r.product, propiedades: (r.properties || []).map(s => `${s.name}: ${(s.properties || []).map(p => `${p.name}=${p.value}`).join("; ")}`.slice(0, 900)) }]; }))
