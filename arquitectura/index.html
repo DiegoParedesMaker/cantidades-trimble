@@ -137,16 +137,16 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
 <!-- Lectura de propiedades y geometría compartida con el panel de estructura -->
 <script src="../calculo.js?v=19"></script>
 <script src="../geometria.js?v=19"></script>
-<script src="arq.js?v=8"></script>
-<script src="lector.js?v=8"></script>
-<script src="espacios.js?v=8"></script>
-<script src="partidas.js?v=8"></script>
-<script src="presupuesto.js?v=8"></script>
-<script src="corregir.js?v=8"></script>
+<script src="arq.js?v=9"></script>
+<script src="lector.js?v=9"></script>
+<script src="espacios.js?v=9"></script>
+<script src="partidas.js?v=9"></script>
+<script src="presupuesto.js?v=9"></script>
+<script src="corregir.js?v=9"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "8";
+const VERSION = "9";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -802,6 +802,7 @@ $("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
   tipos: [...Map.groupBy(elements, e => `${e.kind} | ${e.cls} | ${e.type} | ${e.thicknessName} | ${e.material}`)].map(([k, l]) => `${k}: ${l.length}, ${fmt(l.reduce((t, e) => t + (e.area || 0), 0))} m²`).slice(0, 250),
   pisos: split(elements.map(e => ({ e, f: 1 })), "floor").map(([f, l]) => `${f}: ${l.length}`),
   zonasPorPiso: [...Map.groupBy(place.units.filter(u => !u.common), u => u.floor)].map(([f, l]) => `${f}: ${l.length} apartamentos`),
+  balconesDobles: place.rooms.filter(r => r.cover).map(r => `${r.floor} · ${r.cover.type} | ${r.name} ${fmt(r.area)} m² | ${r.common ? "apartado" : "conservado"} | ${fmt(r.cover.share * 100)} % cubierto por su grupo`).slice(0, 60),
   gruposDeRevit: [...Map.groupBy(groups, g => g.name)].map(([name, l]) => `${name}: ${l.length} veces, ${l.map(g => g.count).slice(0, 6).join("/")} elementos`).slice(0, 120),
   espaciosDelModelo: spaces.slice(0, 60).map(s => [s.number, s.long, s.type, ...s.zones].filter(Boolean).join(" | ")),
   propiedadesDeUnEspacio: spaces[0]?.properties,

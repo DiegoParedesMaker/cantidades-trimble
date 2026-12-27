@@ -1,7 +1,7 @@
 "use strict";
 // Ubica cada elemento en su espacio y cada espacio en su apartamento.
 // Los espacios salen del modelo (IfcSpace) y, donde no hay, de las zonas que encierran muros, puertas y ventanas.
-const DUCT = "Ducto o vacío", BALCONY = "Balcón o terraza", COMMON = "Zonas comunes", OUTSIDE = "Sin espacio", NO_UNIT = "Sin apartamento";
+const DUCT = "Ducto o vacío", BALCONY = "Balcón o terraza", OUTDOOR = "Patio o exterior", COMMON = "Zonas comunes", OUTSIDE = "Sin espacio", NO_UNIT = "Sin apartamento";
 const CELL = 0.05, BAND = [0.3, 1.9], SMALLEST = 0.8, THIN_OWNER = 0.05;
 
 const isBarrier = e => !!e.mesh && /^IFC(WALL|COLUMN)/.test(e.cls), isLeaf = e => !!e.light?.plan.length && (/^IFC(DOOR|WINDOW|PLATE|MEMBER)/.test(e.cls) || /^(baranda|cerramiento)$/.test(e.kind));
@@ -297,6 +297,15 @@ function nameUnits(rooms, elements, edits, notes) {
     bind(a, b);
     const out = alone(a) ? a : b; if (!out.space && !out.use) { out.use = /CABINA|DUCHA/.test(labelOf(w)) ? "Ducha" : BALCONY; if (/^Espacio de /.test(out.name)) out.name = out.use; }
   } }
+
+  // Un apartamento de un grupo de Revit con varios balcones conserva los que cubren los pisos o cielos de su grupo. El resto es exterior encerrado por la fachada.
+  const covered = new Map();
+  for (const e of elements) if (/^(piso|cielo)$/.test(e.kind) && e.groups?.length) for (const { room: r, f } of e.shares) if (e.groups.includes(side.get(parent.has(r) && top(r)))) covered.set(r, (covered.get(r) || 0) + (e.area || 0) * f);
+  for (const [t, own] of Map.groupBy(rooms.filter(r => !r.common && r.use === BALCONY && !r.told), top)) if (side.has(t) && own.length > 1) {
+    const mine = own.filter(r => (covered.get(r) || 0) >= 0.3 * r.area), keep = mine.length ? mine : [own.reduce((a, b) => b.area < a.area ? b : a)];
+    for (const r of own) if (!keep.includes(r)) { r.common = true; r.use = r.name = OUTDOOR; }
+    for (const r of own) r.cover = { type: side.get(t).name, share: (covered.get(r) || 0) / r.area };
+  }
 
   const groups = [...Map.groupBy(rooms.filter(r => !r.common && r.use !== DUCT), top).values()], order = new Map();
   // Donde las viviendas tienen su cama, un grupo con baño o cocina pero sin cama es un salón, un local o un servicio común.
