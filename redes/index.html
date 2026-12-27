@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cantidades de redes</title>
+<style>
+body{font:14px/1.4 "Open Sans",system-ui,sans-serif;color:#252a2e;background:#fff;margin:0;padding:12px;max-width:1100px}
+h1{font-size:18px;margin:0 0 8px}h2{font-size:15px;margin:18px 0 6px}
+#status{position:sticky;top:0;z-index:2;margin:0 0 8px;padding:8px;background:#e8f1f8;border-left:4px solid #0063a3;overflow-wrap:anywhere}#status.bad{background:#fbeaea;border-color:#ab1f26}
+[hidden]{display:none!important}
+button,select{font:inherit}
+.b{padding:7px 12px;margin:0 6px 8px 0;border:1px solid #0063a3;border-radius:3px;background:#fff;color:#0063a3;cursor:pointer}
+.b.main{background:#0063a3;color:#fff}.b:disabled{opacity:.5;cursor:default}
+fieldset{border:1px solid #e0e1e9;margin:0 0 8px;padding:6px 10px}fieldset label{display:block;padding:3px 0;overflow-wrap:anywhere}fieldset select{margin-right:6px}
+#view,#scope,#cut{padding:5px;border:1px solid #6a6e79;border-radius:3px;background:#fff;max-width:100%}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:5px 6px;text-align:right;border-bottom:1px solid #e0e1e9;font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:top}
+th:first-child,td:first-child{text-align:left;white-space:normal;min-width:150px;overflow-wrap:anywhere}
+thead th{background:#0063a3;color:#fff;font-weight:600}
+tr.l0>td{font-weight:700;background:#e8f1f8}tr.l1>td{font-weight:600}
+tr.on>td{background:#fff3d6}
+tfoot td{font-weight:700;border-top:2px solid #0063a3}
+.name{display:flex;gap:4px;align-items:flex-start}
+.name button{border:0;background:none;padding:0;color:inherit;font-weight:inherit;text-align:left;cursor:pointer}
+.name .open{flex:0 0 18px;color:#0063a3}
+td select{max-width:170px;font-size:12px;margin:3px 0 0 22px}
+.alert{border-left:4px solid #6a6e79;padding:6px 8px;margin:0 0 6px;background:#f7f7fa}.alert.alta{border-color:#ab1f26}.alert.media{border-color:#e49325}
+tr.face>td{color:#585c65;font-size:12px}
+.options{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}.options label{flex:1 1 150px;font-size:13px}.options input,.options select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:5px;border:1px solid #6a6e79;border-radius:3px;background:#fff}
+#geo{padding:6px 8px;background:#e8f1f8}#geo:empty{display:none}#geo.bad{background:#fdf3e0}
+.alert button{border:0;background:none;padding:0;color:#0063a3;text-decoration:underline;cursor:pointer}
+:focus-visible{outline:3px solid #fbad26;outline-offset:1px}
+#version{color:#585c65;font-size:11px}
+td input{font:inherit;font-size:12px;width:100%;min-width:90px;box-sizing:border-box;padding:3px;border:1px solid #6a6e79;border-radius:3px}
+.left td:not(.n),.left th:not(.n){text-align:left}
+details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
+.cards{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}.cards div{flex:1 1 120px;padding:8px;background:#f7f7fa;border-left:4px solid #0063a3}.cards b{display:block;font-size:17px;font-variant-numeric:tabular-nums}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}.tabs button{font:inherit;font-size:13px;padding:5px 9px;border:1px solid #6a6e79;border-radius:3px;background:#fff;cursor:pointer}.tabs button[aria-pressed=true]{background:#0063a3;border-color:#0063a3;color:#fff}
+.matrix th:first-child,.matrix td:first-child{position:sticky;left:0;background:#fff;z-index:1;min-width:190px}.matrix thead th:first-child{background:#0063a3}.matrix td.key{font-weight:600;background:#f4f8fb}.matrix th:nth-child(5),.matrix td.check{text-align:left;min-width:190px;font-size:12px}.matrix tr.sum td{font-weight:700;background:#e8f1f8}.matrix tr.sub td{color:#585c65;font-size:12px}
+.budget input[type=text]{min-width:220px}.budget td{vertical-align:top}.budget select{width:auto;font-size:12px;padding:1px 4px}.tag{font-size:11px;padding:1px 5px;border-radius:3px;background:#fff3d6;color:#6b4a00;white-space:nowrap}.tag.good{background:#e0f3e6;color:#1d5b33}
+#bar{position:sticky;bottom:0;z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;background:#fff;border-top:2px solid #0063a3}#bar[hidden],#bar [hidden]{display:none}#bar span{flex:1 1 140px}#picked{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:1 1 100%}#bar .b{margin:0}
+.dot{flex:0 0 12px;width:12px;height:12px;margin-top:3px;border-radius:2px;display:inline-block}.tabs .dot{margin:0 5px 0 0;vertical-align:-1px}
+.legend{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:4px 12px;margin:0 0 8px;padding:0}.legend li{display:flex;align-items:center;gap:6px;font-size:13px;border-bottom:1px solid #e0e1e9;padding:2px 0}.legend .name{flex:1;overflow-wrap:anywhere}.legend span{white-space:nowrap;font-variant-numeric:tabular-nums}.legend input{flex:0 0 26px;width:26px;height:22px;padding:0;border:1px solid #6a6e79;border-radius:3px;background:none;cursor:pointer}
+.options .tick{align-self:end;padding-bottom:5px}.options .tick input,fieldset input{display:inline;width:auto}
+h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix th:nth-child(5){text-align:right;min-width:0;font-size:13px}
+</style>
+</head>
+<body>
+<h1>Cantidades de redes</h1>
+<p id="status" role="status">Conectando…</p>
+<fieldset><legend>Modelos de redes por cuantificar</legend><div id="models"></div></fieldset>
+<div class="options">
+  <label>Qué calcular <select id="scope"><option value="visible">Solo lo visible en la vista actual</option><option value="all">Los modelos elegidos completos</option></select></label>
+</div>
+<button class="b main" id="read" disabled>Calcular cantidades</button><button class="b" id="reload">Actualizar lista de modelos</button>
+<div id="result" hidden>
+  <p id="origin"></p>
+  <p id="geo" role="status"></p>
+  <p id="pick" hidden><label>Archivo IFC de estos modelos <input type="file" id="file" accept=".ifc" multiple></label></p>
+  <div class="cards" id="cards"></div>
+
+  <h2>Colores en el modelo</h2>
+  <div class="options">
+    <label>Colorear por <select id="paintby"><option value="disc">Disciplina</option><option value="net">Red (agua fría, residual…)</option><option value="size">Diámetro o sección</option><option value="kind">Elemento</option><option value="material">Material</option><option value="floor">Piso</option></select></label>
+    <label class="tick"><input type="checkbox" id="dim" checked> Atenuar lo que no es de estas redes</label>
+  </div>
+  <button class="b main" id="paint">Colorear el modelo</button><button class="b" id="reveal">Quitar colores</button>
+  <ul class="legend" id="legend"></ul>
+  <p>Pulsa un nombre para ubicarlo en el modelo o haz clic derecho para aislarlo. Pulsa el cuadro para cambiar su color; se recuerda en este navegador.</p>
+
+  <h2>Filtros</h2>
+  <div class="options" id="filters"></div>
+  <button class="b" id="clear">Quitar filtros</button><button class="b" id="excel">Descargar Excel</button>
+
+  <h2>Tablas por disciplina</h2>
+  <div class="tabs" id="tabs" role="group" aria-label="Disciplina"></div>
+  <div class="options"><label>Filas <select id="prow"></select></label><label>Columnas <select id="pcol"></select></label></div>
+  <p>Tuberías, ductos y bandejas van en metros; lo demás, en unidades. Pulsa una fila o una cantidad para verla en el modelo, y haz clic derecho para aislarla.</p>
+  <div id="pivots"></div>
+  <button class="b" id="pcopy">Copiar estas tablas</button>
+
+  <h2>Explorar elemento por elemento</h2>
+  <p><label>Organizar por <select id="view">
+    <option value="disc">Disciplina › red › elemento › diámetro › tipo › piso</option>
+    <option value="floor">Piso › disciplina › red › elemento › diámetro</option>
+    <option value="size">Elemento › diámetro › red › piso</option>
+    <option value="material">Material › elemento › diámetro › piso</option>
+    <option value="type">Elemento › tipo › diámetro › piso</option>
+    <option value="system">Disciplina › sistema del modelo › elemento › diámetro</option>
+  </select></label></p>
+  <p>Abre las filas con ▸ hasta llegar a cada elemento. Con Ctrl sumas varias filas. También puedes elegir un elemento en el modelo 3D y aislarlo con la barra que aparece abajo. En la fila de cada tipo puedes corregir de qué grupo es.</p>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Concepto</th><th scope="col">Longitud m</th><th scope="col">Und</th><th scope="col">Lámina m²</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+  <p>La lámina es el perímetro del ducto por su longitud, sin accesorios ni desperdicio.</p>
+
+  <h2>Redes reconocidas</h2>
+  <p>Cómo entendió el panel cada sistema de cada modelo. Si alguno está mal, elige la red correcta y se recordará en este navegador para este proyecto.</p>
+  <div class="scroll"><table class="left"><thead><tr><th scope="col">Sistema en el modelo</th><th scope="col">Modelo</th><th scope="col" class="n">Longitud m</th><th scope="col" class="n">Und</th><th scope="col">Se reconoció por</th><th scope="col">Red</th></tr></thead><tbody id="nrows"></tbody></table></div>
+
+  <h2>Información faltante y alertas</h2>
+  <div id="alerts"></div>
+  <p>Solo se cuenta lo modelado. No incluye desperdicio, ni uniones por largo comercial, ni soportes o cableado que no estén en el modelo.</p>
+  <button class="b" id="diagnostic">Copiar diagnóstico</button>
+</div>
+<p id="version"></p>
+<div id="bar" role="region" aria-label="Elementos marcados" hidden><div id="picked" hidden><span id="pickname"></span><button class="b" id="pickone">Aislar este elemento</button><button class="b" id="picktype">Aislar su tipo</button></div><span id="bartext"></span><button class="b main" id="alone">Aislar</button><button class="b main" id="back">Volver a la vista anterior</button><button class="b" id="unmark">Quitar marca</button></div>
+
+<script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
+<!-- Lectura de propiedades y del IFC, compartida con los paneles de estructura y arquitectura -->
+<script src="../calculo.js?v=20"></script>
+<script src="../geometria.js?v=20"></script>
+<script src="../arquitectura/lector.js?v=9"></script>
+<script src="redes.js?v=1"></script>
+<script src="lector-redes.js?v=1"></script>
+<script>
+"use strict";
+// Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
+const VERSION = "1";
+const $ = id => document.getElementById(id);
+const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
+const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const guarded = async fn => { try { await fn(); } catch (e) { say(e.message || String(e), true); } };
+const attempt = async fn => { try { return await fn(); } catch { return undefined; } };
+const fmt = (n, d = 2) => n === undefined ? "" : n.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+let ws, project, raws = [], elements = [], portions = [], info = new Map(), levels = [], split_ = [], alien = 0, systemCount = 0;
+let selected = new Map(), open = new Set(), skipped = {}, turn = 0, origin = "";
+const load = (id, empty) => { try { return JSON.parse(localStorage.getItem(id)) || empty; } catch { return empty; } }, save = (id, value) => { try { localStorage.setItem(id, JSON.stringify(value)); } catch { /* dura la sesión */ } };
+const KINDS_STORE = "redes.tipos", COLORS_STORE = "redes.colores", netStore = () => `redes.sistemas.${project?.id || ""}`;
+let edits = { kinds: load(KINDS_STORE, {}), nets: {} }, colors = load(COLORS_STORE, {});
+
+// GitHub Pages deja la página 10 minutos en caché: si hay una versión nueva, se recarga con otra dirección.
+async function checkVersion() {
+  $("version").textContent = `Versión ${VERSION}`;
+  try {
+    const { version } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
+    const url = new URL(location.href);
+    if (version === VERSION || url.searchParams.get("v") === version) return true;
+    url.searchParams.set("v", version);
+    location.replace(url);
+    return false;
+  } catch { return true; }
+}
+const OTHER = /(^|[^A-Z])(EST|STR|E|ESTRUCTURA\w*|STRUCTUR\w*|ARQ\w*|ARCH\w*)(?=[^A-Z]|$)/;
+// Elementos encendidos en la vista, por modelo. null si el visor no lo informa.
+async function visibleObjects() {
+  const list = await attempt(() => ws.viewer.getObjects(undefined, { visible: true }));
+  return list && new Map(list.map(o => [o.modelId, new Set((o.objects || []).map(x => x.id))]));
+}
+const idsOf = (map, model) => map?.get(model.versionId) || map?.get(model.id);
+async function listModels() {
+  const models = await ws.viewer.getModels("loaded"), seen = seenBefore ? undefined : await visibleObjects(), hidden = m => !!seen?.size && !idsOf(seen, m)?.size, bare = m => plain(m.name).replace(/\.\w+$/, "");
+  $("models").replaceChildren(...models.map(m => {
+    const box = el("input", { type: "checkbox", checked: !hidden(m) && !OTHER.test(bare(m)) });
+    box.model = m;
+    return el("label", {}, box, " ", m.name, hidden(m) ? " (oculto en la vista)" : "");
+  }));
+  $("read").disabled = !models.length;
+  say(models.length ? "Marca los modelos de redes y pulsa «Calcular cantidades». Puedes calcular varias disciplinas a la vez." : "Carga en el visor los modelos de redes y pulsa «Actualizar lista de modelos».", !models.length);
+}
+
+async function batches(ids, n, label, fn) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += n) {
+    say(`${label}: ${Math.min(i + n, ids.length)} de ${ids.length}…`);
+    out.push(...(await fn(ids.slice(i, i + n)) || []));
+  }
+  return out;
+}
+
+const HIERARCHY = [2, 1, 3];              // contención espacial, jerarquía espacial, contención
+
+async function readModel(model, visible) {
+  const all = await ws.viewer.getObjects(), mine = all.filter(o => o.modelId === model.versionId || o.modelId === model.id);
+  if (!mine.length) throw new Error(`Trimble no entregó los objetos de ${model.name}. Comprueba que esté visible en el visor.`);
+  const modelId = mine[0].modelId, storeyIds = await attempt(() => ws.viewer.getObjects({ parameter: { class: "IFCBUILDINGSTOREY" } })) || [];
+  const ids = [...new Set([...mine, ...storeyIds.filter(o => o.modelId === modelId)].flatMap(o => o.objects.map(x => x.id)))];
+  const found = await batches(ids, 200, `Leyendo ${model.name}`, part => ws.viewer.getObjectProperties(modelId, part));
+  const floors = new Map(), storeys = found.filter(o => plain(o.class) === "IFCBUILDINGSTOREY" && isFloor(o.product?.name));
+  for (const type of HIERARCHY) for (const s of storeys) for (const child of await attempt(() => ws.viewer.getHierarchyChildren(modelId, [s.id], type, true)) || []) if (!floors.has(child.id)) floors.set(child.id, s.product.name);
+  const shown = visible && idsOf(visible, model), physical = found.filter(o => { const c = plain(o.class); if (!NOT_PHYSICAL.test(c) && !/PORT$/.test(c)) return true; skipped[c] = (skipped[c] || 0) + 1; return false; });
+  const boxes = new Map((await batches(physical.map(o => o.id), 200, "Midiendo elementos", part => attempt(() => ws.viewer.getObjectBoundingBoxes(modelId, part)))).map(b => [b.id, b.boundingBox]));
+  // Lo oculto no se cuenta, pero sus muros sí cierran espacios.
+  const list = physical.map(o => ({ modelId, model: model.name, id: o.id, key: `${modelId}|${o.id}`, cls: o.class, product: o.product, properties: o.properties, box: boxes.get(o.id), hidden: !!visible && !shown?.has(o.id), floor: [floors.get(o.id), find(o.properties, "level", { text: true })?.value].find(isFloor) }));
+  const lost = list.filter(o => !o.floor);
+  for (let i = 0; i < lost.length; i += 20) {
+    say(`Buscando el piso: ${i} de ${lost.length}…`);
+    await Promise.all(lost.slice(i, i + 20).map(async o => { const name = (await attempt(() => ws.viewer.getHierarchyParents(modelId, [o.id], 2, false)))?.[0]?.name; o.floor = isFloor(name) ? name : NO_FLOOR; }));
+  }
+  const guids = await batches(list.map(o => o.id), 500, "Identificando elementos", part => attempt(() => ws.viewer.convertToObjectIds(modelId, part)));
+  if (guids.length === list.length) list.forEach((o, i) => { o.ifcId = guids[i]; });
+  return list;
+}
+let tokenWaiters = [];
+async function getToken() {
+  const asked = new Promise((done, fail) => { tokenWaiters.push(done); setTimeout(() => fail(new Error("no se autorizó el acceso")), 60000); });
+  asked.catch(() => {});
+  let value = await ws.extension.requestPermission("accesstoken");
+  if (value === "pending") { geoSay("Autoriza el acceso cuando Trimble Connect lo pida: se usa para leer la geometría del IFC."); value = await asked; }
+  if (!/^[^.\s]+\.[^.\s]+\.[^.\s]+$/.test(value)) throw new Error("no se autorizó el acceso");
+  return value;
+}
+
+const geoSay = (text, bad) => { $("geo").textContent = text; $("geo").className = bad ? "bad" : ""; };
+const isIfc = bytes => new TextDecoder().decode(bytes.subarray(0, 200)).includes("ISO-10303-21");
+
+// A veces el visor conserva el archivo original y no hace falta descargarlo.
+async function fromViewer(model) {
+  const blob = (await Promise.race([attempt(() => ws.viewer.getLoadedModel(model.versionId)), new Promise(done => setTimeout(done, 15000))]))?.blob;
+  if (!(blob instanceof Blob)) return;
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return isIfc(bytes) ? bytes : undefined;
+}
+
+const NOT_IFC = /no es un IFC/;
+// El IFC original del modelo, con el permiso del usuario. La dirección de descarga va firmada: no lleva el acceso.
+async function downloadIfc(model) {
+  if (/\.(rvt|dwg|dgn|skp|nwd|nwc)$/i.test(model.name)) throw new Error(`${model.name} no es un IFC`);
+  const token = await getToken(), headers = { Authorization: "Bearer " + token };
+  const get = async (url, options) => { const r = await fetch(url, options); if (!r.ok) throw new Error(`Trimble respondió ${r.status}`); return r; };
+  const region = (await (await get("https://app.connect.trimble.com/tc/api/2.0/regions", { headers })).json()).find(r => r.location === project?.location);
+  const base = new URL(region?.["tc-api"] || "");
+  if (base.protocol !== "https:" || !base.hostname.endsWith(".connect.trimble.com")) throw new Error("servidor de región inesperado");
+  geoSay(`Descargando ${model.name}…`);
+  const { url } = await (await get(`${base.origin}/tc/api/2.0/files/fs/${encodeURIComponent(model.id)}/downloadurl?versionId=${encodeURIComponent(model.versionId)}`, { headers })).json();
+  if (!/^https:/.test(url)) throw new Error("Trimble no entregó la descarga");
+  let file;
+  try { file = await fetch(url); } catch { throw new Error("Trimble no deja descargar el IFC desde el panel"); }
+  if (!file.ok) throw new Error(`la descarga del IFC respondió ${file.status}`);
+  return new Uint8Array(await file.arrayBuffer());
+}
+
+let engine;
+const CDN = "https://cdn.jsdelivr.net/npm/web-ifc@0.0.81/";
+async function loadEngine() {
+  if (engine) return engine;
+  geoSay("Cargando el lector de geometría…");
+  if (!window.WebIFC) await new Promise((done, fail) => document.head.append(el("script", { src: CDN + "web-ifc-api-iife.js", integrity: "sha384-kveyHS7k1MNyqwJKViJJYMRJO5Gcv2Pj8+Ia5Yd0scqLwHGcJA7lOr2uvNovWSbQ", crossOrigin: "anonymous", onload: done, onerror: () => fail(new Error("no se pudo cargar el lector de geometría")) })));
+  const api = new WebIFC.IfcAPI();
+  api.SetWasmPath(CDN, true);
+  await api.Init(undefined, true);
+  return engine = { api };
+}
+const stem = name => plain(name).replace(/\.\w+$/, "").trim();
+const property = (r, name) => (r.properties || []).flatMap(s => s.properties || []).find(p => key(p.name) === name && String(p.value ?? "").trim())?.value;
+
+const pause = text => { geoSay(text); return new Promise(done => setTimeout(done, 20)); };
+// Empareja por GUID, o por identificador de Revit, con lo que entregó el visor.
+function wantedIn(name, list) {
+  const own = list.filter(r => stem(r.model) === stem(name)), wanted = new Map();
+  for (const r of own.length ? own : list) { const tag = r.product?.name?.match(/:(\d+)$/)?.[1] || property(r, "REVITID"), global = property(r, "IFCGUID") || r.ifcId; if (tag) wanted.set(`tag:${tag}`, r.key); if (global) wanted.set(longGuid(global), r.key); }
+  return wanted;
+}
+async function addFile({ name, bytes }) {
+  const { api } = await loadEngine();
+  await pause(`Leyendo la forma y los sistemas de ${name}…`);
+  if (!isIfc(bytes)) throw new Error(`${name} no es un IFC sin comprimir`);
+  const cls = new Map(raws.map(r => [r.key, r.cls])), got = readNets(api, bytes, wantedIn(name, raws), k => cls.get(k), WebIFC);
+  if (!got.info.size) throw new Error(`${name} no corresponde a los modelos calculados`);
+  for (const [k, v] of got.info) info.set(k, v);
+  systemCount += got.systems;
+  const own = raws.find(r => got.info.has(r.key)).modelId;
+  levels = levels.filter(l => l.modelId !== own).concat(got.levels.map(l => ({ ...l, modelId: own })));
+}
+
+function compute() {
+  const all = raws.filter(r => !info.get(r.key)?.container && plain(r.cls) !== "IFCELEMENTASSEMBLY").map(r => measureNet(r, info.get(r.key), edits)), own = all.filter(e => !EK[e.kind].out && !e.hidden);
+  alien = all.filter(e => EK[e.kind].out && !e.hidden).length;
+  elements = own; portions = []; split_ = [];
+  for (const [modelId, mine] of Map.groupBy(own, e => e.modelId)) {
+    const used = usedLevels(levels.filter(l => l.modelId === modelId), mine);
+    for (const e of mine) { const parts = EK[e.kind].line ? floorsOf(e, used) : [{ floor: e.floor, f: 1 }]; if (parts.length > 1) split_.push(e); for (const p of parts) portions.push({ e, ...p }); }
+  }
+  if (info.size) geoSay(`Se leyó el IFC de ${elements.filter(e => info.has(e.key)).length} de ${elements.length} elementos. ${systemCount ? `Trae ${systemCount} sistemas.` : "No trae sistemas: la red sale del nombre del elemento y del modelo."}${alien ? ` Elementos que no son de redes y no se cuentan: ${alien}.` : ""}`);
+  selected.clear(); render();
+}
+const warnings = () => alertsNet(elements, split_);
+
+async function read() {
+  const picks = [...$("models").querySelectorAll("input:checked")].map(b => b.model);
+  if (!picks.length) throw new Error("Marca al menos un modelo de redes.");
+  $("read").disabled = true;
+  try {
+    if (seenBefore) await restore();   // «solo lo visible» es la vista de la persona, no la aislada
+    skipped = {}; info = new Map(); levels = []; systemCount = 0; marked = []; $("geo").textContent = "";
+    const only = $("scope").value === "visible", visible = only ? await visibleObjects() : undefined;
+    if (only && !visible?.size) throw new Error("Trimble no informó qué está visible. Enciende las redes en el visor o elige «Los modelos elegidos completos».");
+    const next = [];
+    for (const m of picks) next.push(...await readModel(m, visible));
+    raws = next;
+    if (!raws.some(r => !r.hidden)) throw new Error("No hay elementos visibles en los modelos elegidos.");
+    origin = `${only ? "Solo lo visible en la vista al calcular" : "Modelos completos"}: ${picks.map(m => m.name).join(", ")}.`;
+    $("origin").textContent = origin; $("result").hidden = false; $("pick").hidden = true;
+    const failed = [];
+    for (const m of picks) if (raws.some(r => r.model === m.name && !r.hidden)) try { await addFile({ name: m.name, bytes: await fromViewer(m) || await downloadIfc(m) }); } catch (e) { failed.push({ m, why: e.message }); }
+    say("Calculando…");
+    for (const k in chosen) delete chosen[k];
+    compute();
+    if (failed.length) { $("pick").hidden = false; geoSay(`Sin leer el IFC de ${failed.map(f => f.m.name).join(", ")} (${failed[0].why}): esas cantidades salen solo de las propiedades que muestra Trimble, sin repartir los tramos verticales por piso. Puedes elegir aquí el archivo IFC desde tu computador; se lee en tu navegador y no se envía a ningún lado.`, true); }
+    // Con una sola disciplina, distinguir por disciplina no dice nada.
+    $("paintby").value = new Set(elements.map(e => e.disc)).size > 1 ? "disc" : "net";
+    renderLegend();
+    if (elements.length) await paint();
+    say(`${fmt(elements.length, 0)} elementos de redes en ${new Set(elements.map(e => e.disc)).size} disciplinas. El modelo quedó coloreado por ${$("paintby").value === "disc" ? "disciplina" : "red"}.`);
+  } finally { $("read").disabled = false; }
+}
+
+// ---- Filtros y tablas ----
+const describe = e => `${e.form ? `${e.form} · ` : ""}${shortType(e)}${e.material === NO_MATERIAL || words(shortType(e)).includes(words(e.material)) ? "" : ` · ${e.material}`}`;
+// «Tipos de tubería:PVC Sanitaria» → «PVC Sanitaria».
+const shortType = e => cleanName(e.type.replace(/^(pipe types?|tipos? de tuber[ií]as?|round duct|rectangular duct|oval duct|conducto (redondo|rectangular|ovalado)|conduits? (with|without) fittings|cable tray (with|without) fittings|tubos? (con|sin) uniones|bandejas? de cables (con|sin) uniones|flex (pipe|duct) (round|rectangular)?)\s*:\s*/i, "") || e.type);
+const BY = { disc: p => DISC[p.e.disc].name, net: p => NET[p.e.net].name, kind: p => EK[p.e.kind].name, form: p => p.e.form || "No aplica", size: p => p.e.sizeName, material: p => p.e.material, floor: p => p.floor, type: p => shortType(p.e), desc: p => describe(p.e), system: p => p.e.system, model: p => p.e.model };
+const VIEWS = { disc: ["disc", "net", "kind", "size", "type", "floor"], floor: ["floor", "disc", "net", "kind", "size", "type"], size: ["kind", "size", "net", "floor", "type"], material: ["material", "kind", "size", "floor", "type"], type: ["kind", "type", "size", "floor"], system: ["disc", "system", "kind", "size", "type"] };
+const DISC_ORDER = Object.values(DISC).map(d => d.name), KIND_ORDER = Object.values(EK).map(k => k.name), LAST = ["No aplica", NO_SIZE, NO_MATERIAL, NO_SYSTEM];
+let sizeRank = new Map(), byLevel = () => 0;
+const text_ = (a, b) => LAST.indexOf(a) - LAST.indexOf(b) || a.localeCompare(b, "es", { numeric: true });
+const orderOf = by => by === "floor" ? byLevel : by === "disc" ? (a, b) => DISC_ORDER.indexOf(a) - DISC_ORDER.indexOf(b) : by === "kind" ? (a, b) => KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b) : by === "size" ? (a, b) => (sizeRank.get(a) ?? 1e9) - (sizeRank.get(b) ?? 1e9) || text_(a, b) : text_;
+function split(list, by) { const order = orderOf(by); return [...Map.groupBy(list, BY[by])].sort((a, b) => order(a[0], b[0])); }
+
+const FILTERS = { disc: "Disciplina", net: "Red", kind: "Elemento", size: "Diámetro o sección", form: "Tipo de accesorio", material: "Material", floor: "Piso", system: "Sistema del modelo", model: "Modelo" }, chosen = {};
+const STATES = { "": "Todo", missing: "Con información faltante", grupo: "Por clasificar", disciplina: "Sin disciplina", red: "Red sin precisar", "diámetro": "Sin diámetro", material: "Sin material", piso: "Sin piso" };
+const passes = (p, skip) => Object.keys(FILTERS).every(by => by === skip || !chosen[by] || BY[by](p) === chosen[by])
+  && (!chosen.state || (chosen.state === "missing" ? missingNet(p.e).length : missingNet(p.e).includes(chosen.state)))
+  && (!chosen.text || words(`${p.e.name} ${p.e.type} ${p.e.material} ${p.e.system}`).includes(words(chosen.text)));
+const current = () => portions.filter(p => passes(p));
+
+function renderFilters() {
+  const change = (by, value) => guarded(async () => { chosen[by] = value; selected.clear(); marked = []; render(by); if (painted) await paint(); });
+  $("filters").replaceChildren(...Object.entries(FILTERS).map(([by, title]) => {
+    // Cada lista ofrece solo lo que existe con los demás filtros.
+    const names = split(portions.filter(p => passes(p, by)), by).map(([n]) => n).filter(n => n !== "No aplica");
+    if (chosen[by] && !names.includes(chosen[by])) names.push(chosen[by]);
+    const s = el("select", { id: `f-${by}` }, el("option", { value: "" }, "Todos"), ...names.map(n => el("option", { value: n, selected: n === chosen[by] }, n)));
+    s.onchange = () => change(by, s.value);
+    return el("label", {}, title, s);
+  }), (() => { const s = el("select", { id: "f-state" }, ...Object.entries(STATES).map(([value, text]) => el("option", { value, selected: value === (chosen.state || "") }, text))); s.onchange = () => change("state", s.value); return el("label", {}, "Información", s); })(),
+  (() => { const s = el("input", { id: "f-text", type: "search", value: chosen.text || "" }); s.onchange = () => change("text", s.value); return el("label", {}, "Buscar en el nombre", s); })());
+}
+
+// ---- Colores ----
+const WHEEL = ["#1f6fd6", "#f27a1a", "#2e9e4f", "#d3202f", "#8e44ad", "#12a594", "#e0b400", "#8b5a2b", "#d6569f", "#5c6bc0", "#7cb342", "#00838f"];
+let painted = false, palette = new Map();
+const hue = (i, n) => { const h = n < 2 ? 210 : 250 - 250 * i / (n - 1), f = k => { const a = (k + h / 30) % 12; return Math.round(255 * (0.46 - 0.38 * Math.max(-1, Math.min(a - 3, 9 - a, 1)))).toString(16).padStart(2, "0"); }; return `#${f(0)}${f(8)}${f(4)}`; };
+// El color de cada nombre no cambia al filtrar. Diámetros y pisos van en escala, de azul a rojo.
+function choosePalette() {
+  const by = $("paintby").value, names = split(portions, by).map(([n]) => n), fixed = new Map(Object.values(by === "disc" ? DISC : by === "net" ? NET : {}).map(d => [d.name, d.color]));
+  palette = new Map(names.map((n, i) => [n, colors[`${by}|${n}`] || fixed.get(n) || (LAST.includes(n) ? "#7a7f87" : by === "size" || by === "floor" ? hue(i, names.length) : WHEEL[i % WHEEL.length])]));
+}
+const colorOf = p => palette.get(BY[$("paintby").value](p)), rgba = hex => ({ r: parseInt(hex.slice(1, 3), 16), g: parseInt(hex.slice(3, 5), 16), b: parseInt(hex.slice(5, 7), 16), a: 255 });
+// Muestra de color de una fila, si todo lo que contiene se ve del mismo color en el modelo.
+function swatch(list) { const c = painted && list.length && colorOf(list[0]); if (!c || !list.every(p => colorOf(p) === c)) return ""; const s = el("span", { className: "dot" }); s.style.background = c; s.setAttribute("aria-hidden", "true"); return s; }
+function renderLegend() {
+  choosePalette();
+  const by = $("paintby").value;
+  $("legend").replaceChildren(...split(current(), by).map(([name, own]) => {
+    const t = totalsNet(own), c = el("input", { type: "color", value: palette.get(name) }), pick = el("button", { type: "button", title: SEE }, name);
+    c.setAttribute("aria-label", `Color de ${name}`);
+    c.onchange = () => guarded(async () => { colors[`${by}|${name}`] = c.value; save(COLORS_STORE, colors); choosePalette(); if (painted) await paint(); else renderLegend(); });
+    pick.onclick = ev => guarded(() => choose(`color:${by}:${name}`, own.map(p => p.e), ev.ctrlKey || ev.metaKey));
+    return el("li", {}, c, el("div", { className: "name" }, pick), el("span", {}, `${t.length ? `${fmt(t.length)} m` : ""}${t.length && t.points ? " · " : ""}${t.points ? `${fmt(t.points, 0)} und` : ""}`));
+  }));
+}
+// Los pasos para colorear una lista según la leyenda, un envío por color. Un tramo que cruza pisos toma el color del primero.
+function colorSteps(list) {
+  const own = new Set(list), seen = new Set(), groups = new Map();
+  for (const p of portions) if (own.has(p.e) && !seen.has(p.e)) { seen.add(p.e); const c = colorOf(p); groups.has(c) ? groups.get(c).push(p.e) : groups.set(c, [p.e]); }
+  return [...groups].map(([c, l]) => () => ws.viewer.setObjectState(selector(l), { color: rgba(c) }));
+}
+async function run(steps, now) { for (const step of steps) { if (now !== turn) return false; await step(); } return now === turn; }
+async function paint() {
+  const now = ++turn, list = [...new Set(current().map(p => p.e))];
+  painted = true; marked = []; selected.clear(); renderLegend(); renderRows(); renderPivots(); renderCards(); renderBar();
+  const done = await run([() => ws.viewer.setSelection({ selected: true }, "remove"), () => ws.viewer.setObjectState(undefined, { color: "reset" }), ...($("dim").checked ? [() => ws.viewer.setObjectState(undefined, { color: GHOST })] : []), ...colorSteps(list)], now);
+  if (done) say(`Modelo coloreado por ${$("paintby").selectedOptions[0].text.toLowerCase()}: ${many(list)}.`);
+}
+
+// ---- Explorar ----
+const cells = t => [(t.approx && t.length ? "≈ " : "") + (t.length ? fmt(t.length) : ""), fmt(t.count, 0), t.area ? fmt(t.area) : ""].map(x => el("td", {}, x));
+function rowsFor(list, path, level, depth = level) {
+  const view = VIEWS[$("view").value], by = view[level];
+  // Un nivel que no distingue nada en esta rama se salta.
+  if (by === "size" && list.every(p => p.e.sizeName === ANY_SIZE)) return rowsFor(list, path, level + 1, depth);
+  const nodes = by ? split(list, by) : [...Map.groupBy(list, p => p.e)].map(([e, own]) => [`${e.name}${e.form ? ` · ${e.form}` : ""}${missingNet(e).length ? ` · falta ${missingNet(e).join(", ")}` : ""}`, own]);
+  return nodes.slice(0, by ? Infinity : MOST).flatMap(([name, own]) => {
+    const id = JSON.stringify([...path, by ? name : own[0].e.key]), isOpen = open.has(id), pick = el("button", { type: "button", title: SEE }, name);
+    pick.setAttribute("aria-pressed", selected.has(id));
+    pick.onclick = ev => guarded(() => choose(id, own.map(p => p.e), ev.ctrlKey || ev.metaKey));
+    const toggle = by ? el("button", { type: "button", className: "open" }, isOpen ? "▾" : "▸") : el("span", { className: "open" });
+    if (by) { toggle.setAttribute("aria-label", `${isOpen ? "Cerrar" : "Abrir"} ${name}`); toggle.setAttribute("aria-expanded", isOpen); toggle.onclick = () => { isOpen ? open.delete(id) : open.add(id); renderRows(id); }; }
+    toggle.dataset.id = id;
+    const first = el("td", {}, el("div", { className: "name" }, toggle, swatch(own), pick));
+    first.style.paddingLeft = `${6 + depth * 12}px`;
+    if (by === "type") first.append(mover(own));
+    return [el("tr", { className: `l${depth}${selected.has(id) ? " on" : ""}` }, first, ...cells(totalsNet(own))), ...(isOpen && by ? rowsFor(own, [...path, name], level + 1, depth + 1) : [])];
+  }).concat(!by && nodes.length > MOST ? [el("tr", {}, el("td", { colSpan: 4 }, `Se muestran ${MOST} de ${nodes.length}. Usa los filtros para ver los demás.`))] : []);
+}
+const MOST = 200;
+function mover(own) {
+  const s = el("select", {}, ...Object.entries(EK).map(([k, v]) => el("option", { value: k, selected: k === own[0].e.kind }, v.name)));
+  s.setAttribute("aria-label", `Grupo de ${own[0].e.type}`);
+  s.onchange = () => guarded(async () => {
+    for (const t of new Set(own.map(p => p.e.typeKey))) edits.kinds[t] = s.value;
+    save(KINDS_STORE, edits.kinds); compute(); if (painted) await paint();
+    say(`«${own[0].e.type}» quedó en ${EK[s.value].name}. Se recordará en este navegador.`);
+  });
+  return s;
+}
+function renderRows(focus) {
+  const list = current();
+  $("rows").replaceChildren(...rowsFor(list, [$("view").value], 0));
+  if (!list.length) $("rows").append(el("tr", {}, el("td", { colSpan: 4 }, "Nada cumple esos filtros.")));
+  if (focus) [...$("rows").querySelectorAll("button.open")].find(b => b.dataset.id === focus)?.focus();
+}
+
+// ---- Tablas por disciplina ----
+const AXES = { desc: "Tipo y material", net: "Red", size: "Diámetro o sección", floor: "Piso", material: "Material", form: "Tipo de accesorio", system: "Sistema del modelo" };
+let tab = "", tables = [];
+for (const [id, first] of [["prow", "net"], ["pcol", "size"]]) $(id).replaceChildren(...Object.entries(AXES).map(([value, text]) => el("option", { value, selected: value === first }, text)), ...(id === "pcol" ? [el("option", { value: "" }, "Solo el total")] : []));
+// Una tabla por elemento. Filas y columnas a elección, como una tabla dinámica.
+function pivotOf(own, kind, rowBy, colBy) {
+  const unit = EK[kind].unit, plainForm = kind !== "accesorio", useless = by => (by === "form" && plainForm) || (by === "size" && own.every(p => p.e.sizeName === ANY_SIZE)), r = useless(rowBy) ? "desc" : rowBy, c = colBy === r || useless(colBy) ? "" : colBy;
+  const cols = c ? split(own, c).map(([n]) => n) : [], row = (name, list) => { const parts = Map.groupBy(list, c ? BY[c] : () => ""); return { name, list, cells: cols.map(n => parts.get(n) || []), total: measureOf(list, unit), area: EK[kind].sheet ? measureOf(list, "m2") : undefined }; };
+  // En accesorios, la red sola no dice qué hay que comprar: se abre por forma.
+  const rows = r === "net" && kind === "accesorio" ? split(own, "net").flatMap(([n, l]) => split(l, "form").map(([f, x]) => row(`${n} · ${f}`, x))) : r === "net" && unit === "und" ? split(own, "net").flatMap(([n, l]) => split(l, "desc").map(([f, x]) => row(`${n} · ${f}`, x))) : split(own, r).map(([n, l]) => row(n, l));
+  return { kind, unit, digits: unit === "m" ? 2 : 0, title: `${EK[kind].name}, ${unit}`, head: AXES[r], cols, rows, sum: row("Total", own) };
+}
+function renderPivots() {
+  const groups = Map.groupBy(current(), p => p.e.disc), keys = Object.keys(DISC).filter(d => groups.has(d));
+  if (!keys.includes(tab)) tab = keys[0] || "";
+  $("tabs").replaceChildren(...keys.map(d => { const b = el("button", { type: "button" }, $("paintby").value === "disc" ? swatch(groups.get(d)) : "", DISC[d].name); b.setAttribute("aria-pressed", d === tab); b.onclick = () => { tab = d; renderPivots(); [...$("tabs").children].find(x => x.textContent === DISC[d].name)?.focus(); }; return b; }));
+  if (!tab) { tables = []; return $("pivots").replaceChildren(el("p", {}, "Nada cumple esos filtros.")); }
+  tables = [...Map.groupBy(groups.get(tab), p => p.e.kind)].sort((a, b) => KIND_ORDER.indexOf(EK[a[0]].name) - KIND_ORDER.indexOf(EK[b[0]].name)).map(([k, own]) => pivotOf(own, k, $("prow").value, $("pcol").value));
+  $("pivots").replaceChildren(...tables.map(t => {
+    const see = (text, id, list) => { const b = el("button", { type: "button", title: SEE }, text); b.onclick = ev => guarded(() => choose(`tabla:${tab}:${t.kind}:${id}`, list.map(p => p.e), ev.ctrlKey || ev.metaKey)); return b; };
+    const line = (r, cls) => el("tr", { className: cls }, el("td", {}, el("div", { className: "name" }, swatch(r.list), see(r.name, r.name, r.list))), ...r.cells.map((l, i) => el("td", {}, l.length ? el("div", { className: "name cell" }, see(fmt(measureOf(l, t.unit), t.digits), `${r.name}|${t.cols[i]}`, l)) : "")), el("td", { className: "key" }, fmt(r.total, t.digits)), ...(r.area === undefined ? [] : [el("td", {}, fmt(r.area))]));
+    return el("section", {}, el("h3", {}, t.title), el("div", { className: "scroll" }, el("table", { className: "matrix" }, el("thead", {}, el("tr", {}, ...[t.head, ...t.cols, `Total, ${t.unit}`, ...(EK[t.kind].sheet ? ["Lámina, m²"] : [])].map(h => el("th", { scope: "col" }, h)))), el("tbody", {}, ...t.rows.map(r => line(r, "")), line(t.sum, "sum")))));
+  }));
+}
+
+function renderNets() {
+  const groups = [...Map.groupBy(portions, p => p.e.netKey)].map(([id, own]) => ({ id, own, e: own[0].e, t: totalsNet(own) })).sort((a, b) => NET[b.e.net].vague - NET[a.e.net].vague || DISC_ORDER.indexOf(DISC[a.e.disc].name) - DISC_ORDER.indexOf(DISC[b.e.disc].name) || text_(a.e.system, b.e.system));
+  $("nrows").replaceChildren(...groups.map(({ id, own, e, t }) => {
+    const s = el("select", {}, ...Object.entries(DISC).map(([d, x]) => el("optgroup", { label: x.name }, ...Object.entries(NET).filter(([, n]) => n.disc === d).map(([k, n]) => el("option", { value: k, selected: k === e.net }, n.name)))));
+    s.setAttribute("aria-label", `Red de ${e.system}, ${e.model}`);
+    s.onchange = () => guarded(async () => { edits.nets[id] = s.value; save(netStore(), edits.nets); compute(); if (painted) await paint(); say(`«${e.system}» quedó en ${NET[s.value].name}.`); });
+    const pick = el("button", { type: "button", title: SEE }, e.system); pick.onclick = () => guarded(() => choose(`sistema:${id}`, own.map(p => p.e)));
+    return el("tr", {}, el("td", {}, el("div", { className: "name" }, pick)), el("td", {}, e.model), el("td", { className: "n" }, t.length ? fmt(t.length) : ""), el("td", { className: "n" }, fmt(t.count, 0)), el("td", {}, e.netSource || "No se reconoció"), el("td", {}, s));
+  }));
+}
+function renderCards() {
+  $("cards").replaceChildren(...split(current(), "disc").map(([name, own]) => { const t = totalsNet(own), n = k => new Set(own.filter(p => p.e.kind === k).map(p => p.e)).size, c = el("div", {}, name, el("b", {}, `${fmt(t.length || 0)} m`), `${fmt(n("accesorio"), 0)} accesorios, ${fmt(t.points - n("accesorio"), 0)} equipos, aparatos y otros`); c.style.borderColor = $("paintby").value === "disc" && palette.get(name) || DISC[own[0].e.disc].color; return c; }));
+}
+
+function render(focus) {
+  sizeRank = new Map(elements.filter(e => e.size).map(e => [e.sizeName, e.size])); byLevel = floorOrderNet(elements, levels);
+  renderFilters(); renderLegend(); renderCards(); renderPivots(); renderRows(); renderBar(); if (!focus) renderNets();
+  $("alerts").replaceChildren(...warnings().map(x => { const see = el("button", { type: "button" }, SEE); see.onclick = () => guarded(() => choose(`alerta:${x.title}`, x.elements)); return el("div", { className: `alert ${x.level}` }, el("strong", {}, `${x.title}: ${x.count}. `), `${x.help} `, see); }));
+  if (focus) $(`f-${focus}`)?.focus();
+}
+function download(blob, name) { const url = URL.createObjectURL(blob); el("a", { href: url, download: name }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
+// ---- Selección en el visor ----
+const selector = list => ({ modelObjectIds: [...Map.groupBy(list, e => e.modelId)].map(([modelId, own]) => ({ modelId, objectRuntimeIds: own.map(e => e.id), recursive: true })) });
+const HIGHLIGHT = { r: 251, g: 140, b: 0, a: 255 }, GHOST = { r: 170, g: 175, b: 185, a: 50 }, SEE = "Ver en el modelo";
+// marked: lo resaltado. seenBefore: lo que estaba encendido antes de aislar; existe solo mientras hay aislamiento.
+let marked = [], seenBefore, alone = false, picked = [];   // picked: lo que la persona eligió en el modelo 3D
+const many = l => l.length === 1 ? "1 elemento" : `${fmt(l.length, 0)} elementos`;
+const show = (target, visible) => ws.viewer.setObjectState(target, { visible });
+function renderBar() {
+  const [one] = picked;
+  $("bar").hidden = !marked.length && !seenBefore && !one; $("picked").hidden = !one; $("bartext").hidden = $("unmark").hidden = !marked.length && !seenBefore;
+  if (one) { $("pickname").textContent = picked.length > 1 ? `Elegiste ${picked.length} elementos.` : `Elegiste ${one.name}. ${EK[one.kind].name}, ${NET[one.net].name}, ${one.sizeName === ANY_SIZE ? "" : `${one.sizeName}, `}${one.floor}.`; $("pickone").textContent = picked.length > 1 ? "Aislar estos elementos" : "Aislar este elemento"; }
+  $("bartext").textContent = `${seenBefore ? "Vista aislada" : "En el modelo"}: ${many(marked)}.`;
+  $("alone").hidden = !!seenBefore || !marked.length; $("back").hidden = !seenBefore;
+}
+async function choose(id, list, add) {
+  const now = ++turn, isolate = alone;
+  if (add && selected.has(id)) selected.delete(id); else { if (!add) selected.clear(); selected.set(id, list); }
+  renderRows();
+  const own = [...new Set([...selected.values()].flat())];
+  if (!own.length) return painted && !seenBefore ? paint() : reveal();
+  await mark(own, now, isolate);
+}
+const isolated = (id, list) => { alone = true; const done = choose(id, list); alone = false; return done; };
+function onPicked(arg) {
+  if (arg?.origin?.isSelf) return;
+  const ids = new Set((arg?.data || []).flatMap(m => (m.objectRuntimeIds || []).map(id => `${m.modelId}|${id}`)));
+  const own = elements.filter(e => ids.has(`${e.modelId}|${e.id}`));
+  if (own.length && own.length === marked.length && own.every(e => marked.includes(e))) return;   // es lo que marcó el panel
+  picked = own; renderBar();
+}
+// Se usa el aislar de Trimble: apagar todo y encender lo elegido lo deja oculto dentro de su piso o su modelo apagado.
+async function isolate3D(own) {   // 4 y 3: piezas de un conjunto
+  const list = [];
+  for (const [modelId, mine] of Map.groupBy(own, e => e.modelId)) {
+    const ids = mine.map(e => e.id), all = new Set(ids);
+    for (const type of [4, 3]) for (const part of await attempt(() => ws.viewer.getHierarchyChildren(modelId, ids, type, true)) || []) all.add(part.id);
+    list.push({ modelId, entityIds: [...all] });
+  }
+  const done = await ws.viewer.isolateEntities(list), seen = done !== false && await visibleObjects();
+  if (done === false || (seen?.size && !own.some(e => seen.get(e.modelId)?.has(e.id)))) { await restore(); throw new Error("Trimble no pudo aislar estos elementos. La vista quedó como estaba."); }
+}
+// Con la vista ya aislada, elegir otra fila aísla la nueva.
+async function mark(own, now, isolate) {
+  if (isolate && !seenBefore) { const seen = await visibleObjects() || new Map(); if (now !== turn) return; seenBefore = seen; }
+  marked = own; picked = []; renderBar();
+  const target = selector(own), steps = [() => ws.viewer.setObjectState(undefined, { color: "reset" }), () => ws.viewer.setObjectState(undefined, { color: GHOST }), ...(painted ? colorSteps(own) : [() => ws.viewer.setObjectState(target, { color: HIGHLIGHT })]), () => painted ? ws.viewer.setSelection({ selected: true }, "remove") : ws.viewer.setSelection(target, "set"), ...(seenBefore ? [() => isolate3D(own)] : []), () => ws.viewer.setCamera(target)];
+  for (const step of steps) { if (now !== turn) return; await step(); }
+  say(seenBefore ? `Vista aislada: ${many(own)}. Las cantidades no cambian.` : `En el modelo: ${many(own)}.`);
+}
+// Vuelve a encender lo que se veía antes de aislar, sin tocar lo que ya estaba oculto.
+async function restore() {
+  if (!seenBefore) return;
+  const seen = seenBefore, count = map => [...map?.values() || []].reduce((t, ids) => t + ids.size, 0);
+  await show(selector(marked), false);
+  if (seen.size) await show({ modelObjectIds: [...seen].map(([modelId, ids]) => ({ modelId, objectRuntimeIds: [...ids], recursive: false })) }, true);
+  const complete = seen.size && count(await visibleObjects()) >= count(seen);
+  if (!complete) await show(undefined, "reset");
+  seenBefore = undefined; renderBar();
+  return complete ? "Volvió la vista que tenías antes de aislar." : "No se pudo recuperar la vista exacta: se encendió el modelo como abre en Trimble.";
+}
+async function reveal() {
+  turn++; const note = await restore();
+  painted = false; selected.clear(); marked = []; renderLegend(); renderRows(); renderPivots(); renderBar();
+  await ws.viewer.setObjectState(undefined, { color: "reset" });
+  await ws.viewer.setSelection({ selected: true }, "remove");
+  say(`${note ? `${note} ` : ""}El modelo volvió a sus colores normales.`);
+}
+// ---- Excel ----
+async function loadExcel() {
+  if (window.ExcelJS) return;
+  await new Promise((done, fail) => document.head.append(el("script", { src: "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js", integrity: "sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz", crossOrigin: "anonymous", onload: done, onerror: () => fail(new Error("No se pudo cargar el generador de Excel. Usa «Copiar tabla».")) })));
+}
+async function buildExcel() {
+  await loadExcel();
+  say("Preparando el Excel…");
+  const list = current(), book = new ExcelJS.Workbook(), bold = { bold: true }, fill = argb => ({ type: "pattern", pattern: "solid", fgColor: { argb } }), N = "#,##0.00", argb = hex => `FF${hex.slice(1).toUpperCase()}`;
+  const sheet = (name, columns, color) => {
+    const s = book.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }], properties: color ? { tabColor: { argb: argb(color) } } : {} });
+    s.columns = columns.map(([header, width, numFmt]) => ({ header, width, style: numFmt ? { numFmt } : {} }));
+    s.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: "FFFFFFFF" } }; c.fill = fill("FF0063A3"); c.alignment = { wrapText: true, vertical: "middle" }; });
+    return s;
+  };
+  const strong = r => r.eachCell({ includeEmpty: true }, c => { c.font = bold; c.fill = fill("FFE8F1F8"); });
+  const floors = split(list, "floor").map(([f]) => f), last = list.length + 1, range = c => `Detalle!$${c}$2:$${c}$${last}`, COL = { m: "M", und: "L", m2: "N" };
+  // Und se cuenta por piso con los elementos que lo tocan; en un tramo vertical el total no es la suma de los pisos.
+  const sums = (where, unit, own) => ({ formula: `SUMIFS(${range(COL[unit])},${where})`, result: unit === "und" ? own.filter(p => p.first).length : measureOf(own, unit) });
+  { const seen = new Set(); for (const p of list) { p.first = !seen.has(p.e); seen.add(p.e); } }
+
+  // Global de redes por piso: la hoja pensada para enlazar con el presupuesto.
+  const global = sheet("Global por piso", [["Disciplina", 32], ["Red", 34], ["Elemento", 26], ["Und", 7], ...floors.map(f => [f, 13, N]), ["Total", 14, N]]);
+  const line = (s, lead, where, unit, own, at) => { const n = s.rowCount + 1, values = floors.map((f, i) => sums(`${where(n)},${range("H")},${s.getColumn(at + i).letter}$1`, unit, own.filter(p => p.floor === f))); s.addRow([...lead, unit === "m2" ? "m²" : unit, ...values, { formula: `SUM(${s.getColumn(at).letter}${n}:${s.getColumn(at + floors.length - 1).letter}${n})`, result: values.reduce((t, v) => t + v.result, 0) }]); };
+  for (const [d, a] of split(list, "disc")) for (const [n, b] of split(a, "net")) for (const [k, c] of split(b, "kind")) line(global, [d, n, k], r => `${range("A")},$A${r},${range("B")},$B${r},${range("C")},$C${r}`, EK[c[0].e.kind].unit, c, 5);
+  global.autoFilter = { from: "A1", to: "D1" };
+
+  // Una hoja por disciplina: red, elemento, tipo, material y diámetro, piso a piso.
+  for (const [d, a] of split(list, "disc")) {
+    const s = sheet(d.replace(/[\\/*?:[\]]/g, " ").slice(0, 31), [["Red", 32], ["Elemento", 24], ["Tipo de accesorio", 18], ["Tipo", 44], ["Material", 26], ["Diámetro o sección", 20], ["Und", 7], ...floors.map(f => [f, 12, N]), ["Total", 14, N]], DISC[a[0].e.disc].color);
+    for (const [k, b] of split(a, "kind")) {
+      const start = s.rowCount + 1, unit = EK[b[0].e.kind].unit;
+      for (const [n, c] of split(b, "net")) for (const [f, g] of split(c, "form")) for (const [t, h] of split(g, "type")) for (const [m, i] of split(h, "material")) for (const [z, j] of split(i, "size")) line(s, [n, k, f, t, m, z], r => `${range("A")},"${d}",${range("B")},$A${r},${range("C")},$B${r},${range("D")},$C${r},${range("E")},$D${r},${range("F")},$E${r},${range("G")},$F${r}`, unit, j, 8);
+      const end = s.rowCount; strong(s.addRow([`Total ${k}`, "", "", "", "", "", unit, ...[...floors, ""].map((_, i) => { const c = s.getColumn(8 + i).letter; return { formula: `SUM(${c}${start}:${c}${end})`, result: s.getRows(start, end - start + 1).reduce((t, x) => t + (x.getCell(8 + i).value?.result || 0), 0) }; })]));
+    }
+  }
+  const byNet = sheet("Longitud por diámetro", [["Disciplina", 32], ["Red", 34], ["Elemento", 24], ["Diámetro o sección", 22], ["Material", 26], ["Longitud m", 14, N], ["Lámina m²", 13, N]]);
+  for (const [d, a] of split(list.filter(p => EK[p.e.kind].line), "disc")) for (const [n, b] of split(a, "net")) for (const [k, c] of split(b, "kind")) for (const [z, g] of split(c, "size")) for (const [m, h] of split(g, "material")) { const r = byNet.rowCount + 1, w = `${range("A")},$A${r},${range("B")},$B${r},${range("C")},$C${r},${range("G")},$D${r},${range("F")},$E${r}`; byNet.addRow([d, n, k, z, m, sums(w, "m", h), EK[h[0].e.kind].sheet ? sums(w, "m2", h) : null]); }
+  byNet.autoFilter = { from: "A1", to: "E1" };
+
+  const CHECK = { igual: "Verificada con la forma", difiere: "No cuadra con la forma", calculada: "Calculada con la forma", dato: "Solo dato del modelo", estimada: "Estimada" };
+  const detail = sheet("Detalle", [["Disciplina", 28], ["Red", 30], ["Elemento", 22], ["Tipo de accesorio", 17], ["Tipo", 40], ["Material", 24], ["Diámetro o sección", 18], ["Piso", 18], ["Sistema del modelo", 28], ["Nombre", 40], ["Parte del elemento", 11, "0.0%"], ["Und", 7, "#,##0"], ["Longitud m", 12, "#,##0.000"], ["Lámina m²", 12, N], ["De dónde sale el diámetro", 26], ["Verificación de la longitud", 24], ["Origen del material", 14], ["Se reconoció por", 20], ["Falta", 24], ["Clase IFC", 24], ["Modelo", 28], ["GUID", 26]]);
+  for (const p of list) { const { e, f } = p; detail.addRow([BY.disc(p), BY.net(p), BY.kind(p), BY.form(p), shortType(e), e.material, e.sizeName, p.floor, e.system, e.name, f, p.first ? 1 : 0, EK[e.kind].line ? (e.length || 0) * f : null, e.area ? e.area * f : null, e.sizeSource, CHECK[e.check] || "", e.materialSource || "Falta", e.netSource, missingNet(e).join(", "), e.cls, e.model, e.ifcId]); }
+  detail.autoFilter = { from: "A1", to: "V1" };
+  const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
+  for (const x of warnings()) for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, e.ifcId]);
+  const filters = Object.entries({ ...FILTERS, state: "Información", text: "Buscar" }).filter(([k]) => chosen[k]).map(([k, t]) => `${t}: ${k === "state" ? STATES[chosen[k]] : chosen[k]}`);
+  warn.addRow(["nota", "Criterios", "Solo lo modelado. Sin desperdicio ni uniones por largo comercial. Los tramos verticales se reparten entre los pisos que cruzan y se cuentan como unidad en el primero. La lámina es perímetro por longitud, sin accesorios."]);
+  warn.addRow(["nota", "Origen", `Proyecto ${project?.name || ""}. ${origin} ${filters.length ? `Filtros: ${filters.join("; ")}.` : "Sin filtros."} Generado el ${new Date().toLocaleString("es-CO")}, versión ${VERSION}.`]);
+  return book.xlsx.writeBuffer();
+}
+
+async function copyText(text, done) {
+  const area = el("textarea", { value: text });
+  document.body.append(area); area.select();
+  const ok = document.execCommand("copy"); area.remove();
+  if (!ok) await navigator.clipboard.writeText(text);
+  say(done);
+}
+$("read").onclick = () => guarded(read);
+$("reload").onclick = () => guarded(async () => { if (ws) await listModels(); });
+$("view").onchange = () => { selected.clear(); open.clear(); renderRows(); };
+$("clear").onclick = () => guarded(async () => { for (const k in chosen) delete chosen[k]; selected.clear(); marked = []; render(); if (painted) await paint(); });
+$("paint").onclick = () => guarded(paint);
+$("paintby").onchange = $("dim").onchange = () => guarded(paint);
+$("reveal").onclick = () => guarded(reveal);
+$("unmark").onclick = () => guarded(async () => { if (!painted) return reveal(); turn++; const note = await restore(); await paint(); if (note) say(note); });
+for (const id of ["prow", "pcol"]) $(id).onchange = renderPivots;
+$("pcopy").onclick = () => guarded(() => { const n = (v, d) => v ? v.toFixed(d ? 3 : 0).replace(".", ",") : ""; return copyText(tables.flatMap(t => [[t.title], [t.head, ...t.cols, `Total, ${t.unit}`], ...[...t.rows, t.sum].map(r => [r.name, ...r.cells.map(l => n(l.length ? measureOf(l, t.unit) : 0, t.digits)), n(r.total, t.digits)]), []]).map(r => r.join("\t")).join("\n"), "Tablas copiadas. Pégalas en Excel."); });
+$("pickone").onclick = () => guarded(() => isolated(`elegido:${picked[0].key}`, picked));
+$("picktype").onclick = () => guarded(() => { const types = new Set(picked.map(e => e.typeKey)); return isolated(`tipo:${[...types]}`, elements.filter(e => types.has(e.typeKey))); });
+$("alone").onclick = () => guarded(async () => { await mark(marked, ++turn, true); $("back").focus(); });
+$("back").onclick = () => guarded(async () => { turn++; say(await restore()); $("alone").focus(); });
+// Clic derecho, o la tecla de menú, en cualquier nombre de las tablas: aislar. Si la fila ya estaba marcada con otras, van todas.
+document.addEventListener("contextmenu", ev => {
+  const b = ev.target.closest("button");
+  if (!b || !(b.title.startsWith(SEE) || b.textContent === SEE)) return;
+  ev.preventDefault();
+  if (b.getAttribute("aria-pressed") === "true") return guarded(() => mark(marked, ++turn, true));
+  alone = true; b.click(); alone = false;
+});
+$("file").onchange = ev => guarded(async () => {
+  const files = [...ev.target.files];
+  for (const f of files) await addFile({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+  ev.target.value = "";
+  if (files.length) { compute(); $("pick").hidden = true; if (painted) await paint(); say(`Calculado con ${files.map(f => f.name).join(", ")}.`); }
+});
+$("excel").onclick = () => guarded(async () => {
+  download(new Blob([await buildExcel()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `Redes ${(project?.name || "proyecto").replace(/[\\/:*?"<>|]/g, " ")} ${new Date().toLocaleDateString("sv")}.xlsx`);
+  say("Excel listo, con los filtros que tengas puestos. Si no se descargó, usa «Copiar estas tablas».");
+});
+$("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
+  version: VERSION, origen: origin, geometria: $("geo").textContent, elementos: elements.length, ajenos: alien, omitidos: skipped, niveles: levels.map(l => `${l.name}: ${fmt(l.z)}`),
+  resumen: split(portions, "disc").flatMap(([d, a]) => split(a, "net").flatMap(([n, b]) => split(b, "kind").map(([k, c]) => { const t = totalsNet(c); return `${d} | ${n} | ${k}: ${t.count} und, ${fmt(t.length || 0)} m`; }))),
+  sistemas: [...Map.groupBy(elements, e => e.netKey)].map(([k, l]) => `${k} (${l[0].netSource}): ${l.length}`).slice(0, 150),
+  tipos: [...Map.groupBy(elements, e => `${e.kind}${e.form ? ` ${e.form}` : ""} | ${e.cls} | ${e.type} | ${e.sizeName} (${e.sizeSource}) | ${e.material} | ${e.net}`)].map(([k, l]) => `${k}: ${l.length}, ${fmt(l.reduce((t, e) => t + (e.length || 0), 0))} m`).slice(0, 300),
+  longitudes: [...Map.groupBy(elements.filter(e => e.check), e => e.check)].map(([k, l]) => `${k}: ${l.length}`), pisos: split(portions, "floor").map(([f, l]) => `${f}: ${l.length}`),
+  alertas: warnings().map(x => `${x.title}: ${x.count}`),
+  // Un ejemplo de cada elemento y disciplina, para saber qué propiedades trae el modelo.
+  ejemplos: Object.fromEntries([...new Map(elements.map(e => [`${e.disc} ${e.kind}`, e.key]))].map(([kind, k]) => { const r = raws.find(x => x.key === k), i = info.get(k); return [kind, { clase: r.cls, ifc: i && { ...i, box: undefined }, producto: r.product, propiedades: (r.properties || []).map(s => `${s.name}: ${(s.properties || []).map(p => `${p.name}=${p.value} [${p.type}]`).join("; ")}`.slice(0, 900)) }]; }))
+}, (k, v) => typeof v === "bigint" ? String(v) : v, 1), "Diagnóstico copiado. Pégalo en el chat con Claude."));
+
+guarded(async () => {
+  if (!await checkVersion()) return;
+  if (window.parent === window) return say("Abre esta página desde el visor 3D de Trimble Connect.", true);
+  ws = await TrimbleConnectWorkspace.connect(window.parent, (event, arg) => {
+    if (event === "viewer.onSelectionChanged") onPicked(arg);
+    if (event === "extension.accessToken" && arg.data !== "pending") { tokenWaiters.forEach(done => done(arg.data)); tokenWaiters = []; }
+  }, 30000);
+  project = await attempt(() => ws.project.getProject());
+  edits.nets = load(netStore(), {});
+  await listModels();
+});
+</script>
+</body>
+</html>

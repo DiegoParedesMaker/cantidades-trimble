@@ -1,0 +1,7 @@
+{
+  "title": "Cantidades de redes",
+  "description": "Cuantifica tuberías, ductos, bandejas, accesorios y equipos por disciplina, red, diámetro, material y piso, y colorea el modelo por tipo de red.",
+  "url": "https://diegoparedesmaker.github.io/cantidades-trimble/redes/index.html",
+  "icon": "https://diegoparedesmaker.github.io/cantidades-trimble/redes/icon.svg",
+  "extensionType": ["3dviewer"]
+}
