@@ -40,6 +40,7 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
 .tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}.tabs button{font:inherit;font-size:13px;padding:5px 9px;border:1px solid #6a6e79;border-radius:3px;background:#fff;cursor:pointer}.tabs button[aria-pressed=true]{background:#0063a3;border-color:#0063a3;color:#fff}
 .matrix th:first-child,.matrix td:first-child{position:sticky;left:0;background:#fff;z-index:1;min-width:190px}.matrix thead th:first-child{background:#0063a3}.matrix td.key{font-weight:600;background:#f4f8fb}.matrix th:nth-child(5),.matrix td.check{text-align:left;min-width:190px;font-size:12px}.matrix tr.sum td{font-weight:700;background:#e8f1f8}.matrix tr.sub td{color:#585c65;font-size:12px}
 .budget input[type=text]{min-width:220px}.budget td{vertical-align:top}.budget select{width:auto;font-size:12px;padding:1px 4px}.tag{font-size:11px;padding:1px 5px;border-radius:3px;background:#fff3d6;color:#6b4a00;white-space:nowrap}.tag.good{background:#e0f3e6;color:#1d5b33}
+#bar{position:sticky;bottom:0;z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;background:#fff;border-top:2px solid #0063a3}#bar[hidden],#bar [hidden]{display:none}#bar span{flex:1 1 140px}#bar .b{margin:0}
 </style>
 </head>
 <body>
@@ -99,7 +100,7 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
     <option value="unitType">Tipo de apartamento › apartamento › espacio › elemento</option>
     <option value="unit">Piso › apartamento › espacio › elemento</option>
   </select></label></p>
-  <p>Pulsa un nombre para verlo en el modelo. Con Ctrl sumas varias filas.</p>
+  <p>Pulsa un nombre para verlo en el modelo. Con clic derecho lo aíslas. Con Ctrl sumas varias filas.</p>
   <button class="b" id="reveal">Quitar colores</button><button class="b" id="clear">Quitar filtros</button><button class="b" id="excel">Descargar Excel</button><button class="b" id="copy">Copiar tabla</button>
   <div class="scroll"><table>
     <thead><tr><th scope="col">Concepto</th><th scope="col">Área m²</th><th scope="col">Long. m</th><th scope="col">Und</th><th scope="col">Vol. m³</th></tr></thead>
@@ -129,21 +130,22 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
   <button class="b" id="diagnostic">Copiar diagnóstico</button>
 </div>
 <p id="version"></p>
+<div id="bar" role="region" aria-label="Elementos marcados" hidden><span id="bartext"></span><button class="b main" id="alone">Aislar</button><button class="b main" id="back">Volver a la vista anterior</button><button class="b" id="unmark">Quitar marca</button></div>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <!-- Lectura de propiedades y geometría compartida con el panel de estructura -->
 <script src="../calculo.js?v=19"></script>
 <script src="../geometria.js?v=19"></script>
-<script src="arq.js?v=5"></script>
-<script src="lector.js?v=5"></script>
-<script src="espacios.js?v=5"></script>
-<script src="partidas.js?v=5"></script>
-<script src="presupuesto.js?v=5"></script>
-<script src="corregir.js?v=5"></script>
+<script src="arq.js?v=6"></script>
+<script src="lector.js?v=6"></script>
+<script src="espacios.js?v=6"></script>
+<script src="partidas.js?v=6"></script>
+<script src="presupuesto.js?v=6"></script>
+<script src="corregir.js?v=6"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "5";
+const VERSION = "6";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -183,7 +185,7 @@ async function visibleObjects() {
 const idsOf = (map, model) => map?.get(model.versionId) || map?.get(model.id);
 
 async function listModels() {
-  const models = await ws.viewer.getModels("loaded"), seen = await visibleObjects(), hidden = m => !!seen?.size && !idsOf(seen, m)?.size, bare = m => plain(m.name).replace(/\.\w+$/, "");
+  const models = await ws.viewer.getModels("loaded"), seen = seenBefore ? undefined : await visibleObjects(), hidden = m => !!seen?.size && !idsOf(seen, m)?.size, bare = m => plain(m.name).replace(/\.\w+$/, "");
   const main = models.filter(m => !hidden(m) && ARCHITECTURE.test(bare(m)));
   $("models").replaceChildren(...models.map(m => {
     const use = hidden(m) ? "" : main.includes(m) || (!main.length && !STRUCTURE.test(bare(m))) ? "all" : STRUCTURE.test(bare(m)) ? "close" : "";
@@ -334,6 +336,7 @@ async function read() {
   if (!main.length) throw new Error("Elige al menos un modelo para cuantificar.");
   $("read").disabled = true;
   try {
+    if (seenBefore) await reveal();   // «solo lo visible» es la vista de la persona, no la aislada
     skipped = {}; info = new Map(); spaces = []; extra = []; spaceCount = 0; saidRooms.clear();
     const only = $("scope").value === "visible", visible = only ? await visibleObjects() : undefined;
     if (only && !visible?.size) throw new Error("Trimble no informó qué está visible. Enciende el edificio en el visor o elige «Los modelos elegidos completos».");
@@ -585,21 +588,49 @@ function download(blob, name) { const url = URL.createObjectURL(blob); el("a", {
 
 // ---- Selección en el visor ----
 const selector = list => ({ modelObjectIds: [...Map.groupBy(list, e => e.modelId)].map(([modelId, own]) => ({ modelId, objectRuntimeIds: own.map(e => e.id), recursive: true })) });
-const HIGHLIGHT = { r: 251, g: 140, b: 0, a: 255 }, GHOST = { r: 170, g: 175, b: 185, a: 50 };
+const HIGHLIGHT = { r: 251, g: 140, b: 0, a: 255 }, GHOST = { r: 170, g: 175, b: 185, a: 50 }, SEE = "Ver en el modelo";
+// marked: lo resaltado. seenBefore: lo que estaba encendido antes de aislar; existe solo mientras hay aislamiento.
+let marked = [], seenBefore, alone = false;
+const show = (target, visible) => ws.viewer.setObjectState(target, { visible });
+function renderBar() {
+  $("bar").hidden = !marked.length && !seenBefore;
+  $("bartext").textContent = `${seenBefore ? "Vista aislada" : "En el modelo"}: ${fmt(marked.length, 0)} elementos.`;
+  $("alone").hidden = !!seenBefore; $("back").hidden = !seenBefore;
+}
 async function choose(id, list, add) {
-  const now = ++turn;
+  const now = ++turn, isolate = alone;
   if (add && selected.has(id)) selected.delete(id); else { if (!add) selected.clear(); selected.set(id, list); }
   renderRows();
   const own = [...new Set([...selected.values()].flat())];
   if (!own.length) return reveal();
-  for (const step of [() => ws.viewer.setObjectState(undefined, { color: "reset" }), () => ws.viewer.setObjectState(undefined, { color: GHOST }), () => ws.viewer.setObjectState(selector(own), { color: HIGHLIGHT }), () => ws.viewer.setSelection(selector(own), "set"), () => ws.viewer.setCamera(selector(own))]) { if (now !== turn) return; await step(); }
-  say(`En el modelo: ${own.length} elementos.`);
+  await mark(own, now, isolate);
+}
+async function mark(own, now, isolate) {
+  if (isolate && !seenBefore) { const seen = await visibleObjects() || new Map(); if (now !== turn) return; seenBefore = seen; }
+  marked = own; renderBar();
+  const target = selector(own), steps = [() => ws.viewer.setObjectState(undefined, { color: "reset" }), () => ws.viewer.setObjectState(undefined, { color: GHOST }), () => ws.viewer.setObjectState(target, { color: HIGHLIGHT }), () => ws.viewer.setSelection(target, "set"), () => ws.viewer.setCamera(target)];
+  // Con la vista ya aislada, elegir otra fila aísla la nueva.
+  if (seenBefore) steps.unshift(() => show(undefined, false), () => show(target, true));
+  for (const step of steps) { if (now !== turn) return; await step(); }
+  say(seenBefore ? `Vista aislada: ${own.length} elementos. Las cantidades no cambian.` : `En el modelo: ${own.length} elementos.`);
+}
+// Vuelve a encender lo que se veía antes de aislar, sin tocar lo que ya estaba oculto.
+async function restore() {
+  if (!seenBefore) return;
+  const seen = seenBefore, count = map => [...map?.values() || []].reduce((t, ids) => t + ids.size, 0);
+  await show(selector(marked), false);
+  if (seen.size) await show({ modelObjectIds: [...seen].map(([modelId, ids]) => ({ modelId, objectRuntimeIds: [...ids], recursive: false })) }, true);
+  const complete = seen.size && count(await visibleObjects()) >= count(seen);
+  if (!complete) await show(undefined, "reset");
+  seenBefore = undefined; renderBar();
+  return complete ? "Volvió la vista que tenías antes de aislar." : "No se pudo recuperar la vista exacta: se encendió el modelo como abre en Trimble.";
 }
 async function reveal() {
-  turn++; selected.clear(); renderRows();
+  turn++; const note = await restore();
+  selected.clear(); marked = []; renderRows(); renderBar();
   await ws.viewer.setObjectState(undefined, { color: "reset" });
   await ws.viewer.setSelection({ selected: true }, "remove");
-  say("El modelo volvió a sus colores normales.");
+  say(`${note ? `${note} ` : ""}El modelo volvió a sus colores normales.`);
 }
 
 // ---- Excel ----
@@ -695,7 +726,17 @@ $("read").onclick = () => guarded(read);
 $("reload").onclick = () => guarded(async () => { if (ws) await listModels(); });
 $("view").onchange = () => { selected.clear(); open.clear(); renderRows(); };
 $("clear").onclick = () => { for (const k in chosen) delete chosen[k]; selected.clear(); render(); };
-$("reveal").onclick = () => guarded(reveal);
+$("reveal").onclick = $("unmark").onclick = () => guarded(reveal);
+$("alone").onclick = () => guarded(async () => { await mark(marked, ++turn, true); $("back").focus(); });
+$("back").onclick = () => guarded(async () => { turn++; say(await restore()); $("alone").focus(); });
+// Clic derecho, o la tecla de menú, en cualquier nombre de las tablas: aislar. Si la fila ya estaba marcada con otras, van todas.
+document.addEventListener("contextmenu", ev => {
+  const b = ev.target.closest("button");
+  if (!b || !(b.title.startsWith(SEE) || b.textContent === SEE)) return;
+  ev.preventDefault();
+  if (b.getAttribute("aria-pressed") === "true") return guarded(() => mark(marked, ++turn, true));
+  alone = true; b.click(); alone = false;
+});
 for (const id of ["thin", "thick"]) $(id).onchange = () => { save("arquitectura.limites", { thin: $("thin").value, thick: $("thick").value }); if (raws.length) guarded(compute); };
 $("file").onchange = ev => guarded(async () => {
   const files = [...ev.target.files], names = [];
