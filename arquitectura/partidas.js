@@ -1,15 +1,16 @@
 "use strict";
 // Partidas: lo que se cobra. Cada capa de un elemento es una línea aparte, sin importar si se modeló como muro, suelo o mueble.
 const CL = {
-  mamposteria: ["Mampostería", "m2"], concreto: ["Muros y losas de concreto", "m2"], liviano: ["Drywall, superboard y livianos", "m2"], revoque: ["Revoques", "m2"], estuco: ["Estuco", "m2"], pintura: ["Pintura", "m2"],
-  enchape: ["Enchapes y revestimientos", "m2"], guardaescoba: ["Guardaescobas", "m"], impermeabilizacion: ["Impermeabilización", "m2"], mortero: ["Morteros", "m2"], piso: ["Pisos", "m2"], jardin: ["Jardinería", "m2"], cielo: ["Cielos", "m2"], cubierta: ["Cubiertas", "m2"],
-  puerta: ["Puertas", "und"], cabina: ["Cabinas y divisiones de vidrio", "m2"], ventana: ["Ventanería", "m2"], vano: ["Vanos sin puerta", "und"], baranda: ["Barandas y pasamanos", "m"],
-  meson: ["Mesones", "m"], mueble: ["Muebles", "und"], aparato: ["Aparatos y equipos", "und"]
+  mamposteria: ["Mampostería", "m2"], concreto: ["Muros y losas de concreto", "m2"], liviano: ["Drywall, superboard y livianos", "m2"], revoque: ["Revoques", "m2"], estuco: ["Estuco y masilla", "m2"], pintura: ["Pintura", "m2"],
+  enchape: ["Enchapes y revestimientos", "m2"], guardaescoba: ["Zócalos y guardaescobas", "m"], impermeabilizacion: ["Impermeabilización", "m2"], mortero: ["Morteros", "m2"], piso: ["Pisos", "m2"], jardin: ["Jardinería", "m2"], cielo: ["Cielos", "m2"], cubierta: ["Cubiertas", "m2"],
+  puerta: ["Puertas", "und"], cabina: ["Cabinas y divisiones de vidrio", "m2"], ventana: ["Ventanería", "m2"], vano: ["Vanos sin puerta", "und"], baranda: ["Barandas y pasamanos", "m"], cerramiento: ["Cerramientos y mallas", "m"],
+  remate: ["Lagrimales, dilataciones y remates", "m"], drenaje: ["Cárcamos y canaletas", "m"], demarcacion: ["Demarcación de piso", "m"],
+  meson: ["Mesones", "m"], mueble: ["Muebles", "und"], aparato: ["Aparatos y equipos", "und"], espejo: ["Espejos", "m2"], accesorio: ["Accesorios", "und"]
 };
 const UNITS = { m2: "Área, m²", m: "Longitud, m", per: "Perímetro, m", und: "Unidades", m3: "Volumen, m³", anc: "Anclajes, und", dov: "Dovelas, m" }, SYMBOL = { und: "und", m: "m", m2: "m²", m3: "m³", per: "m", anc: "und", dov: "m" };
 
 // La estructura metálica y la cámara de aire van incluidas en su actividad: no son otra partida.
-const FRAME = /ESTRUCTURA MET|PERFILES DE|CAMARA DE AIRE|^AIRE?$|OMEGAS|CANAL.*PARAL/;
+const FRAME = /ESTRUCTURA MET|ESTRUCTURA PORTANTE|ESTRUCTURAL DW|PERFILES DE|CAMARA DE AIRE|^AIRE?$|OMEGAS|CANAL.*PARAL/;
 const LIGHTWALL = /SUPERBOARD|DRYWALL|FIBROCEM|YESO CARTON|DURLOCK|\bDW\b/;
 const FACING = /ENCHAPE|PORCELAN|CERAMIC|AZULEJO|MOSAICO|PIEDRA|PIZARRA|MARMOL|GRANITO|\bSTO\b|MELAMINA|MADERA|CHAPILLA|LISTON|ENTABLILLADO|LAMINA|MICROCEMENTO|ESPEJO/;
 function classOf(kind, type, material) {
@@ -17,9 +18,10 @@ function classOf(kind, type, material) {
   if (kind === "puerta") return /^VANO\b/.test(n) ? "vano" : /CABINA/.test(n) ? "cabina" : "puerta";
   if (/^(ventana|fachada|perfil)$/.test(kind)) return /CABINA/.test(n) ? "cabina" : /^(PUERTA|P)\b/.test(n) ? "puerta" : "ventana";
   if (kind === "mobiliario") return "mueble";
-  if (/^(meson|aparato|baranda|guardaescoba)$/.test(kind)) return kind;
+  if (/^(meson|aparato|baranda|guardaescoba|impermeabilizacion|cerramiento|remate|drenaje|demarcacion|espejo|accesorio)$/.test(kind)) return kind;
   if (/IMPERMEAB|\bMANTO\b|MEMBRANA/.test(m)) return "impermeabilizacion";
   if (/GRAMA|CESPED|TIERRA|VEGETA|SUSTRATO|JARDINERA|PAISAJISMO/.test(m)) return "jardin";
+  if (/MASILLA/.test(m)) return "estuco";
   if (kind === "cielo") return "cielo";
   if (LIGHTWALL.test(m)) return "liviano";
   if (/ESTUCO/.test(m)) return "estuco";
@@ -42,11 +44,12 @@ const shortType = e => bare(named(e)), named = e => { const s = typeName({ name:
 // Una línea por capa. f: parte del elemento que corresponde a ese piso o espacio.
 function linesOf(portions) {
   return portions.filter(p => !AK[p.e.kind].out).flatMap(p => {
-    const { e, f } = p, type = shortType(e), every = [...e.layers, ...e.membranes || []], shown = every.filter(l => !FRAME.test(plain(l.name))), coats = shown.length ? shown : every, list = coats.length > 1 ? coats.map(l => ({ name: blank(l.name) ? NO_MATERIAL : cleanName(l.name), t: l.t })) : [{ name: coats.length === 1 && !blank(coats[0].name) ? cleanName(coats[0].name) : e.material, t: e.thickness || 0 }];
+    const { e, f } = p, type = shortType(e), listed = !e.layers.length && e.names?.length > 1 && /^(muro|recubrimiento|piso|cielo|cubierta)$/.test(e.kind),   // un piso con pendiente trae sus materiales sin espesor
+      every = listed ? e.names.map(name => ({ name, t: 0 })) : [...e.layers, ...e.membranes || []], shown = every.filter(l => !FRAME.test(plain(l.name))), coats = shown.length ? shown : every, list = coats.length > 1 ? coats.map(l => ({ name: blank(l.name) ? NO_MATERIAL : cleanName(l.name), t: l.t })) : [{ name: coats.length === 1 && !blank(coats[0].name) ? cleanName(coats[0].name) : e.material, t: e.thickness || 0 }];
     const per = e.perimeter ?? (e.kind === "puerta" ? 2 * e.height + e.width : e.kind === "ventana" ? 2 * (e.height + e.width) : undefined), of = v => v > 0 ? v * f : 0;
     return list.map(l => {
       const clase = classOf(e.kind, type, l.name), wall = clase === "mamposteria", n = wall ? dowels(e.length) : 0;
-      return { ...p, clase, type, material: l.name, t: l.t, m: of(e.kind === "mobiliario" ? e.width : e.length), m2: of(e.kind === "baranda" ? e.length * e.height : e.area), m3: coats.length > 1 ? of(e.area * l.t) : of(e.volume), per: of(per), anc: n * f, dov: n * (e.height || 0) * f };
+      return { ...p, clase, type, material: l.name, t: l.t, m: of(e.kind === "mobiliario" ? e.width : e.length), m2: of(/^(baranda|cerramiento)$/.test(e.kind) ? e.length * e.height : e.area), m3: coats.length > 1 ? of(e.area * l.t) : of(e.volume), per: of(per), anc: n * f, dov: n * (e.height || 0) * f };
     });
   });
 }

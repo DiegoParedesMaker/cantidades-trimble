@@ -30,6 +30,8 @@ function lightShape(boxed) {
   };
 }
 
+// «Model Group:APTO TIPO 1:12345» → «APTO TIPO 1».
+const groupName = s => String(s || "Grupo sin nombre").replace(/^(model group|grupos? de modelo|grupo modelo|attached detail group)\s*:\s*/i, "").replace(/:\d+$/, "").trim();
 const val = v => v && typeof v === "object" && "value" in v ? v.value : v;
 
 function lengthFactor(api, id, codes) {
@@ -47,7 +49,7 @@ function lengthFactor(api, id, codes) {
 function readArq(api, bytes, wanted, classOf, codes) {
   const id = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: false, CIRCLE_SEGMENTS: 32 });
   if (id < 0) throw new Error("no se pudo abrir como IFC");
-  const info = new Map(), spaces = [], keyOf = new Map();
+  const info = new Map(), spaces = [], groups = [], keyOf = new Map();
   const line = n => api.GetLine(id, n), lines = code => { const v = code ? api.GetLineIDsWithType(id, code) : null; return v ? Array.from({ length: v.size() }, (_, i) => line(v.get(i))) : []; };
   const keyAt = n => { if (!keyOf.has(n)) { const l = line(n); keyOf.set(n, wanted.get(longGuid(val(l?.GlobalId) ?? "")) ?? wanted.get(`tag:${val(l?.Tag)}`)); } return keyOf.get(n); };
   const at = key => { if (!info.has(key)) info.set(key, {}); return info.get(key); };
@@ -57,6 +59,10 @@ function readArq(api, bytes, wanted, classOf, codes) {
       const key = keyAt(flat.expressID);
       if (!key) return;
       const cls = plain(classOf(key));
+      if (cls.startsWith("IFCRAILING")) {   // zócalos, cárcamos y mesones se modelan como baranda y necesitan su cara superior
+        const s = lightShape(false), t = []; placed(api, id, flat, (a, b, c) => { s.add(a, b, c); if (t.length < 180000) t.push(...a, ...b, ...c); });
+        at(key).light = s.done(); if (t.length && t.length < 180000) at(key).mesh = makeMesh(Float64Array.from(t)); return;
+      }
       if (LIGHT.test(cls) || BOXED.test(cls)) { const s = lightShape(BOXED.test(cls)); placed(api, id, flat, s.add); at(key).light = s.done(); return; }
       const t = []; placed(api, id, flat, (a, b, c) => t.push(...a, ...b, ...c));
       if (t.length) at(key).mesh = makeMesh(Float64Array.from(t));
@@ -95,6 +101,15 @@ function readArq(api, bytes, wanted, classOf, codes) {
       if (parts.length) at(whole).container = true;
       for (const p of parts) at(p).parent = val(line(r.RelatingObject.value).Name) || "Conjunto";
     }
+    // Grupos de modelo de Revit: llegan como IfcGroup, con sus elementos y sus subgrupos.
+    if (codes.IFCGROUP) {
+      const parents = new Map(), byLine = new Map(), read = codes.IFCRELASSIGNSTOGROUP ? lines(codes.IFCRELASSIGNSTOGROUP) : [];
+      for (const l of lines(codes.IFCGROUP)) { const name = groupName(val(l.Name) || val(l.ObjectType)); byLine.set(l.expressID, { id: `${val(l.GlobalId)}`, name, count: 0 }); }
+      for (const r of read) { const g = byLine.get(r.RelatingGroup?.value); if (g) for (const o of r.RelatedObjects || []) { if (!parents.has(o.value)) parents.set(o.value, new Set()); parents.get(o.value).add(r.RelatingGroup.value); } }
+      const above = (n, seen = new Set()) => { for (const p of parents.get(n) || []) if (!seen.has(p)) { seen.add(p); above(p, seen); } return seen; };
+      for (const n of parents.keys()) { const key = !byLine.has(n) && keyAt(n); if (key) { at(key).groups = [...above(n)].map(p => byLine.get(p)); for (const g of at(key).groups) g.count++; } }
+      groups.push(...byLine.values());
+    }
     if (spaces.length) {
       for (const r of lines(codes.IFCRELASSIGNSTOGROUP)) { const own = (r.RelatedObjects || []).map(o => byId.get(o.value)).filter(Boolean); if (own.length) { const g = line(r.RelatingGroup.value); own.forEach(s => s.zones.push([val(g.Name), val(g.LongName)].filter(Boolean).join(" "))); } }
       for (const r of lines(codes.IFCRELDEFINESBYPROPERTIES)) {
@@ -105,6 +120,6 @@ function readArq(api, bytes, wanted, classOf, codes) {
         own.forEach(s => s.properties.push({ name: val(set.Name), properties }));
       }
     }
-    return { info, spaces, spaceCount: count };
+    return { info, spaces, groups, spaceCount: count };
   } finally { api.CloseModel(id); }
 }

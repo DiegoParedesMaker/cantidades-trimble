@@ -4,7 +4,8 @@
 const DUCT = "Ducto o vacío", BALCONY = "Balcón o terraza", COMMON = "Zonas comunes", OUTSIDE = "Sin espacio", NO_UNIT = "Sin apartamento";
 const CELL = 0.05, BAND = [0.3, 1.9], SMALLEST = 0.8, THIN_OWNER = 0.05;
 
-const isBarrier = e => !!e.mesh && /^IFC(WALL|COLUMN)/.test(e.cls), isLeaf = e => !!e.light?.plan.length && /^IFC(DOOR|WINDOW|PLATE|MEMBER|RAILING)/.test(e.cls);
+const isBarrier = e => !!e.mesh && /^IFC(WALL|COLUMN)/.test(e.cls), isLeaf = e => !!e.light?.plan.length && (/^IFC(DOOR|WINDOW|PLATE|MEMBER)/.test(e.cls) || /^(baranda|cerramiento)$/.test(e.kind));
+const GROUND = /GRAMA|CESPED|TIERRA|\bVEG\b|ADOQUIN|\bANDEN|PARQUEADER|\bVIA\b/;
 
 // Pisos con muros. Dos niveles a menos de 1,5 m son el mismo entrepiso: queda el que tiene más muros.
 function deckLevels(elements) {
@@ -16,8 +17,10 @@ function deckLevels(elements) {
 function makeDeck(level, top, elements, extra, spaces) {
   const lo = level.z + BAND[0], hi = level.z + BAND[1], inBand = m => m.min[2] < hi && m.max[2] > lo;
   const solids = [...elements.filter(isBarrier), ...extra].filter(e => inBand(e.mesh)), leaves = elements.filter(e => isLeaf(e) && inBand(e.light)), own = spaces.filter(s => s.mesh.min[2] < level.z + 1 && s.mesh.max[2] > level.z + 1);
-  const all = [...solids.map(e => e.mesh), ...leaves.map(e => e.light), ...own.map(s => s.mesh)];
-  if (!all.length) return null;
+  // Pisos y cielos de este nivel: cierran los espacios que no tienen muros por todos los lados. Los cielos van primero para que mande el piso.
+  const covers = elements.filter(e => e.mesh && !GROUND.test(words(`${e.type} ${e.material}`)) && (e.kind === "piso" ? Math.abs(e.mesh.max[2] - level.z) < 0.6 : e.kind === "cielo" && e.mesh.min[2] > level.z + 1.8 && e.mesh.min[2] < (top ?? level.z + 4) + 0.3)).sort((a, b) => (a.kind === "piso") - (b.kind === "piso") || b.area - a.area);
+  const all = [...covers.map(e => e.mesh), ...solids.map(e => e.mesh), ...leaves.map(e => e.light), ...own.map(s => s.mesh)];
+  if (!solids.length && !leaves.length && !own.length) return null;
   const min = [0, 1].map(k => Math.min(...all.map(m => m.min[k])) - 0.5), max = [0, 1].map(k => Math.max(...all.map(m => m.max[k])) + 0.5);
   const cell = Math.max(CELL, Math.sqrt((max[0] - min[0]) * (max[1] - min[1]) / 6e6)), nx = Math.ceil((max[0] - min[0]) / cell), ny = Math.ceil((max[1] - min[1]) / cell);
   const owner = new Int32Array(nx * ny), room = new Int32Array(nx * ny), items = [null], deck = { ...level, top, cell, nx, ny, min, owner, room, items, rooms: [] };
@@ -49,15 +52,30 @@ function makeDeck(level, top, elements, extra, spaces) {
   // Lo demás se llena desde afuera y luego zona por zona. Un cierre de una celda tapa rendijas de hasta 10 cm.
   const shut = new Uint8Array(nx * ny), stack = new Int32Array(nx * ny);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (owner[j * nx + i]) for (let b = Math.max(0, j - 1); b <= Math.min(ny - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(nx - 1, i + 1); a++) shut[b * nx + a] = 1;
-  const flood = (start, n) => {
+  const flood = (start, n, free = d => !room[d]) => {
     let size = 0, last = 0; stack[last++] = start; room[start] = n;
-    while (last) { const c = stack[--last], x = c % nx; size++; for (const d of [x ? c - 1 : -1, x < nx - 1 ? c + 1 : -1, c - nx, c + nx]) if (d >= 0 && d < room.length && !room[d] && !shut[d]) { room[d] = n; stack[last++] = d; } }
+    while (last) { const c = stack[--last], x = c % nx; size++; for (const d of [x ? c - 1 : -1, x < nx - 1 ? c + 1 : -1, c - nx, c + nx]) if (d >= 0 && d < room.length && !shut[d] && free(d)) { room[d] = n; stack[last++] = d; } }
     return size;
   };
   flood(0, -1);
   for (let c = 0; c < room.length; c++) if (!room[c] && !shut[c]) {
     const r = { deck, cells: 0 }, n = deck.rooms.push(r);
     r.cells = flood(c, n);
+  }
+  // Donde no hay muros que cierren, o cierran una zona enorme, la zona es la huella de su piso o de su cielo.
+  if (covers.length) {
+    const cover = new Int32Array(nx * ny), k = Math.round(0.3 / cell), wide = new Set([-1]), tried = new Set();
+    covers.forEach((e, i) => cells(e.mesh, 0, (c, x, y) => { if (spans(e.mesh, x, y)?.length !== 0) cover[c] = i + 1; }));
+    deck.rooms.forEach((r, i) => { if (!r.space && r.cells * cell * cell > 120) wide.add(i + 1); });
+    for (let c = 0; c < room.length; c++) if (cover[c] && !shut[c] && wide.has(room[c]) && !tried.has(c)) {
+      const from = room[c], id = cover[c], r = { deck, cells: 0, open: from === -1, cover: covers[id - 1] }, n = deck.rooms.push(r);
+      r.cells = flood(c, n, d => room[d] === from && cover[d] === id);
+      // stack conserva solo lo pendiente: la zona se recorre otra vez para saber si es un espacio o la franja que sobra bajo una fachada.
+      const mine = []; for (let j = Math.floor(c / nx), empty = 0; j < ny && !empty; j++) { empty = 1; for (let d = j * nx; d < (j + 1) * nx; d++) if (room[d] === n) { mine.push(d); empty = 0; } }
+      const core = mine.filter(d => [d - k, d + k, d - k * nx, d + k * nx].every(q => room[q] === n)).length;
+      if (r.cells * cell * cell < SMALLEST || core < 0.05 * r.cells) { for (const d of mine) { room[d] = from; tried.add(d); } deck.rooms.pop(); }
+      else if (from > 0) deck.rooms[from - 1].cells -= r.cells;
+    }
   }
   // La celda que se cerró de más vuelve al espacio vecino.
   const grown = [];
@@ -131,7 +149,7 @@ const AROUND = Array.from({ length: 16 }, (_, i) => [Math.cos(i * Math.PI / 8), 
 // Espacios que rodean una puerta, ventana, panel o baranda.
 function beside(e, decks) {
   const b = e.light, out = new Map(), deck = deckAt(decks, b.min[2] + 0.1), middle = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2];
-  const from = e.kind === "baranda" || e.kind === "guardaescoba" ? b.plan.filter((_, i) => i % Math.ceil(b.plan.length / 40) === 0) : [middle];
+  const from = /^(baranda|cerramiento|guardaescoba|impermeabilizacion|remate|drenaje|demarcacion)$/.test(e.kind) ? b.plan.filter((_, i) => i % Math.ceil(b.plan.length / 40) === 0) : [middle];
   for (const [x, y] of from) { const seen = new Set(AROUND.map(d => walk(deck, e, x, y, ...d, 0.45, e.kind !== "baranda")).filter(Boolean)); for (const r of seen) out.set(r, (out.get(r) || 0) + 1); }
   return out;
 }
@@ -144,7 +162,7 @@ function inside3(e, decks) {
   return [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
-const USES = [["Sala comedor", /\bSOFA|COMEDOR|DINING|\bSALA\b|COUCH/], ["Baño", /SANITARIO|INODORO|TOILET|\bWC\b|DUCHA|SHOWER|\bTINA\b|ORINAL/], ["Cocina", /ESTUFA|COOKTOP|\bHORNO|LAVAPLATOS|FREGADERO|KITCHEN|NEVERA|REFRIGER|NEVECON|COCINA|CAMPANA EXTRACTORA/], ["Ropas", /LAVADERO|LAVADORA|SECADORA|WASHER/], ["Alcoba", /\bCAMA\b|\bBED\b|NOCHERO/]];
+const USES = [["Sala comedor", /\bSOFA|COMEDOR|DINING|\bSALA\b|COUCH/], ["Baño", /ONE PIECE|TWO PIECE|LAVAMANOS|SANITARIO|INODORO|TOILET|\bWC\b|DUCHA|SHOWER|\bTINA\b|ORINAL/], ["Cocina", /ESTUFA|CUBIERTA A GAS|COOKTOP|\bHORNO|LAVAPLATOS|FREGADERO|KITCHEN|NEVERA|REFRIGER|NEVECON|COCINA|CAMPANA EXTRACTORA/], ["Ropas", /LAVADERO|LAVADORA|SECADORA|WASHER/], ["Alcoba", /\bCAMA\b|\bBED\b|NOCHERO/]];
 const UNIT_NAME = /\b(APARTAMENTO|APARTAESTUDIO|APTO|APT|UNIDAD|VIVIENDA|LOFT)\b[ .#:-]*(?!TIPO)([A-Z]{0,2}-?\d+[A-Z]?|[A-Z]\b)/, UNIT_TYPE = /\bTIPO[ .:-]*([A-Z0-9]+(?:-\d+)?)\b/;
 const SHARED = /\bHALL\b(?! (DE )?(ALCOBA|HABITAC))|PUNTO FIJO|PASILLO COMUN|CIRCULACION|ESCALERA|ASCENSOR|LOBBY|PORTERIA|PARQUEADER|GARAJE|SALON SOCIAL|GIMNASIO|CUARTO (TECNICO|DE BASURA|ELECTRICO)|SHUT|TERRAZA COMUN|\bCOMUN/;
 const ENTRY = /PRINCIPAL|ENTRADA|ACCESO|CORTAFUEGO|CORTA FUEGO|\bRF\b|SEGURIDAD|ASCENSOR|ELEVATOR|\bENTRY\b|MAIN DOOR/;
@@ -162,7 +180,7 @@ async function locate(elements, spaces, extra = [], edits = {}, progress = async
     if (n++ % 100 === 0) await progress(`Ubicando elementos en su espacio: ${n} de ${elements.length}…`);
     e.shares = []; e.around = undefined;
     if (!decks.length) continue;
-    if (/^(muro|recubrimiento|guardaescoba)$/.test(e.kind) && e.mesh) {
+    if (/^(muro|recubrimiento|guardaescoba|impermeabilizacion)$/.test(e.kind) && e.mesh) {
       const found = facing(e, decks), sum = [...found.values()].reduce((a, b) => a + b, 0);
       e.shares = [...found].map(([room, a]) => ({ room, f: a / sum }));
       if (e.kind === "muro" && !e.hidden) for (const [r, a] of found) r.wallArea += a;
@@ -170,8 +188,8 @@ async function locate(elements, spaces, extra = [], edits = {}, progress = async
       const found = covering(e, decks), sum = [...found.values()].reduce((a, b) => a + b, 0);
       e.shares = sum ? [...found].filter(([, a]) => a > 0.005 * sum).map(([room, a]) => ({ room, f: a / sum })) : [];
       const f = e.shares.reduce((t, s) => t + s.f, 0); e.shares.forEach(s => { s.f /= f; });
-      if (e.kind === "piso" && !e.hidden) for (const s of e.shares) if (s.room) s.room.floorArea += (e.area || 0) * s.f;
-    } else if (e.light?.plan.length) surrounded(e, beside(e, decks));
+      for (const s of e.shares) if (s.room) { (s.room.covers ??= []).push({ e, area: (e.area || 0) * s.f }); if (e.kind === "piso" && !e.hidden) s.room.floorArea += (e.area || 0) * s.f; }
+    } else if (e.light?.plan.length && e.kind !== "meson") surrounded(e, beside(e, decks));
     else if (e.box && e.kind !== "estructura") { const r = inside3(e, decks); if (r) e.shares = [{ room: r, f: 1 }]; }
   }
 
@@ -179,7 +197,7 @@ async function locate(elements, spaces, extra = [], edits = {}, progress = async
   for (const e of elements) {
     if (e.kind === "puerta") e.around?.forEach(r => r.doors.add(e));
     if (e.kind === "baranda") e.around?.forEach(r => { r.rail = true; });
-    if (/^(mobiliario|aparato)$/.test(e.kind)) e.shares.forEach(s => (s.room.contents ??= []).push(e));
+    if (/^(mobiliario|aparato|meson)$/.test(e.kind)) e.shares.forEach(s => (s.room.contents ??= []).push(e));
     if (e.kind === "estructura" && /^IFC(STAIR|RAMP)/.test(e.cls) && e.box && decks.length) { const r = inside3(e, decks); if (r) r.stair = true; }
   }
   nameRooms(rooms, edits);
@@ -187,7 +205,7 @@ async function locate(elements, spaces, extra = [], edits = {}, progress = async
 
   for (const e of elements) {
     if (e.around?.length) {
-      const last = r => r.common || r.use === DUCT || r.use === BALCONY ? 1 : 0, best = [...e.around].sort((a, b) => last(a) - last(b) || (/^(baranda|fachada|perfil)$/.test(e.kind) ? 0 : a.area - b.area))[0];
+      const last = r => r.common || r.use === DUCT || r.use === BALCONY ? 1 : 0, best = [...e.around].sort((a, b) => last(a) - last(b) || (/^(baranda|cerramiento|fachada|perfil)$/.test(e.kind) ? 0 : a.area - b.area))[0];
       e.shares = [{ room: best, f: 1 }];
     }
     // Sin espacios con forma, vale lo que diga la propiedad del elemento.
@@ -216,7 +234,9 @@ function nameRooms(rooms, edits) {
     const inside = (r.contents || []).map(labelOf), use = USES.filter(([, re]) => inside.some(t => re.test(t))).map(u => u[0]);
     r.uses = use; r.source = r.space ? "Modelo" : "Deducido";
     const given = r.space && [r.space.long, r.space.number].find(s => s && !/^[\d.\-]+$/.test(s));
-    r.use = given ? cleanName(given) : use.length ? use.map((u, i) => i ? u.toLowerCase() : u).join(" y ") : !r.space && r.rail && !r.stair ? BALCONY : !r.space && !r.doors.size && r.area < 6 && !r.stair ? DUCT : r.stair ? "Escaleras" : "";
+    // El piso y el cielo también dicen qué es: «impermeabilización duchas», «cielo balcones».
+    const tells = re => (r.covers || []).reduce((t, c) => t + (re.test(words(`${c.e.type} ${c.e.material}`)) ? c.area : 0), 0) >= 0.5 * r.area, closet = inside.some(t => /CLOSET|VESTIER/.test(t));
+    r.use = given ? cleanName(given) : use.length ? use.map((u, i) => i ? u.toLowerCase() : u).join(" y ") : r.stair ? "Escaleras" : tells(/DUCHA|SHOWER/) ? "Ducha" : tells(/CUBIERTA|\bCB\b/) ? "Cubierta" : tells(/BALCON|TERRAZA/) || r.rail || r.open ? BALCONY : closet ? r.area < 6 ? "Vestier" : "Alcoba" : !r.space && !r.doors.size && r.area < 6 ? DUCT : "";
     r.name = edits.rooms?.[r.key]?.name || r.use || `Espacio de ${r.area.toFixed(1).replace(".", ",")} m²`;
   }
 }
@@ -236,14 +256,27 @@ function nameUnits(rooms, elements, edits, notes) {
   const entries = new Map();
   for (const d of doors) if (entry(d)) for (const r of d.around) entries.set(r, (entries.get(r) || 0) + 1);
   for (const [r, n] of entries) if (n >= 2 && !r.unit && !r.uses.includes("Alcoba") && !r.uses.includes("Cocina") && !r.uses.includes("Baño")) r.common = true;
+  // Un mismo piso o cielo que pasa por varios espacios, o un grupo de Revit, los reúne en un apartamento si entre todos hay una sola cocina.
+  const cooks = r => r.uses.includes("Cocina") || /COCINA/.test(plain(r.name)), links = [];
+  const link = (own, type) => { const list = [...own].filter(r => !r.common && r.use !== DUCT); if (list.filter(cooks).length === 1) { links.push(list); if (type) for (const r of list) r.groupType ??= type; return true; } };
+  const inGroup = new Map();
+  for (const e of elements) if (e.groups?.length && /^(piso|cielo|mobiliario|aparato|meson|recubrimiento)$/.test(e.kind)) for (const g of e.groups) for (const { room: r, f } of e.shares) if (r?.kinds && f >= 0.5) { if (!inGroup.has(g)) inGroup.set(g, new Map()); inGroup.get(g).set(r, (inGroup.get(g).get(r) || 0) + 1); }
+  // De los grupos anidados manda el mayor que aún tiene una sola cocina. Un espacio es del grupo que más elementos le pone.
+  const best = new Map(); for (const [g, own] of inGroup) if ([...own.keys()].filter(cooks).length === 1) for (const [r, n] of own) if (!(best.get(r)?.n > n) && !(best.get(r)?.n === n && best.get(r).size >= own.size)) best.set(r, { g, n, size: own.size });
+  for (const [g, own] of Map.groupBy([...best], ([, b]) => b.g)) link(own.map(([r]) => r), g.name);
+  for (const e of elements) if (/^(piso|cielo)$/.test(e.kind) && e.shares.length > 1) link(e.shares.filter(s => s.room?.kinds && !s.room.told && (e.area || 0) * s.f >= Math.max(0.5, 0.3 * s.room.area)).map(s => s.room));
+  // Una circulación con puertas hacia varios de esos apartamentos es zona común.
+  const kitchenOf = new Map(); for (const own of links) { const k = own.find(cooks); for (const r of own) kitchenOf.set(r, k); }
+  for (const r of rooms) if (!kitchenOf.has(r) && !r.unit && !r.uses.length) { const near = new Set([...r.doors].flatMap(d => d.around).map(x => kitchenOf.get(x)).filter(Boolean)); if (near.size > 1) r.common = true; }
   let parent; const top = r => { while (parent.get(r) !== r) r = parent.get(r); return r; };
   const join = () => {
     parent = new Map(rooms.map(r => [r, r]));
+    for (const own of links) { const list = own.filter(r => !r.common); for (const r of list) parent.set(top(r), top(list[0])); }
     for (const d of doors) if (!entry(d)) for (const [a, b] of d.around.flatMap((a, i) => d.around.slice(i + 1).map(b => [a, b]))) if (!a.common && !b.common && !(a.told && b.told) && a.use !== DUCT && b.use !== DUCT) parent.set(top(a), top(b));
     return Map.groupBy(rooms.filter(r => !r.common && r.use !== DUCT), top);
   };
   // Varias cocinas unidas por puertas son varios apartamentos: el hall es el espacio que, al quitarlo, las separa.
-  const kitchens = own => own.filter(r => r.uses.includes("Cocina") || /COCINA/.test(plain(r.name))).length;
+  const kitchens = own => own.filter(cooks).length;
   for (const own of [...join().values()].filter(own => kitchens(own) > 1)) for (const r of own.filter(r => !r.told && !r.uses.length && r.doors.size > 1).sort((a, b) => b.doors.size - a.doors.size)) {
     if (kitchens(join().get(top(own.find(x => kitchens([x])))) || []) < 2) break;
     r.common = true;
@@ -255,7 +288,7 @@ function nameUnits(rooms, elements, edits, notes) {
   const alone = r => !r.told && !r.common && r.use !== DUCT && !doors.some(d => d.around.includes(r));
   for (const w of elements) if (/^(ventana|fachada)$/.test(w.kind) && w.around?.length === 2) { const [a, b] = w.around; if (alone(a) !== alone(b) && !a.common && !b.common && a.use !== DUCT && b.use !== DUCT) {
     parent.set(top(a), top(b));
-    const out = alone(a) ? a : b; if (!out.space && !out.use) { out.use = BALCONY; if (/^Espacio de /.test(out.name)) out.name = BALCONY; }
+    const out = alone(a) ? a : b; if (!out.space && !out.use) { out.use = /CABINA|DUCHA/.test(labelOf(w)) ? "Ducha" : BALCONY; if (/^Espacio de /.test(out.name)) out.name = out.use; }
   } }
 
   const groups = [...Map.groupBy(rooms.filter(r => !r.common && r.use !== DUCT), top).values()], order = new Map();
@@ -276,7 +309,7 @@ function nameUnits(rooms, elements, edits, notes) {
     r.unit ??= r.use === DUCT ? DUCT : NO_UNIT;
   }
   for (const [name, own] of Map.groupBy(rooms.filter(r => r.unit && !r.common && r.guessed), r => r.unit)) if (kitchens(own) > 1) notes.push(`${name} reúne ${kitchens(own)} cocinas: probablemente son varios apartamentos. Sepáralos en la tabla de espacios.`);
-  const units = [...Map.groupBy(rooms, r => r.unit)].map(([name, own]) => ({ name, rooms: own, area: own.reduce((t, r) => t + r.area, 0), common: [COMMON, DUCT, NO_UNIT].includes(name), type: own.find(r => r.type)?.type, guessed: own.some(r => r.guessed), floor: own[0].floor }));
+  const units = [...Map.groupBy(rooms, r => r.unit)].map(([name, own]) => ({ name, rooms: own, area: own.reduce((t, r) => t + r.area, 0), common: [COMMON, DUCT, NO_UNIT].includes(name), type: own.find(r => r.type)?.type || own.find(r => r.groupType && !r.common)?.groupType, guessed: own.some(r => r.guessed), floor: own[0].floor }));
   // Mismo tipo: los mismos usos y los mismos espacios interiores, con hasta 4 % o 25 dm² de diferencia. El balcón y el espejo no cambian el tipo.
   const sign = u => ["Baño", "Cocina", "Alcoba"].map(k => u.rooms.filter(r => r.uses.includes(k) || plain(r.name).startsWith(plain(k))).length).join(), found = [];
   for (const u of units.filter(u => !u.common && !u.type).map(u => [u, u.rooms.filter(r => r.use !== BALCONY).map(r => r.area).sort((a, b) => b - a)]).map(([u, inner]) => Object.assign(u, { inner, indoor: inner.reduce((t, a) => t + a, 0) })).sort((a, b) => b.indoor - a.indoor)) {
