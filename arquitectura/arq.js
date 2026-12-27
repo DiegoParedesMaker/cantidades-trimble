@@ -153,22 +153,30 @@ function verify(e, unit, declared, shape, slack, share) {
 }
 
 // raw: lo que entrega el visor. ifc: { mesh, light, layers, names, size, openings, parent } leído del archivo, si se pudo.
-function measureArq(raw, ifc = {}, overrides = {}, limits = LIMITS) {
+// materials: «tipo|material actual» → el que asignó la persona. Sin material actual, la clave termina en «|».
+function assign(typeKey, ifc, property, materials) {
+  const get = name => materials[`${typeKey}|${blank(name) ? "" : cleanName(name)}`], layers = ifc.layers || [], names = layers.length ? [] : [...(ifc.names || []), property].filter(n => !blank(n));
+  const has = layers.some(l => get(l.name)) || names.some(get) || (!layers.length && !names.length && get(""));
+  if (!has) return { layers, names: [...(ifc.names || []), property], assigned: false };
+  return { layers: layers.map(l => ({ ...l, name: get(l.name) || l.name })), names: names.length ? names.map(n => get(n) || n) : [get("")], assigned: true };
+}
+function measureArq(raw, ifc = {}, overrides = {}, limits = LIMITS, materials = {}) {
   const type = typeName(raw.product), cls = plain(raw.cls) || "SIN CLASE", typeKey = `${cls}|${type}`, { mesh, light } = ifc;
   const label = `${raw.product?.name || ""} ${/^IFC/i.test(raw.product?.objectType || "") ? "" : raw.product?.objectType || ""}`;
   const b = mesh || light, box = b ? { min: b.min, max: b.max } : raw.box && { min: ["x", "y", "z"].map(k => raw.box.min[k]), max: ["x", "y", "z"].map(k => raw.box.max[k]) };
   const solid = mesh && !mesh.open && mesh.volume > 1e-6 ? mesh.volume : undefined, wallish = /^IFC(WALL|CURTAIN)/.test(cls);
   const calculated = find(raw.properties, "volume", { calculated: true })?.value, declaredVolume = known(raw.properties, "volume");
-  const layers = (ifc.layers || []).filter(l => l.t > 0), membranes = (ifc.layers || []).filter(l => !(l.t > 0) && !blank(l.name)), layered = layers.reduce((t, l) => t + l.t, 0);
+  const property = find(raw.properties, "material", { text: true })?.value, fixed = assign(typeKey, ifc, property, materials);
+  const layers = fixed.layers.filter(l => l.t > 0), membranes = fixed.layers.filter(l => !(l.t > 0) && !blank(l.name)), layered = layers.reduce((t, l) => t + l.t, 0);
   const side = mesh && faceArea(mesh, wallish ? "muro" : "losa"), measured = solid && side > 0 ? solid / side : undefined;
   const nominal = [[layered, "Capas del modelo"], [known(raw.properties, "thick"), "Propiedad del modelo"], [namedThickness(`${type} ${raw.product?.name || ""}`), "Nombre del tipo"]].find(t => t[0] > 0);
   const [thickness, thicknessSource] = nominal || (measured ? [measured, "Forma 3D"] : [undefined, ""]);
   const kind = AK[overrides[typeKey]] ? overrides[typeKey] : classifyArq(cls, label, thickness, { parent: ifc.parent, limits });
   const k = AK[kind], e = { ...raw, properties: undefined, box, cls, type, typeKey, kind, name: raw.product?.name || type, mesh, light, parent: ifc.parent, layers, membranes };
 
-  const property = find(raw.properties, "material", { text: true })?.value;
+  e.assigned = fixed.assigned; e.found = ifc.layers?.length ? ifc.layers.map(l => l.name) : [...(ifc.names || []), property].filter(n => !blank(n));   // lo que trae el modelo
   e.checks = {};
-  const names = [...new Set((layers.length ? layers.map(l => l.name) : [...(ifc.names || []), property]).filter(n => !blank(n)).map(cleanName))];
+  const names = [...new Set((layers.length ? layers.map(l => l.name) : fixed.names).filter(n => !blank(n)).map(cleanName))];
   e.material = names.join(" + ") || NO_MATERIAL;
   e.code = said(raw.properties, "code"); e.place = said(raw.properties, "place"); e.unitSaid = said(raw.properties, "unitOf"); e.unitTypeSaid = said(raw.properties, "unitType");
 

@@ -66,6 +66,15 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
   <div class="scroll"><table class="matrix" id="matrix"></table></div>
   <button class="b" id="mcopy">Copiar esta tabla</button>
 
+  <h2>Asignar materiales</h2>
+  <p>Escribe qué material es cada tipo y se aplica a todos sus elementos. Las tablas y el presupuesto cambian de una vez. Queda marcado como «Asignado por ti» y se recuerda en este navegador para este proyecto.</p>
+  <label><input type="checkbox" id="mall"> Mostrar también los que ya tienen material, para corregir alguno</label>
+  <p id="mnote" role="status"></p>
+  <div class="scroll"><table class="left budget"><thead><tr><th scope="col">Tipo</th><th scope="col" class="n">Elementos</th><th scope="col">Material en el modelo</th><th scope="col">Material correcto</th></tr></thead><tbody id="mrows"></tbody></table></div>
+  <datalist id="mlist"></datalist>
+  <button class="b main" id="mfix">Descargar IFC corregido</button><button class="b" id="mtell">Copiar lista para el modelador</button>
+  <p>El IFC corregido es una copia: el original y Trimble no cambian. Si después exportan otra vez desde Revit, vuelve a descargarlo aquí o pide la corrección en Revit con la lista.</p>
+
   <h2>Llenar el presupuesto</h2>
   <p>Elige tu Excel de presupuesto. El panel propone qué cantidad va en cada actividad y descarga una copia llena; tu archivo no se modifica ni se envía a ningún lado.</p>
   <p><label>Excel del presupuesto (.xlsx) <input type="file" id="budget" accept=".xlsx"></label></p>
@@ -125,15 +134,16 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
 <!-- Lectura de propiedades y geometría compartida con el panel de estructura -->
 <script src="../calculo.js?v=19"></script>
 <script src="../geometria.js?v=19"></script>
-<script src="arq.js?v=4"></script>
-<script src="lector.js?v=4"></script>
-<script src="espacios.js?v=4"></script>
-<script src="partidas.js?v=4"></script>
-<script src="presupuesto.js?v=4"></script>
+<script src="arq.js?v=5"></script>
+<script src="lector.js?v=5"></script>
+<script src="espacios.js?v=5"></script>
+<script src="partidas.js?v=5"></script>
+<script src="presupuesto.js?v=5"></script>
+<script src="corregir.js?v=5"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "4";
+const VERSION = "5";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -146,7 +156,8 @@ let ws, project, raws = [], elements = [], portions = [], place = { rooms: [], u
 let selected = new Map(), open = new Set(), skipped = {}, turn = 0, origin = "";
 const load = (id, empty) => { try { return JSON.parse(localStorage.getItem(id)) || empty; } catch { return empty; } }, save = (id, value) => { try { localStorage.setItem(id, JSON.stringify(value)); } catch { /* dura la sesión */ } };
 const STORE = "arquitectura.tipos", editStore = () => `arquitectura.espacios.${project?.id || ""}`;
-let overrides = load(STORE, {}), edits = { rooms: {}, units: {} };
+let overrides = load(STORE, {}), edits = { rooms: {}, units: {} }, materials = {}, chosenFiles = new Map();
+const materialStore = () => `arquitectura.materiales.${project?.id || ""}`;
 const limits = () => ({ thin: Number($("thin").value) / 100 || LIMITS.thin, thick: Number($("thick").value) / 100 || LIMITS.thick });
 
 // GitHub Pages deja la página 10 minutos en caché: si hay una versión nueva, se recarga con otra dirección.
@@ -302,7 +313,7 @@ async function compute() {
   const whole = info.size > 0, plates = raws.some(r => plain(r.cls).startsWith("IFCPLATE"));
   // Los conjuntos se cuentan por sus piezas. Sin el IFC, solo se sabe por la clase.
   const single = raws.filter(r => whole ? !info.get(r.key)?.container : !(plain(r.cls) === "IFCCURTAINWALL" && plates) && plain(r.cls) !== "IFCELEMENTASSEMBLY");
-  elements = single.map(r => measureArq(r, info.get(r.key), overrides, limits()));
+  elements = single.map(r => measureArq(r, info.get(r.key), overrides, limits(), materials));
   const levels = levelsOf(elements).filter(l => l.walls);
   for (const e of elements) if (e.floor === NO_FLOOR && e.box && levels.length) { e.floor = (levels.findLast(l => l.z <= e.box.min[2] + 0.5) || levels[0]).floor; e.inferred = true; }
   await relocate();
@@ -433,7 +444,7 @@ function render(focus) {
   renderFilters(); renderRows();
   const list = current(), card = (title, kinds, field) => { const own = list.filter(p => kinds.includes(p.e.kind)); return own.length && el("div", {}, title, el("b", {}, field === "count" ? `${new Set(own.map(p => p.e)).size} und` : !own.some(p => p.e[field] > 0) ? "sin dato" : `${fmt(own.reduce((t, p) => t + (p.e[field] || 0) * p.f, 0))} ${field === "length" ? "m" : "m²"}`)); };
   $("cards").replaceChildren(...[card("Mampostería", ["muro"], "area"), card("Recubrimientos", ["recubrimiento"], "area"), card("Pisos", ["piso"], "area"), card("Ventanería", ["ventana", "fachada"], "area"), card("Puertas", ["puerta"], "count"), card("Barandas", ["baranda"], "length"), card("Mesones", ["meson"], "length"), card("Mobiliario", ["mobiliario"], "count"), card("Por clasificar", ["otro"], "count")].filter(Boolean));
-  renderTypes(); renderSpaces(); renderMatrix(); if (!focus) renderBudget();
+  renderTypes(); renderSpaces(); renderMatrix(); if (!focus) { renderMaterials(); renderBudget(); }
   $("lrows").replaceChildren(...layersOf(list).map(l => el("tr", {}, el("td", {}, l.name), el("td", {}, AK[l.kind].name), el("td", { className: "n" }, cm(l.t)), el("td", { className: "n" }, fmt(l.area)), el("td", { className: "n" }, fmt(l.volume, 3)))));
   $("alerts").replaceChildren(...warnings().map(x => { const see = el("button", { type: "button" }, "Ver en el modelo"); see.onclick = () => guarded(() => choose(`alerta:${x.title}`, x.elements)); return el("div", { className: `alert ${x.level}` }, el("strong", {}, `${x.title}: ${x.count}. `), `${x.help} `, x.elements.length ? see : ""); }));
   if (focus) $(`f-${focus}`)?.focus();
@@ -468,6 +479,52 @@ function renderMatrix() {
     return el("tr", { className: r.level ? "sub" : "" }, first, ...fixed(r), ...r.values.map(cell), ...(m.cols.length ? [cell(r.total)] : []));
   };
   $("matrix").replaceChildren(el("thead", {}, el("tr", {}, ...headings(m, unit).map(c => el("th", { scope: "col" }, c)))), el("tbody", {}, ...m.rows.map(body), el("tr", { className: "sum" }, el("td", {}, "Total general"), ...fixed(m.sum), ...m.sum.values.map(cell), ...(m.cols.length ? [cell(m.sum.total)] : []))));
+}
+
+// ---- Materiales ----
+// Una fila por tipo y material que trae el modelo; «» es que no trae ninguno.
+function materialRows() {
+  const rows = new Map();
+  for (const e of shownNow().filter(e => !AK[e.kind].out || e.kind === "otro")) for (const name of new Set(e.found.length ? e.found.map(n => blank(n) ? "" : cleanName(n)) : [""])) {
+    const id = `${e.typeKey}|${name}`, r = rows.get(id) || { id, type: bare(e.type), name, kind: e.kind, own: [], to: materials[id] }; r.own.push(e); rows.set(id, r);
+  }
+  return [...rows.values()].sort((a, b) => !!a.name - !!b.name || KIND_ORDER.indexOf(AK[a.kind].name) - KIND_ORDER.indexOf(AK[b.kind].name) || a.type.localeCompare(b.type, "es", { numeric: true }));
+}
+function renderMaterials() {
+  const rows = materialRows(), lacking = rows.filter(r => !r.name), pending = lacking.filter(r => !r.to), given = rows.filter(r => r.to), count = l => new Set(l.flatMap(r => r.own)).size;
+  $("mnote").textContent = `${pending.length ? `Faltan ${pending.length} tipos por asignar, ${count(pending)} elementos.` : "Todos los tipos tienen material."}${given.length ? ` Asignaste ${given.length}, que cubren ${count(given)} elementos.` : ""}`;
+  $("mfix").disabled = $("mtell").disabled = !given.length;
+  $("mlist").replaceChildren(...[...new Set([...rows.map(r => r.name), ...Object.values(materials)].filter(Boolean))].sort((a, b) => a.localeCompare(b, "es")).map(value => el("option", { value })));
+  $("mrows").replaceChildren(...rows.filter(r => !r.name || r.to || $("mall").checked).map(r => {
+    const pick = el("button", { type: "button", title: "Ver en el modelo" }, r.type), i = el("input", { type: "text", value: r.to || "", maxLength: 120, placeholder: r.name ? "Dejar como está" : "Escribe el material" });
+    pick.onclick = () => guarded(() => choose(`material:${r.id}`, r.own)); i.setAttribute("list", "mlist"); i.setAttribute("aria-label", `Material correcto de ${r.type}${r.name ? `, hoy ${r.name}` : ""}`);
+    i.onchange = () => guarded(async () => {
+      const to = cleanName(i.value);
+      if (to && to !== r.name) materials[r.id] = to; else delete materials[r.id];
+      save(materialStore(), materials); await compute();
+      say(materials[r.id] ? `«${r.type}» quedó con ${to} en ${r.own.length} elementos.` : `«${r.type}» quedó como viene en el modelo.`);
+    });
+    return el("tr", {}, el("td", {}, el("div", { className: "name" }, pick), AK[r.kind].name), el("td", { className: "n" }, fmt(r.own.length, 0)), el("td", {}, r.name || NO_MATERIAL), el("td", {}, i, r.to ? el("div", {}, el("span", { className: "tag good" }, "Asignado por ti")) : ""));
+  }));
+}
+async function downloadCorrected() {
+  const rows = materialRows().filter(r => r.to), byModel = new Map();
+  if (!rows.length) throw new Error("Asigna primero al menos un material.");
+  // Con la forma leída se conoce el número del elemento en el archivo; si no, se busca por su GUID. Van todos los del tipo, también los ocultos en el visor.
+  const whole = Map.groupBy(elements, e => e.typeKey);
+  for (const r of rows) for (const e of whole.get(r.own[0].typeKey).filter(e => r.name ? e.found.some(n => cleanName(n) === r.name) : !e.found.length || e.found.some(blank))) { const own = byModel.get(e.model) || new Map(), id = info.get(e.key)?.line ?? longGuid(e.ifcId || ""), swap = own.get(id) || new Map(); swap.set(r.name, r.to); own.set(id, swap); byModel.set(e.model, own); }
+  const notes = [];
+  for (const [name, targets] of byModel) {
+    say(`Preparando la copia de ${name}…`);
+    const model = [...$("models").querySelectorAll("select")].map(s => s.model).find(m => m.name === name), local = chosenFiles.get(stem(name)), bytes = local ? new Uint8Array(await local.arrayBuffer()) : await fromViewer(model) || await downloadIfc(model);
+    if (!isIfc(bytes)) throw new Error(`${name} no es un IFC sin comprimir`);
+    await pause($("geo").textContent);
+    const { parts, changed, missed } = correctIfc(bytes, targets);
+    if (!changed) throw new Error(`no se encontraron en ${name} los elementos por corregir`);
+    download(new Blob(parts, { type: "application/x-step" }), `${name.replace(/\.ifc$/i, "")} - materiales asignados.ifc`);
+    notes.push(`${name}: ${changed} elementos corregidos${missed ? ` y ${missed} que no se pudieron corregir` : ""}`);
+  }
+  say(`Copia lista. ${notes.join(". ")}.`);
 }
 
 // ---- Presupuesto ----
@@ -571,12 +628,12 @@ async function buildExcel() {
   const roomSheet = sheet("Espacios", [["Piso", 18], ["Apartamento", 24], ["Tipo", 20], ["Espacio", 26], ["Área m²", 11, N], ["Piso modelado m²", 14, N], ["Muros hacia el espacio m²", 16, N], ["Origen", 12]]);
   const carpentry = sheet("Puertas y ventanas", [["Elemento", 14], ["Tipo", 44], ["Material", 34], ["Ancho m", 10, N], ["Alto m", 10, N], ["Piso", 18], ["Und", 8, "#,##0"], ["Área m²", 11, N]]);
   const layerSheet = sheet("Materiales por capa", [["Material", 40], ["Elemento", 28], ["Espesor m", 11, "0.000"], ["Área m²", 13, N], ["Volumen m³", 13, "#,##0.000"]]);
-  const detail = sheet("Detalle", [["Grupo", 26], ["Elemento", 26], ["Material", 36], ["Espesor", 12], ["Piso", 18], ["Tipo de apartamento", 20], ["Apartamento", 22], ["Espacio", 24], ["Tipo", 40], ["Nombre", 40], ["Und", 7, "#,##0"], ["Parte del elemento", 11, "0.0%"], ["Longitud m", 12, N], ["Área m²", 12, N], ["Volumen m³", 12, "#,##0.000"], ["Ancho m", 10, N], ["Alto m", 10, N], ["Vanos del muro m²", 12, N], ["Falta", 26], ["Código", 16], ["De dónde sale el espesor", 22], ["Clase IFC", 22], ["Modelo", 30], ["GUID", 26]]);
+  const detail = sheet("Detalle", [["Grupo", 26], ["Elemento", 26], ["Material", 36], ["Espesor", 12], ["Piso", 18], ["Tipo de apartamento", 20], ["Apartamento", 22], ["Espacio", 24], ["Tipo", 40], ["Nombre", 40], ["Und", 7, "#,##0"], ["Parte del elemento", 11, "0.0%"], ["Longitud m", 12, N], ["Área m²", 12, N], ["Volumen m³", 12, "#,##0.000"], ["Ancho m", 10, N], ["Alto m", 10, N], ["Vanos del muro m²", 12, N], ["Falta", 26], ["Código", 16], ["De dónde sale el espesor", 22], ["Clase IFC", 22], ["Modelo", 30], ["GUID", 26], ["Origen del material", 18]]);
   const seen = new Set();
   for (const p of split(list, "kind").flatMap(([, own]) => split(own, "floor").flatMap(([, l]) => l))) {
     const { e, f } = p, first = !seen.has(e); seen.add(e);
     const part = v => v === undefined ? null : v * f;
-    detail.addRow([BY.group(p), BY.kind(p), e.material, e.thicknessName, e.floor, p.unitType, p.unit, p.room, e.type, e.name, first ? 1 : 0, f, part(e.length), part(e.area), part(e.volume), e.width, e.height, first ? e.openings || null : null, missing(e).join(", "), e.code, e.thicknessSource, e.cls, e.model, e.ifcId]);
+    detail.addRow([BY.group(p), BY.kind(p), e.material, e.thicknessName, e.floor, p.unitType, p.unit, p.room, e.type, e.name, first ? 1 : 0, f, part(e.length), part(e.area), part(e.volume), e.width, e.height, first ? e.openings || null : null, missing(e).join(", "), e.code, e.thicknessSource, e.cls, e.model, e.ifcId, e.assigned ? "Asignado por ti" : e.material === NO_MATERIAL ? "Falta" : "Modelo"]);
   }
   detail.autoFilter = { from: "A1", to: "X1" };
 
@@ -616,6 +673,8 @@ async function buildExcel() {
       const n = s.rowCount; s.addRow([`Total ${UNITS[u].toLowerCase()}`, "", "", ...[...levels, ""].map((_, i) => { const c = s.getColumn(i + 4).letter; return { formula: `SUM(${c}${start}:${c}${n})`, result: s.getRows(start, n - start + 1).reduce((t, x) => t + (x.getCell(i + 4).value?.result || 0), 0) }; })]).eachCell({ includeEmpty: true }, c => { c.font = bold; c.fill = fill("FFE8F1F8"); });
     }
   }
+  const given = materialRows().filter(r => r.to);
+  if (given.length) { const s = sheet("Materiales asignados", [["Elemento", 28], ["Tipo", 48], ["Material en el modelo", 40], ["Material asignado", 40], ["Elementos", 11, "#,##0"]]); for (const r of given) s.addRow([AK[r.kind].name, r.type, r.name || NO_MATERIAL, r.to, r.own.length]); }
   const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
   for (const x of warnings()) { if (!x.elements.length) warn.addRow([x.level, x.title, x.help]); for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, e.ifcId]); }
   const filters = Object.entries({ ...FILTERS, state: "Información", text: "Buscar" }).filter(([k]) => chosen[k]).map(([k, t]) => `${t}: ${k === "state" ? STATES[chosen[k]] : chosen[k]}`);
@@ -640,7 +699,7 @@ $("reveal").onclick = () => guarded(reveal);
 for (const id of ["thin", "thick"]) $(id).onchange = () => { save("arquitectura.limites", { thin: $("thin").value, thick: $("thick").value }); if (raws.length) guarded(compute); };
 $("file").onchange = ev => guarded(async () => {
   const files = [...ev.target.files], names = [];
-  for (const f of files) { const pick = [...$("models").querySelectorAll("select")].find(s => stem(s.model.name) === stem(f.name)); await addFile({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), close: pick?.value === "close" }); names.push(f.name); }
+  for (const f of files) { const pick = [...$("models").querySelectorAll("select")].find(s => stem(s.model.name) === stem(f.name)); await addFile({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), close: pick?.value === "close" }); chosenFiles.set(stem(f.name), f); names.push(f.name); }
   ev.target.value = "";
   if (names.length) { await compute(); $("pick").hidden = true; say(`Calculado con ${names.join(", ")}.`); }
 });
@@ -652,6 +711,9 @@ $("copy").onclick = () => guarded(() => copyText([["Elemento", "Material", "Espe
 for (const id of ["munit", "mcol"]) $(id).onchange = renderMatrix;
 $("mcopy").onclick = () => guarded(() => { const n = v => v ? v.toFixed(3).replace(".", ",") : ""; return copyText([...$("matrix").rows].length ? (() => { const unit = $("munit").value, m = matrixOf(linesOf(current()).filter(l => l.clase === tab), unit, $("mcol").value); return [headings(m, unit), ...[...m.rows, m.sum].map(r => [r.level ? `   ${r.name}` : r.name, n(r.area), n(r.run), r.count, r.check.text, ...(m.cols.length ? [...r.values.map(n), n(r.total)] : [])])].map(r => r.join("\t")).join("\n"); })() : "", "Tabla copiada. Pégala en Excel."); });
 $("budget").onchange = ev => guarded(async () => { const f = ev.target.files[0]; if (!f) return; say("Leyendo el presupuesto…"); budget = { ...await openBudget(new Uint8Array(await f.arrayBuffer())), name: f.name }; ticks = new Map(); renderBudget(); say("Revisa las propuestas del presupuesto y descarga la copia."); });
+$("mall").onchange = renderMaterials;
+$("mfix").onclick = () => guarded(async () => { $("mfix").disabled = true; try { await downloadCorrected(); } finally { $("mfix").disabled = false; } });
+$("mtell").onclick = () => guarded(() => copyText([["Elemento", "Tipo", "Material en el modelo", "Material correcto", "Elementos"], ...materialRows().filter(r => r.to).map(r => [AK[r.kind].name, r.type, r.name || NO_MATERIAL, r.to, r.own.length])].map(r => r.join("\t")).join("\n"), "Lista copiada. Pégala en un correo o en Excel."));
 $("bonly").onchange = renderBudget;
 $("bfill").onclick = () => guarded(downloadBudget);
 $("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
@@ -674,6 +736,7 @@ guarded(async () => {
   }, 30000);
   project = await attempt(() => ws.project.getProject());
   edits = { rooms: {}, units: {}, ...load(editStore(), {}) };
+  materials = load(materialStore(), {});
   const old = load("arquitectura.limites", {}); for (const id of ["thin", "thick"]) if (old[id]) $(id).value = old[id];
   await listModels();
 });

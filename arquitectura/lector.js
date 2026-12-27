@@ -78,6 +78,8 @@ function readArq(api, bytes, wanted, classOf, codes) {
     for (const rel of lines(codes.IFCRELDEFINESBYTYPE)) { const own = materials.get(rel.RelatingType?.value); if (own) for (const o of rel.RelatedObjects || []) if (!materials.has(o.value)) materials.set(o.value, own); }
     for (const [n, own] of materials) { const key = keyAt(n); if (key) Object.assign(at(key), own); }
 
+    for (const [n, key] of keyOf) if (key) at(key).line = n;   // para poder corregir el archivo
+
     const sizeAt = n => { const l = line(n), w = Number(val(l.OverallWidth)) * unit, h = Number(val(l.OverallHeight)) * unit; return w > 0 && h > 0 ? { w, h } : undefined; };
     for (const code of [codes.IFCDOOR, codes.IFCDOORSTANDARDCASE, codes.IFCWINDOW, codes.IFCWINDOWSTANDARDCASE]) for (const l of lines(code)) { const key = keyAt(l.expressID); if (key) at(key).size = sizeAt(l.expressID); }
     const host = new Map(lines(codes.IFCRELVOIDSELEMENT).map(r => [r.RelatedOpeningElement?.value, r.RelatingBuildingElement?.value]));
