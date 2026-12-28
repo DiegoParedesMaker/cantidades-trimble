@@ -101,7 +101,8 @@ def textos(pagina):
             a = act[-1]
             s = max(a['size'], c['size']) if c['upright'] else a['x1'] - a['x0']
             if c['upright']:
-                junto = abs(c['top'] - a['top']) < s * .3 and -s * .3 < c['x0'] - a['x1'] < s * .9
+                hueco = a['x0'] - c['x1'] if c['matrix'][0] < 0 else c['x0'] - a['x1']      # texto de cabeza: avanza hacia la izquierda
+                junto = abs(c['top'] - a['top']) < s * .3 and -s * .3 < hueco < s * .9
             else:
                 hueco = a['top'] - c['bottom'] if c['matrix'][1] >= 0 else c['top'] - a['bottom']      # sube o baja
                 junto = abs(c['x0'] - a['x0']) < s * .3 and -s * .3 < hueco < s * .9

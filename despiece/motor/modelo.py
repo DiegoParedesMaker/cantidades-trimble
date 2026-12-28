@@ -2,7 +2,10 @@
 import math
 import re
 import unicodedata
+from collections import Counter
 
+import dwg
+import ifc
 import losas_base
 from lector import NUM, abrir
 
@@ -178,4 +181,39 @@ def muros(vs, muros_ifc, al):
         if bajas:
             f = bajas[0]
             al.append(('Modelo', n, 'MEDIA', 'Modelo', f'Las filas horizontales no corresponden a la altura del modelo en {", ".join(nombre_piso(f["piso"]) for f in bajas)}: el plano dibuja {f["filas"][0]} cada {f["filas"][1]:.2f} m y en {f["alto"]:.2f} m caben {f["alto"] / f["filas"][1]:.0f}. Se usan las del plano.'))
+    return filas
+
+
+def vigas(vs, M, al):
+    """Vigas de un DWG contra las del modelo: metros entre apoyos por piso y sección. El modelo da volumen / sección; el despiece, lo que cubren los estribos."""
+    plano, mod = Counter(), Counter()
+    cuantas = Counter()
+    for v in vs:
+        for p in v['pisos'] if v.get('lector') == 'dwg' else ():
+            k = p, tuple(sorted(v['seccion']))
+            plano[k] += sum(c * s for c, _, s in v['zonas'])
+            cuantas[k] += 1
+    if not plano:
+        return []
+    esc = ifc._escala(M)
+    niveles = {e: M[r][5] for r in M.ids('IFCRELCONTAINEDINSPATIALSTRUCTURE') for e in M[r][4]}
+    ultimo, sin = max((p for p, _ in plano if p < dwg.TERRAZA), default=0), 0
+    for e in M.ids('IFCBEAM'):
+        m = re.search(r'(\d?[.,]\d+|\d{2,3})\s*[xX]\s*(\d?[.,]\d+|\d{2,3})', f'{M[e][2] or ""} {M[e][4] or ""}')
+        n = M[niveles[e]][2] if e in niveles else ''
+        k = re.search(r'-?\d+', n)
+        p = 0 if k and int(k[0]) < 1 or re.search('CIMENT|FUND|SOTANO|SÓTANO', n.upper()) else dwg.DOBLE if 'DOBLE' in n.upper() else dwg.CUBIERTA if 'CUBIERTA' in n.upper() else dwg.TERRAZA if 'TERRAZA' in n.upper() or k and int(k[0]) == ultimo + 1 else int(k[0]) if k else None
+        if not m or p is None:
+            sin += 1
+            continue
+        sec = tuple(sorted(dwg.medida(x) for x in m.groups()))
+        try:
+            mod[p, sec] += ifc.volumen(M, e)[0] * esc ** 3 / sec[0] / sec[1]
+        except ValueError:
+            sin += 1
+    if sin:
+        al.append(('Modelo', 'Vigas', 'MEDIA', 'Modelo', f'{sin} vigas del modelo no dicen su sección o su piso, o no se pueden medir: no entran en el contraste.'))
+    filas = [dict(piso=p, seccion=s, vigas=cuantas[p, s], plano=plano[p, s], modelo=mod[p, s], otra=abs(plano[p, s] - mod[p, s]) > max(1, .1 * mod[p, s])) for p, s in sorted(set(plano) | set(mod))]
+    if mal := [f'{dwg.nombra([f["piso"]])} {f["seccion"][0]:.2f}x{f["seccion"][1]:.2f} ({f["plano"]:.1f} m y {f["modelo"]:.1f} m)' for f in filas if f['otra']]:
+        al.append(('Modelo', 'Vigas', 'ALTA', 'Coherencia', f'{len(mal)} de {len(filas)} grupos de vigas miden distinto en el despiece y en el modelo: {"; ".join(mal)}.'))
     return filas

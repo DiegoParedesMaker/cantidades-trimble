@@ -1,4 +1,5 @@
 """Planos PDF -> memorias en Excel, alertas y cartilla .dli de DL-NET."""
+import json
 import re
 import traceback
 from collections import Counter, defaultdict
@@ -11,12 +12,14 @@ import cajas
 import cimentacion
 import columnas
 import dli
+import dwg
 import ifc
 import losas_base
 import mamposteria
 import modelo
 import muros
 import pantallas
+import pilotes
 import tenores
 import vigas as mv
 from lector import NUM, abrir, interpretar, notacion
@@ -107,7 +110,7 @@ def tipo_de_plano(ruta):
             return ['muros'], sum(bool(muros.VERTICAL.match(t['texto']) or muros.TRANSV.match(t['texto'])) for t in T), raros
         if pantallas.es_pantallas(T):
             return ['pantallas'], sum(bool(pantallas.ROTULO.search(t['texto'])) for t in T), raros
-        for nombre, m in (('cajas', cajas.es_cajas), ('zapatas', cajas.es_zapatas), ('columnas', columnas.es_columnas), ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf)):
+        for nombre, m in (('cajas', cajas.es_cajas), ('zapatas', cajas.es_zapatas), ('columnas', columnas.es_columnas), ('pilotes', pilotes.es_pilotes), ('cabezales', pilotes.es_cabezales), ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf)):
             if m(T):
                 return [nombre], sum(bool(re.search(r'\d\s*E?\s*#\d', t['texto'])) for t in T), raros
         capas = losas_base.capas(T)
@@ -126,7 +129,26 @@ def tipo_de_plano(ruta):
 
 
 LECTORES = {'cajas': cajas.leer_plano, 'zapatas': cajas.leer_zapatas, 'vigas': mv.leer_plano, 'muros': muros.leer_plano, 'pantallas': pantallas.leer_plano, 'columnas': columnas.leer_plano,
-            'pilas': cimentacion.leer_pilas, 'cimentacion': cimentacion.leer_vf}
+            'pilas': cimentacion.leer_pilas, 'cimentacion': cimentacion.leer_vf, 'dwg': dwg.leer_plano, 'pilotes': pilotes.leer_pilotes, 'cabezales': pilotes.leer_cabezales}
+
+
+def es_dwg(p):
+    return p['nombre'].lower().endswith('.dwg')
+
+
+def leer_dwg(p, h, nombre, vs, al):
+    if p.get('error'):
+        raise ValueError(p['error'])
+    T = dwg.abrir(p['ruta'])['textos']
+    leidos = sum(bool(notacion(t['texto'])) for t in T)
+    if not dwg.es_vigas(p['ruta']):
+        al.append((h, nombre, 'ALTA' if leidos else 'MEDIA', 'Alcance', f'DWG NO cuantificado: no se reconoció ningún despiece de vigas (nombre, sección y piso a la izquierda del alzado). Tiene {leidos} rótulos de refuerzo.'))
+        return [], leidos
+    nuevos = dwg.leer_plano(p['ruta'], h, al)
+    for v in nuevos:
+        v['veces'], v['lector'] = p['veces'] * v['son'], 'dwg'
+    vs += nuevos
+    return ['dwg'], leidos
 
 
 TRAZAS = []      # errores completos de la ultima corrida, para el diagnostico
@@ -134,13 +156,17 @@ TRAZAS = []      # errores completos de la ultima corrida, para el diagnostico
 
 def leer(planos, al, con_modelo=False):
     """planos: [{"nombre", "ruta", "veces"}] -> elementos, losas, estado de lectura por plano. Un plano malo no detiene los demas."""
-    vs, losas, estado, en_planta, vigas_planta, plantas, esps, piezas = [], [], [], Counter(), {}, [], [], []
+    vs, losas, estado, en_planta, vigas_planta, plantas, esps, piezas, caps = [], [], [], Counter(), {}, [], [], [], defaultdict(list)
     for p in planos:
-        nombre = re.sub(r'(?i)\.pdf$', '', p['nombre']).lstrip('=+-@ ')
+        nombre = re.sub(r'(?i)\.(pdf|dwg)$', '', p['nombre']).lstrip('=+-@ ')
         cod = re.findall(r'(?:^|[-_ ])(E-?\d+[A-Z]?)(?=[-_ ]|$)', nombre)
         h = cod[-1] if cod else nombre[:20]
         tipos, leidos, raros = [], 0, ()
         try:
+            if es_dwg(p):
+                tipos, leidos = leer_dwg(p, h, nombre, vs, al)
+                estado.append(dict(plano=h, nombre=nombre, tipo=', '.join(tipos), leidos=leidos, raros=0, veces=p['veces']))
+                continue
             with open(p['ruta'], 'rb') as f:
                 if b'/Encrypt' in f.read():
                     raise ValueError('el PDF esta protegido; exportarlo sin clave')
@@ -148,6 +174,8 @@ def leer(planos, al, con_modelo=False):
             for _, _, T in abrir(p['ruta']):
                 cols = columnas.localizadas(T)
                 en_planta += cols
+                for n, medidas in pilotes.en_planta(T).items():
+                    caps[n] += medidas
                 if cols and not tipos:
                     tipos, leidos = ['localizacion'], sum(cols.values())
                 ubica = cajas.zapatas_en_planta(T), cajas.columnas_en_planta(T), cajas.vigas_en_planta(T)
@@ -164,9 +192,12 @@ def leer(planos, al, con_modelo=False):
             elem = re.sub(r'\s+', ' ', nombre.split(h, 1)[-1]).strip(' -_') or nombre
             if not any(T for _, _, T in abrir(p['ruta'])):
                 al.append((h, nombre, 'ALTA', 'Lectura', 'El PDF no trae texto (parece escaneado o impreso como imagen). No se cuantifica.'))
+            elif not tipos and (not leidos and not raros or re.search(r'(?i)[ií]ndice|especificaciones|notas generales', nombre)):
+                tipos = ['informativo']
+                al.append((h, nombre, 'BAJA', 'Alcance', 'La hoja no trae despiece: es una planta, un índice o especificaciones. No suma acero.'))
             elif not tipos:
                 ej = '; '.join(sorted(raros)[:15])
-                al.append((h, nombre, 'ALTA', 'Alcance', 'Plano NO cuantificado: no se reconoció ningún despiece. El aplicativo lee zapatas, pilas, vigas de fundación, columnas, vigas aéreas, muros, refuerzo adicional y mallas de losas.'
+                al.append((h, nombre, 'ALTA', 'Alcance', 'Plano NO cuantificado: no se reconoció ningún despiece. El aplicativo lee zapatas, pilas, pilotes, cabezales, vigas de fundación, columnas, vigas aéreas, muros, refuerzo adicional y mallas de losas.'
                            + (f' Textos de refuerzo sin leer ({len(raros)}): {ej}' if raros else '')))
             if con_modelo:
                 esps += modelo.especificaciones(p['ruta'], h, elem, al)
@@ -181,7 +212,7 @@ def leer(planos, al, con_modelo=False):
                     for v in nuevos:
                         v['veces'], v['lector'] = p['veces'] * v.get('son', 1), tipo
                     vs += nuevos
-                elif tipo not in ('localizacion', 'planta'):
+                elif tipo not in ('localizacion', 'planta', 'informativo'):
                     barras = (losas_base.leer if tipo == 'malla' else leer_losa)(p['ruta'], h, elem, al)
                     losas.append(dict(hoja=h, elemento=elem, veces=p['veces'], barras=barras))
         except Exception as e:
@@ -193,6 +224,7 @@ def leer(planos, al, con_modelo=False):
         v['veces'], v['lector'] = v['son'], 'pantallas'
         vs.append(v)
     _cruzar(vs, en_planta, vigas_planta, al)
+    pilotes.cruzar(vs, caps, al)
     repetidos = [k for k, n in Counter(e['plano'] for e in estado).items() if n > 1]
     if repetidos and plantas:
         al.append(('-', ', '.join(repetidos), 'ALTA', 'Alcance', 'Hay planos distintos con el mismo número: parecen de varios edificios. No se cruzaron las plantas con los despieces; haz el despiece de un edificio a la vez.'))
@@ -229,24 +261,21 @@ def lineas(barras):
 
 def leer_modelo(rutas, al, sep=None):
     """-> (losas y muros del modelo estructural o None, mampostería del modelo arquitectónico o None). Un modelo malo no detiene los planos."""
-    est, arq, todos = None, None, []
+    todos = []
     for r in rutas:
         try:
             todos.append(ifc.Modelo.abrir(r))
         except Exception as e:
             TRAZAS.append(traceback.format_exc())
             al.append(('Modelo', '-', 'ALTA', 'Modelo', f'No se pudo leer un modelo IFC: {e}. No se usa.'))
-    for M in todos:
-        con_mamp = mamposteria.tiene(M)
-        if con_mamp and not arq:
-            arq = M
-        elif con_mamp:
-            al.append(('Modelo', '-', 'ALTA', 'Modelo', 'Se marcaron varios modelos con mampostería y solo se usó el primero; haz el despiece de un edificio a la vez.'))
-        if con_mamp and not M.ids('IFCBEAM'):
-            continue                                    # arquitectónico: sus losas son acabados
-        if est:
-            al.append(('Modelo', '-', 'ALTA', 'Modelo', 'Se marcaron varios modelos estructurales y solo se usó el primero; haz el despiece de un edificio a la vez.'))
-        est = est or M
+    con_mamp = [M for M in todos if mamposteria.tiene(M)]
+    arq = con_mamp[0] if con_mamp else None
+    # el arquitectónico puede traer vigas y placas propias: solo hace de estructural si no hay otro
+    ests = [M for M in todos if M not in con_mamp] or [M for M in con_mamp if M.ids('IFCBEAM')]
+    est = ests[0] if ests else None
+    for varios, clase in ((con_mamp, 'con mampostería'), (ests, 'estructurales')):
+        if len(varios) > 1:
+            al.append(('Modelo', '-', 'ALTA', 'Modelo', f'Se marcaron varios modelos {clase} y solo se usó el primero; haz el despiece de un edificio a la vez.'))
     mod = mamp = None
     if est:
         try:
@@ -383,6 +412,7 @@ def desde_excel(ruta, base, salida):
 def generar(planos, salida, titulo, cartillas=(), dli_salida=None, modelos=(), separacion=None, ifc_salida=None):
     """Escribe el Excel y, si hay cartillas, el .dli sobre la primera y el contraste con todas. -> resumen para la pantalla."""
     abrir.cache_clear()
+    dwg.abrir.cache_clear()
     TRAZAS.clear()
     al, cont = [], []
     mod, mamp = leer_modelo(modelos, al, separacion)
@@ -390,6 +420,7 @@ def generar(planos, salida, titulo, cartillas=(), dli_salida=None, modelos=(), s
     if mod:
         mod['mallas'] = modelo.mallas(esps, mod['losas'], al)
         mod['cruce'] = modelo.muros(vs, mod['muros'], al)
+        mod['vigas'] = modelo.vigas(vs, mod['modelo'], al)
         losas += modelo.como_losas(mod['mallas'])
     if mamp:
         vs += mamp['elementos']
@@ -458,6 +489,10 @@ SUPUESTOS = [
     'Mampostería: el modelo da longitud, altura y vanos; las dovelas van a 10 cm de cada extremo y a no más de la separación escogida. En las esquinas se comparte una dovela.',
     'Mampostería: dovela 1#3 (luz libre - 5 cm), anclajes epóxicos 1#4 L=0,50 arriba y 1#3 L=0,30 abajo; viga intermedia 2#3 con 1#2 cada 0,15 m en muros de más de 2,60 m; antepechos con 1#4, pelo de arranque y viga cinta. Salen de un plano de no estructurales de referencia, no de un cálculo.',
     'Tenores: kg del despiece entre m3 de concreto del mismo tipo. El volumen se mide en el modelo; sin modelo se estima con la sección y el largo que cubren los estribos.',
+    'Pilotes: barras de 12 m con el traslapo rotulado hasta cubrir lo que el plano pide armar; espiral según los pasos rotulados, con el desarrollo calculado.',
+    'Cabezales: barras en U arriba y abajo de cada corte, con la L de la figura; un cabezal cuadrado con un solo corte lleva lo mismo en los dos sentidos.',
+    'Vigas en DWG: los rótulos y las barras se leen del archivo y cada L se comprueba contra la barra dibujada. Los estribos usan la longitud del detalle de su sección o, si falta, una ESTIMADA con 4 cm de recubrimiento.',
+    'Vigas en DWG: cada viga se cuenta una vez por piso. Si el archivo trae dos despieces distintos de la misma viga y piso, queda el que coincide con su dibujo y, después, el más pesado; siempre se avisa.',
     'No se cuantifican escaleras, dinteles ni detalles típicos.']
 
 
@@ -604,6 +639,14 @@ def hojas_modelo(wb, mod):
         w.cell(r, 9, f'=D{r}*H{r}')
         for c in (4, 6, 7, 8, 9):
             w.cell(r, c).number_format = '#,##0.00'
+    if mod['vigas']:
+        w, f0 = hoja(wb, 'Vigas plano-modelo', ['Piso', 'Sección (m)', 'Vigas en despiece', 'Longitud en despiece (m)', 'Longitud en modelo (m)', 'Diferencia (m)', 'Estado'],
+                     [[dwg.nombra([f['piso']]), '{:.2f} x {:.2f}'.format(*f['seccion']), f['vigas'], f['plano'], f['modelo'], None, 'REVISAR' if f['otra'] else 'Igual'] for f in mod['vigas']], [16, 14, 12, 14, 14, 13, 12],
+                     'Longitud entre apoyos. Despiece: lo que cubren los estribos rotulados. Modelo: volumen / sección. Se marca lo que difiere más de 1 m y del 10 %.')
+        for r in range(f0, w.max_row + 1):
+            w.cell(r, 6, f'=D{r}-E{r}')
+            for c in (4, 5, 6):
+                w.cell(r, c).number_format = '#,##0.00'
     if mod['cruce']:
         w, f0 = hoja(wb, 'Muros plano-modelo', ['Piso', 'Muro', 'Cantidad en plano', 'Cantidad en modelo', 'Longitud en plano (m)', 'Espesor en plano (m)', 'Espesor en modelo (m)', 'Área neta en modelo (m2, una cara)', 'Altura libre en modelo (m)', 'Filas horizontales del plano', 'Separación (m)', 'Filas que caben en esa altura', 'Estado'],
                      [[f['piso'] if 0 < f['piso'] < 99 else modelo.nombre_piso(f['piso']), f['muro'], f['veces'], f['modelo'], f['largo'], f['espesor'], f['espesor_modelo'], f['neta'], f['alto'], *(f['filas'] or (None, None)), f['alto'] and f['filas'] and round(f['alto'] / f['filas'][1], 1),
@@ -617,12 +660,22 @@ def hojas_modelo(wb, mod):
 def diagnostico(planos, modelos=(), separacion=None):
     """Todo lo que hace falta para saber por que un plano no se lee, sin tener el PDF. No sale del navegador."""
     abrir.cache_clear()
+    dwg.abrir.cache_clear()
     TRAZAS.clear()
     al, sal = [], []
     for p in planos:
         d = dict(nombre=p['nombre'], veces=p['veces'])
         sal.append(d)
         try:
+            if es_dwg(p):
+                if p.get('error'):
+                    raise ValueError(p['error'])
+                with open(p['ruta'], encoding='utf-8') as f:
+                    d['dibujo'] = json.load(f)
+                d['dibujo'].update(total_lineas=len(d['dibujo']['lineas']), lineas=d['dibujo']['lineas'][:150000])
+                T = dwg.abrir(p['ruta'])['textos']
+                d.update(vigas=dwg.es_vigas(p['ruta']), notaciones=Counter(b['variante'] for t in T if (b := notacion(t['texto']))).most_common())
+                continue
             with open(p['ruta'], 'rb') as f:
                 b = f.read()
             d.update(bytes=len(b), cabecera=b[:8].decode('latin1'), cifrado=b'/Encrypt' in b, paginas=[])
@@ -630,7 +683,7 @@ def diagnostico(planos, modelos=(), separacion=None):
                 lineas_pag = [[round(l[k], 1) for k in ('x0', 'top', 'x1', 'bottom')] for l in pag.lines]
                 pruebas = {}
                 for n, f in (('muros', muros.es_muros), ('pantallas', pantallas.es_pantallas), ('cajas', cajas.es_cajas), ('zapatas', cajas.es_zapatas), ('columnas', columnas.es_columnas),
-                             ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf), ('malla', losas_base.capas),
+                             ('pilotes', pilotes.es_pilotes), ('cabezales', pilotes.es_cabezales), ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf), ('malla', losas_base.capas),
                              ('localizacion', columnas.localizadas), ('zapatas_planta', cajas.zapatas_en_planta), ('columnas_planta', cajas.columnas_en_planta), ('vigas_planta', cajas.vigas_en_planta)):
                     try:
                         pruebas[n] = str(f(T))[:300]

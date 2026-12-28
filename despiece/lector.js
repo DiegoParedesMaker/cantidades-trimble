@@ -1,5 +1,9 @@
 // Corre el lector de planos (Python) dentro del navegador: los planos no salen a ningún servidor.
 import { loadPyodide } from "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/pyodide.mjs";
+import { aplanar } from "./dwg.js";
+
+// LibreDWG (GPL-3.0) abre los DWG también dentro del navegador. Solo se descarga cuando se marca uno.
+const LIBREDWG = "https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.10.2/";
 
 const WHL = "https://files.pythonhosted.org/packages/";
 const PAQUETES = [
@@ -14,7 +18,7 @@ async function preparar() {
   const py = await loadPyodide();
   await py.loadPackage(PAQUETES.map(p => WHL + p));
   py.FS.mkdirTree("/motor");
-  for (const f of ["lector", "vigas", "columnas", "cimentacion", "muros", "pantallas", "losas_base", "cajas", "dli", "ifc", "modelo", "mamposteria", "tenores", "despiece"]) {
+  for (const f of ["lector", "vigas", "columnas", "cimentacion", "pilotes", "dwg", "muros", "pantallas", "losas_base", "cajas", "dli", "ifc", "modelo", "mamposteria", "tenores", "despiece"]) {
     const r = await fetch(new URL(`motor/${f}.py${self.location.search}`, self.location));
     if (!r.ok) throw new Error(`no se pudo cargar ${f}.py`);
     py.FS.writeFile(`/motor/${f}.py`, await r.text());
@@ -32,6 +36,27 @@ import despiece
   return py;
 }
 
+let cad;
+async function leerDwg(bytes) {
+  if (!/^AC10\d\d/.test(String.fromCharCode(...bytes.subarray(0, 6)))) throw new Error("el archivo está dañado o no es un DWG");
+  const { LibreDwg, Dwg_File_Type } = await import(LIBREDWG + "dist/libredwg-web.js");
+  const lib = await (cad ??= LibreDwg.create(LIBREDWG + "wasm/"));
+  const dwg = lib.dwg_read_data(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), Dwg_File_Type.DWG);
+  if (!dwg) throw new Error("el archivo está dañado o es de una versión de AutoCAD sin soporte");
+  try { return JSON.stringify(aplanar(lib.convert(dwg))); } finally { lib.dwg_free(dwg); }
+}
+
+// Un plano queda en el disco del lector; si un DWG no abre, va su error y los demás siguen.
+async function guardar(py, p, i) {
+  const plano = { nombre: p.nombre, veces: p.veces };
+  if (!/\.dwg$/i.test(p.nombre)) { plano.ruta = `/tmp/${i}.pdf`; py.FS.writeFile(plano.ruta, p.bytes); return plano; }
+  plano.ruta = `/tmp/${i}.json`;
+  postMessage({ aviso: `Abriendo ${p.nombre}…` });
+  try { py.FS.writeFile(plano.ruta, await leerDwg(p.bytes)); }
+  catch (e) { cad = undefined; plano.error = `no se pudo abrir el DWG: ${e.message || e}`; }
+  return plano;
+}
+
 onmessage = async ({ data: { planos, cartillas = [], modelos = [], titulo, separacion, diagnostico, excel } }) => {
   try {
     const py = await (motor ??= preparar());
@@ -42,11 +67,12 @@ onmessage = async ({ data: { planos, cartillas = [], modelos = [], titulo, separ
       const res = JSON.parse(py.runPython(`json.dumps(despiece.desde_excel("/tmp/e.xlsx", "/tmp/base.dli", "/tmp/e.dli"))`));
       return postMessage({ res, dli: res.errores.length ? undefined : py.FS.readFile("/tmp/e.dli") });
     }
-    postMessage({ aviso: "Leyendo los planos…" });
-    const limpiar = py => py.FS.readdir("/tmp").filter(f => /^\d+\.(pdf|ifc)$/.test(f)).forEach(f => py.FS.unlink("/tmp/" + f));
-    const datos = { titulo, separacion, planos: planos.map((p, i) => { py.FS.writeFile(`/tmp/${i}.pdf`, p.bytes); return { nombre: p.nombre, veces: p.veces, ruta: `/tmp/${i}.pdf` }; }) };
+    const limpiar = py => py.FS.readdir("/tmp").filter(f => /^\d+\.(pdf|ifc|json)$/.test(f)).forEach(f => py.FS.unlink("/tmp/" + f));
+    const datos = { titulo, separacion, planos: [] };
+    for (const [i, p] of planos.entries()) datos.planos.push(await guardar(py, p, i));
     datos.cartillas = cartillas.map((b, i) => { py.FS.writeFile(`/tmp/${i}.dli`, b); return `/tmp/${i}.dli`; });
     datos.modelos = modelos.map((b, i) => { py.FS.writeFile(`/tmp/${i}.ifc`, b); return `/tmp/${i}.ifc`; });
+    postMessage({ aviso: "Leyendo los planos…" });
     py.globals.set("entrada", JSON.stringify(datos));
     if (diagnostico) {
       const texto = py.runPython(`json.dumps(despiece.diagnostico(json.loads(entrada)["planos"], json.loads(entrada)["modelos"], json.loads(entrada).get("separacion")), default=str, ensure_ascii=False)`);

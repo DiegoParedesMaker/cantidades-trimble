@@ -57,7 +57,14 @@ def _caja(eje, t, arriba):
             for q in eje.largas if q[2] - t['y'] > 30 and abs(l[0] - q[0]) < 3 and abs(l[1] - q[1]) < 3]
     if cand:
         alto, (a, b, y, _) = min(cand)
-        return a - 12, b + 12, y - 15, y + alto + 5
+        return [(a - 12, b + 12, y - 15, y + alto + 5)]
+    # recuadro en L: el borde de arriba es más largo y las figuras de los estribos siguen por debajo, a la derecha
+    cand = [(q[2] - l[2], l, q) for l in eje.largas if l[0] < t['x'] < l[1] and 0 < t['y'] - l[2] < arriba
+            for q in eje.largas if q[2] - t['y'] > 30 and abs(l[0] - q[0]) < 7 and 40 < l[1] - q[1] < .1 * (l[1] - l[0])]
+    if cand:
+        alto, (a, b, y, _), q = min(cand)
+        fin = min((l[2] for l in eje.largas if abs(l[0] - q[1]) < 12 and abs(l[1] - b) < 12 and 0 < l[2] - q[2] < 200), default=q[2] + 130)
+        return [(a - 12, b + 12, y - 15, q[2] + 5), (q[1] - 5, b + 12, q[2] + 5, fin + 5)]
 
 
 def _titulo(t, T):
@@ -220,8 +227,7 @@ def leer_plano(ruta, hoja, al):
                 al.append((hoja, nombre or '-', 'ALTA', 'Lectura', f'"{t["texto"]}" (x={t["x"]:.0f}, y={t["y"]:.0f}): no se encontró su título o su recuadro. No se cuantifica.'))
                 continue
             v = dict(hoja=hoja, nombre=f'{nombre} {nivel}'.strip(), base=nombre, nivel=nivel, barras=[], son=int(veces), clase=clase, y=t['y'])
-            x0, x1, y0, y1 = caja
-            suyos = [u for u in T if x0 <= u['x'] <= x1 and y0 <= u['y'] <= y1]
+            suyos = [u for u in T if any(x0 <= u['x'] <= x1 and y0 <= u['y'] <= y1 for x0, x1, y0, y1 in caja)]
             (_viga if clase == 'Viga' else _columna)(v, suyos, ejes[clase == 'Columna'], al)
             if not any(b['tipo'] != 'R' or 'recto' in b for b in v['barras']):
                 al.append((hoja, v['nombre'], 'MEDIA', 'Alcance', f'"{t["texto"]}" (x={t["x"]:.0f}, y={t["y"]:.0f}) no trae estribos ni barras medibles: parece un ejemplo de convenciones. No se cuantifica.'))
