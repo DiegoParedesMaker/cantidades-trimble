@@ -39,11 +39,12 @@ const NET = {
   hidro:    { disc: "hidro", name: "Hidrosanitaria, red sin precisar", color: "#7793b8", vague: true, re: /HIDROSANIT|HIDRAULIC|PLUMBING|PLOMERIA|\bAGUAS?\b|\bWATER\b/ },
   aire:     { disc: "hvac", name: "Aire, red sin precisar", color: "#12a594", vague: true, re: /AIRE ACONDICIONADO|AIR ?CONDITION|\bHVAC\b|DIFUSOR|DIFFUSER|\bFAN ?COIL|MINI ?SPLIT|MANEJADORA|CASSETTE|CONDENSADORA|EVAPORADORA|\bCHILLER|VENTILADOR|\bVENTILA|AIR TERMINAL/ },
   electrica: { disc: "elec", name: "Eléctrica, red sin precisar", color: "#f27a1a", vague: true, re: /ELECTRIC|\bCONDUIT|\bEMT\b|\bIMC\b|TABLERO|PANELBOARD|TRANSFORMADOR|BANDEJA (PORTACABLE|DE CABLE)|CABLE ?TRAY|\bBREAKER|SUBESTACION/ },
+  humana:   { disc: "tel", name: "Seguridad humana, red sin precisar", color: "#7b4fb0", vague: true },
   telecom:  { disc: "tel", name: "Voz y datos, red sin precisar", color: "#a06cc0", vague: true, re: /\bRACK\b/ },
   otra:     { disc: "otra", name: "Sin red", color: "#7a7f87", vague: true }
 };
-// Siglas usuales en el nombre del modelo. Son una pista: mandan el sistema, el nombre y la clase del elemento.
-const MODEL = [["alarma", /(^|[^A-Z])(DET|DETEC\w*|ALARMA\w*)(?=[^A-Z]|$)/], ["rci", /(^|[^A-Z])(RCI|PCI|INC\w*|SPK|FP)(?=[^A-Z]|$)/], ["gas", /(^|[^A-Z])(GAS\w*|GLP)(?=[^A-Z]|$)/], ["electrica", /(^|[^A-Z])(ELE\w*|ELC|ILU\w*)(?=[^A-Z]|$)/], ["telecom", /(^|[^A-Z])(TEL\w*|COM|VYD|VOZ|DAT\w*|SEG\w*|CCTV)(?=[^A-Z]|$)/],
+// Siglas usuales en el nombre del modelo, más las del manual de estilo de Plan Ingeniería (AAC, DET, ELE, GAS, HID, HSA, RCI, SSH, TEL). EXT y las demás no dicen la red. Son una pista: mandan el sistema, el nombre y la clase del elemento.
+const MODEL = [["alarma", /(^|[^A-Z])(DET|DETEC\w*|ALARMA\w*)(?=[^A-Z]|$)/], ["rci", /(^|[^A-Z])(RCI|PCI|INC\w*|SPK|FP)(?=[^A-Z]|$)/], ["humana", /(^|[^A-Z])SSH(?=[^A-Z]|$)/], ["gas", /(^|[^A-Z])(GAS\w*|GLP)(?=[^A-Z]|$)/], ["electrica", /(^|[^A-Z])(ELE\w*|ELC|ILU\w*)(?=[^A-Z]|$)/], ["telecom", /(^|[^A-Z])(TEL\w*|COM|VYD|VOZ|DAT\w*|SEG\w*|CCTV)(?=[^A-Z]|$)/],
   ["aire", /(^|[^A-Z])(AA|AAC|AACC|HVAC|MEC\w*|VEN\w*|CLI\w*|AIRE\w*)(?=[^A-Z]|$)/], ["hidro", /(^|[^A-Z])(HSA|HS|HID\w*|SAN\w*|PLU\w*|PLO\w*|AF|ACS|AN|ALL)(?=[^A-Z]|$)/]];
 // Cuando el nombre del archivo dice algo más que la disciplina: «HSA_SUMINISTRO», «AF», «ALL», «ILU». Solo precisa dentro de la misma disciplina.
 const MODEL_FINE = [["lluvia", /(^|[^A-Z])(ALL|LLU\w*|PLUV\w*)(?=[^A-Z]|$)/], ["caliente", /(^|[^A-Z])(ACS|CPVC)(?=[^A-Z]|$)/], ["fria", /(^|[^A-Z])(AF|AP|APOT\w*)(?=[^A-Z]|$)/], ["residual", /(^|[^A-Z])(AN|AR|RESID\w*)(?=[^A-Z]|$)/], ["desague", /(^|[^A-Z])DES(AG\w*)?(?=[^A-Z]|$)/], ["abasto", /(^|[^A-Z])SUM(IN\w*)?(?=[^A-Z]|$)/], ["luz", /(^|[^A-Z])ILU\w*/], ["seguridad", /(^|[^A-Z])(CCTV|SEG\w*)(?=[^A-Z]|$)/], ["datos", /(^|[^A-Z])(VYD|VOZ|DAT\w*)(?=[^A-Z]|$)/]];
@@ -141,7 +142,7 @@ function netOf(kind, { system, text, cls, model, material = "" }) {
   // Una pista general del nombre no le gana a la disciplina del modelo.
   const start = found[0][1] === "Nombre" && NET[found[0][0]].vague && byModel && NET[byModel].disc !== NET[found[0][0]].disc ? found.find(f => f[1] === "Nombre del modelo") : found[0];
   const [first, source] = start, disc = NET[first].disc, finer = found.find(f => NET[f[0]].disc === disc && !NET[f[0]].vague);
-  const half = found.find(f => NET[f[0]].disc === disc && !/^(hidro|aire|electrica|telecom)$/.test(f[0]));
+  const half = found.find(f => NET[f[0]].disc === disc && !/^(hidro|aire|electrica|telecom|humana)$/.test(f[0]));
   const best = NET[first].vague ? finer || (half || start) : start;
   return { net: best[0], netSource: best[1] || source };
 }
@@ -171,7 +172,8 @@ function sectionName(w, h) {
   const [a, b] = [Math.max(w, h), Math.min(w, h)], whole = [a, b].every(v => Math.abs(v / INCH - Math.round(v / INCH)) < 0.02);
   return whole && ![a, b].every(v => Math.abs(v / 50 - Math.round(v / 50)) < 1e-6) ? `${Math.round(a / INCH)}" x ${Math.round(b / INCH)}"` : `${mm(a)} x ${mm(b)} mm`;
 }
-const partName = s => s.d ? diameterName(s.d) : sectionName(s.w, s.h);
+// outer: medida exterior en mm, como se vende el polietileno; no es el DN de una tubería en pulgadas.
+const partName = s => s.outer ? `${mm(s.d)} mm` : s.d ? diameterName(s.d) : sectionName(s.w, s.h);
 
 const NUM = "(\\d+\\/\\d+|\\d+(?:\\.\\d+)?(?:[\\s-]+\\d+\\/\\d+)?)", UNIT = "(\"|(?:MM|CM|M)(?![A-WYZ]))";
 const amountOf = s => s.trim().split(/[\s-]+/).reduce((t, p) => { const [a, b] = p.split("/").map(Number); return t + (b ? a / b : a); }, 0);
@@ -255,6 +257,15 @@ function sizesOf(raw, kind, shape, text) {
   return flat ? [[{ w: Math.round(flat[0].w), h: Math.round(flat[0].h) }], "Forma 3D"] : [[], ""];
 }
 
+// Unidad en que se vende cada materialidad. El polietileno de agua y el polipropileno van en mm; lo demás, en pulgadas.
+const METRIC = new Set(["Polietileno", "Polipropileno"]), unitOf = (family, units = {}) => units[family] || (METRIC.has(family) ? "mm" : "in");
+// Pasa a pulgadas una medida en mm que el catálogo vende en pulgadas: exterior exacto (60 → 2"), nominal (50 → 2") o exterior cercano (110 → 4").
+function inInches(d, table) {
+  if (TRADE.some(v => Math.abs(v * INCH - d) < 0.16)) return d;
+  const near = slack => { const best = Object.entries(OD[table]).reduce((a, b) => Math.abs(b[1] - d) < Math.abs(a[1] - d) ? b : a); return Math.abs(best[1] - d) <= slack * d ? Number(best[0]) * INCH : undefined; };
+  return near(0.02) ?? (DN[Math.round(d)] && Math.abs(d - Math.round(d)) < 0.05 ? DN[Math.round(d)] * INCH : undefined) ?? near(0.06) ?? d;
+}
+
 const MATERIALS = [["CPVC", /\bCPVC\b/], ["PVC", /\bU?PVC\b/], ["PE-AL-PE", /\bPE ?AL ?PE\b|PEALPE/], ["Polietileno", /\bHDPE\b|\bPEAD\b|POLIETILENO|POLYETHYLENE/], ["Polipropileno", /\bPPR\b|POLIPROPILENO/], ["Cobre", /\bCOBRE|COPPER/], ["Acero inoxidable", /INOXIDABLE|STAINLESS/], ["Acero galvanizado", /GALVANI/], ["Acero", /\bACERO|\bSTEEL|CARBON/], ["EMT", /\bEMT\b/], ["IMC", /\bIMC\b/], ["Hierro fundido", /HIERRO|CAST IRON/], ["Aluminio", /ALUMINI?O|ALUMINUM/]];
 
 // Materialidad: con qué está hecho y para qué se vende. Es lo que separa las compras de una red.
@@ -333,7 +344,20 @@ function measureNet(raw, ifc = {}, edits = { kinds: {}, nets: {} }) {
   // Sin la forma, la caja sirve si el tramo va paralelo a los ejes: dos lados iguales y uno largo.
   if (!shape && k.line && dims && !rough) { const [x, y, z] = [...dims].sort((p, q) => p - q); if (x > 0 && y <= 1.12 * x && z > y) shape = { length: z, od: y, options: [z], boxed: true, up: dims[2] === z ? 1 : 0 }; }
   if (shape?.a) Object.assign(e, { a: shape.a, b: shape.b, od: shape.od });
-  const [sizes, source] = sizesOf(raw, kind, shape, `${text} ${words(e.material)}`);
+  const [read, readFrom] = sizesOf(raw, kind, shape, `${text} ${words(e.material)}`);
+  let sizes = read, source = readFrom;
+  // Una sola unidad por materialidad: así no aparecen 50 mm y 2" como si fueran dos tuberías.
+  const unit = unitOf(e.family, edits.units), pipeOd = shape?.od && shape.od * 1000;
+  if (!/^(ducto|bandeja)$/.test(kind) && (e.family !== NO_MATERIAL && e.family !== "No aplica" || kind === "valvula")) {
+    const metric = d => Number(Object.keys(DN).find(n => Math.abs(DN[n] * INCH - d) < 0.2)) || d;
+    if (unit === "mm" && !METRIC.has(e.family)) sizes = sizes.map(s => s.d ? { d: metric(inInches(s.d, "ips")) } : s);
+    else if (unit === "mm" && kind === "tuberia" && pipeOd && !shape.boxed) { sizes = [{ d: Math.round(pipeOd), outer: true }]; source = "Diámetro exterior, que es el nominal en mm"; }
+    else if (unit === "in" && e.net === "refrig" && pipeOd) { sizes = [{ d: Math.round(pipeOd / INCH * 8) / 8 * INCH }]; source = "Diámetro exterior exacto"; }
+    else if (unit === "in" && !/^Diámetro exterior de la forma/.test(source)) {
+      const to = unique(sizes.map(s => s.d ? { d: inInches(s.d, /^PVC (sanit|vent)/.test(e.family) ? "san" : e.family === "PE-AL-PE" ? "pap" : e.family === "EMT" ? "emt" : /^(CPVC|Cobre)$/.test(e.family) ? "cts" : "ips") } : s));
+      if (to.some((s, i) => s.d !== sizes[i]?.d)) { sizes = to; source = `${source}, pasado de mm a pulgadas`; }
+    }
+  }
   e.sizes = sizes; e.sizeSource = source; e.guessed = /^(Estimado|Diámetro exterior de la forma)/.test(source);
   e.size = sizes.length ? Math.max(...sizes.map(s => s.d || Math.max(s.w, s.h))) : undefined;
   e.sizeName = sizes.length ? sizes.slice(0, 4).sort((p, q) => (q.d || q.w) - (p.d || p.w)).map(partName).join(" x ") : k.sized ? NO_SIZE : ANY_SIZE;
@@ -421,6 +445,7 @@ function alertsNet(elements, split = [], implied = [], joined = []) {
   add("media", "Desagües con menos pendiente que la mínima", "Referencia: 2 % hasta 2 1/2\", 1 % de 3\" a 6\" y 0,5 % desde 8\". Tramos de más de 50 cm. Puede ser que se modelaron planos.", elements.filter(e => e.kind === "tuberia" && /^(residual|lluvia|desague)$/.test(e.net) && e.a && e.size && e.length > 0.5 && slope(e) < 1 && slope(e) < (e.size < 70 ? 0.0208 : e.size < 180 ? 0.0104 : 0.0052) * 0.9));
   add("baja", "Pisos unidos", "Tenían nombres distintos en cada modelo, el mismo número y la misma altura.", joined);
   add("media", "Diámetro estimado por la forma", "El modelo no dice el diámetro nominal. Se dedujo del diámetro exterior; compruébalo.", elements.filter(e => e.guessed));
+  add("media", "Diámetro que no está en el catálogo", "Su material se vende en pulgadas, pero la medida exterior no corresponde a ningún diámetro comercial. Revisa el tipo en el modelo.", elements.filter(e => e.sizeSource === "Diámetro exterior de la forma"));
   add("media", "Red sin precisar", "Se reconoce la disciplina, pero no si es, por ejemplo, agua fría o caliente. Precísala en «Redes reconocidas».", lacks("red"));
   add("media", "Accesorios y válvulas sin diámetro", "No declaran diámetro y no se encontró ningún tubo conectado.", lacks("diámetro").filter(e => !EK[e.kind].line));
   add("media", "Sin material", "Ni el modelo ni el nombre dicen el material.", lacks("material"));

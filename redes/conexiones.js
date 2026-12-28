@@ -45,7 +45,7 @@ const JOINED = /^(tuberia|conduit|ducto)$/, JOINS = /^(accesorio|valvula)$/;
 const cellKey = (x, y, z) => ((x & 0x1ffff) * 0x20000 + (y & 0x1ffff)) * 0x20000 + (z & 0x1ffff);
 const portsOf = e => e.kind === "valvula" ? 2 : { "Tapón": 1, Tee: 3, "Tee-yee": 3, Yee: 3, "Derivación": 3, Cruz: 4 }[e.form] || 2;
 // 50 mm y 2" son la misma medida al comparar bocas.
-const canon = s => s.d ? (Math.abs(s.d - Math.round(s.d)) < 0.05 && DN[Math.round(s.d)] ? DN[Math.round(s.d)] * INCH : s.d) : 0;
+const canon = s => s.outer ? s.d : s.d ? (Math.abs(s.d - Math.round(s.d)) < 0.05 && DN[Math.round(s.d)] ? DN[Math.round(s.d)] * INCH : s.d) : 0;
 const sameSize = (p, q) => p.d && q.d ? Math.abs(canon(p) - canon(q)) <= 0.05 * Math.max(canon(p), canon(q)) : !p.d && !q.d && sectionName(p.w, p.h) === sectionName(q.w, q.h);
 const extentOf = s => s.d || Math.max(s.w, s.h);
 const distinct = list => list.reduce((out, s) => out.some(t => sameSize(s, t)) ? out : [...out, s], []).sort((p, q) => extentOf(q) - extentOf(p));

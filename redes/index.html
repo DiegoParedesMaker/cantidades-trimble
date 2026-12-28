@@ -43,6 +43,7 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
 #bar{position:sticky;bottom:0;z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;background:#fff;border-top:2px solid #0063a3}#bar[hidden],#bar [hidden]{display:none}#bar span{flex:1 1 140px}#picked{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:1 1 100%}#bar .b{margin:0}
 .dot{flex:0 0 12px;width:12px;height:12px;margin-top:3px;border-radius:2px;display:inline-block}.tabs .dot{margin:0 5px 0 0;vertical-align:-1px}
 .legend{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:4px 12px;margin:0 0 8px;padding:0}.legend li{display:flex;align-items:center;gap:6px;font-size:13px;border-bottom:1px solid #e0e1e9;padding:2px 0}.legend .name{flex:1;overflow-wrap:anywhere}.legend span{white-space:nowrap;font-variant-numeric:tabular-nums}.legend input{flex:0 0 26px;width:26px;height:22px;padding:0;border:1px solid #6a6e79;border-radius:3px;background:none;cursor:pointer}
+.options .field{flex:1 1 150px;font-size:13px}.many{flex:1 1 150px;margin:0;position:relative;font-size:13px}.many summary{font-size:13px;font-weight:400;padding:5px;border:1px solid #6a6e79;border-radius:3px;overflow-wrap:anywhere}.many summary.on{border-color:#0063a3;background:#e8f1f8;font-weight:600}.many div{max-height:220px;overflow:auto;border:1px solid #6a6e79;border-top:0;padding:4px 6px;background:#fff}.many div label{display:block;padding:3px 0}.options .many input{display:inline;width:auto;margin:0 5px 0 0}
 .options .tick{align-self:end;padding-bottom:5px}.options .tick input,fieldset input{display:inline;width:auto}
 h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix th:nth-child(5){text-align:right;min-width:0;font-size:13px}
 </style>
@@ -72,10 +73,11 @@ h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix 
   <p>Pulsa un nombre para ubicarlo en el modelo o haz clic derecho para aislarlo. Pulsa el cuadro para cambiar su color; se recuerda en este navegador.</p>
 
   <h2>Filtros</h2>
+  <p>Marca varios valores y combina varios filtros. Por ejemplo, elige un piso y las tablas siguen mostrando todos los diámetros de cada red en ese piso.</p>
   <div class="options" id="filters"></div>
   <button class="b" id="clear">Quitar filtros</button><button class="b" id="excel">Descargar Excel</button>
 
-  <h2>Tablas por disciplina</h2>
+  <h2>Tablas por red y diámetro</h2>
   <div class="tabs" id="tabs" role="group" aria-label="Disciplina"></div>
   <div class="options"><label>Filas <select id="prow"></select></label><label>Columnas <select id="pcol"></select></label></div>
   <p>Tuberías, ductos y bandejas van en metros; lo demás, en unidades. Pulsa una fila o una cantidad para verla en el modelo, y haz clic derecho para aislarla.</p>
@@ -101,7 +103,7 @@ h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix 
   <h2>Lo que falta por modelar</h2>
   <p>Deducido de cómo se conectan los tubos. No se suma a ninguna de las tablas anteriores. Pulsa una fila para ver dónde ocurre.</p>
   <div class="scroll"><table class="left"><thead><tr><th scope="col">Elemento y medida</th><th scope="col">Materialidad</th><th scope="col">Red</th><th scope="col" class="n">Und</th><th scope="col">Por qué</th></tr></thead><tbody id="irows"></tbody></table></div>
-  <details><summary>Largo comercial de los tubos, en metros</summary><p>Con esto se calculan los empalmes. 6 m para PVC presión y sanitaria, y 3 m para conduit (que trae campana) salen de los manuales de Pavco Colombia. Los demás son supuestos: corrígelos según tu proveedor. Con 0 no se calculan.</p><div class="options" id="lengths"></div></details>
+  <details><summary>Unidad del diámetro y largo comercial por materialidad</summary><p>La unidad es la que usan los catálogos: polietileno de agua y polipropileno en mm; PVC, CPVC, acero, cobre, conduit y PE-AL-PE en pulgadas. Lo que el modelo traiga en mm se pasa al diámetro comercial. Si tu proveedor usa otra, cámbiala aquí.</p><p>Con el largo, en metros, se calculan los empalmes. 6 m para PVC presión y sanitaria, y 3 m para conduit (que trae campana) salen de los manuales de Pavco Colombia. Los demás son supuestos: corrígelos según tu proveedor. Con 0 no se calculan.</p><div class="options" id="lengths"></div></details>
 
   <h2>Redes reconocidas</h2>
   <p>Cómo entendió el panel cada sistema de cada modelo. Si alguno está mal, elige la red correcta y se recordará en este navegador para este proyecto.</p>
@@ -120,13 +122,13 @@ h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix 
 <script src="../calculo.js?v=20"></script>
 <script src="../geometria.js?v=20"></script>
 <script src="../arquitectura/lector.js?v=9"></script>
-<script src="redes.js?v=2"></script>
-<script src="conexiones.js?v=2"></script>
-<script src="lector-redes.js?v=2"></script>
+<script src="redes.js?v=3"></script>
+<script src="conexiones.js?v=3"></script>
+<script src="lector-redes.js?v=3"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "2";
+const VERSION = "3";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -138,8 +140,8 @@ let ws, project, raws = [], elements = [], portions = [], info = new Map(), leve
 let linked = { stats: {}, joints: [], groups: [] }, implied = [], joined = [];
 let selected = new Map(), open = new Set(), skipped = {}, turn = 0, origin = "";
 const load = (id, empty) => { try { return JSON.parse(localStorage.getItem(id)) || empty; } catch { return empty; } }, save = (id, value) => { try { localStorage.setItem(id, JSON.stringify(value)); } catch { /* dura la sesión */ } };
-const KINDS_STORE = "redes.tipos", COLORS_STORE = "redes.colores", LENGTHS_STORE = "redes.largos", netStore = () => `redes.sistemas.${project?.id || ""}`;
-let edits = { kinds: load(KINDS_STORE, {}), nets: {} }, colors = load(COLORS_STORE, {}), lengths = load(LENGTHS_STORE, {});
+const KINDS_STORE = "redes.tipos", COLORS_STORE = "redes.colores", LENGTHS_STORE = "redes.largos", UNITS_STORE = "redes.unidades", netStore = () => `redes.sistemas.${project?.id || ""}`;
+let edits = { kinds: load(KINDS_STORE, {}), nets: {}, units: load(UNITS_STORE, {}) }, colors = load(COLORS_STORE, {}), lengths = load(LENGTHS_STORE, {});
 
 // GitHub Pages deja la página 10 minutos en caché: si hay una versión nueva, se recarga con otra dirección.
 async function checkVersion() {
@@ -153,7 +155,7 @@ async function checkVersion() {
     return false;
   } catch { return true; }
 }
-const OTHER = /(^|[^A-Z])(EST|STR|E|ESTRUCTURA\w*|STRUCTUR\w*|ARQ\w*|ARCH\w*)(?=[^A-Z]|$)/;
+const OTHER = /(^|[^A-Z])(EST|STR|E|ESTRUCTURA\w*|STRUCTUR\w*|ARQ\w*|ARCH\w*|AMB|BIO|CRD|GEO|TOP|VIAS?|PTO)(?=[^A-Z]|$)/, NETWORK = /(^|[^A-Z])(AAC|DET|ELE|EXT|GAS|HID|HSA|RCI|SSH|TEL)(?=[^A-Z]|$)/;
 // Elementos encendidos en la vista, por modelo. null si el visor no lo informa.
 async function visibleObjects() {
   const list = await attempt(() => ws.viewer.getObjects(undefined, { visible: true }));
@@ -163,7 +165,7 @@ const idsOf = (map, model) => map?.get(model.versionId) || map?.get(model.id);
 async function listModels() {
   const models = await ws.viewer.getModels("loaded"), seen = seenBefore ? undefined : await visibleObjects(), hidden = m => !!seen?.size && !idsOf(seen, m)?.size, bare = m => plain(m.name).replace(/\.\w+$/, "");
   $("models").replaceChildren(...models.map(m => {
-    const box = el("input", { type: "checkbox", checked: !hidden(m) && !OTHER.test(bare(m)) });
+    const box = el("input", { type: "checkbox", checked: !hidden(m) && (NETWORK.test(bare(m)) || !OTHER.test(bare(m))) });
     box.model = m;
     return el("label", {}, box, " ", m.name, hidden(m) ? " (oculto en la vista)" : "");
   }));
@@ -349,30 +351,39 @@ const describe = e => `${e.form ? `${e.form} · ` : ""}${shortType(e)}${e.materi
 const shortType = e => cleanName(e.type.replace(/^(pipe types?|tipos? de tuber[ií]as?|round duct|rectangular duct|oval duct|conducto (redondo|rectangular|ovalado)|conduits? (with|without) fittings|cable tray (with|without) fittings|tubos? (con|sin) uniones|bandejas? de cables (con|sin) uniones|flex (pipe|duct) (round|rectangular)?)\s*:\s*/i, "") || e.type);
 const BY = { disc: p => DISC[p.e.disc].name, net: p => NET[p.e.net].name, kind: p => EK[p.e.kind].name, form: p => p.e.form || "No aplica", size: p => p.e.sizeName, family: p => p.e.family, main: p => p.e.mainName, floor: p => p.floor, type: p => shortType(p.e), desc: p => describe(p.e), system: p => p.e.system, model: p => p.e.model };
 const VIEWS = { disc: ["disc", "net", "family", "main", "kind", "form", "size", "type", "floor"], floor: ["floor", "disc", "net", "family", "main", "kind", "form", "size", "type"], size: ["kind", "size", "net", "floor", "type"], family: ["family", "main", "kind", "form", "size", "net", "floor", "type"], type: ["kind", "type", "size", "floor"], system: ["disc", "system", "kind", "size", "type"] };
-const DISC_ORDER = Object.values(DISC).map(d => d.name), KIND_ORDER = Object.values(EK).map(k => k.name), LAST = ["No aplica", NO_SIZE, NO_MATERIAL, NO_SYSTEM];
+const DISC_ORDER = Object.values(DISC).map(d => d.name), KIND_ORDER = Object.values(EK).map(k => k.name), NET_ORDER = Object.keys(DISC).flatMap(d => Object.values(NET).filter(n => n.disc === d).map(n => n.name)), LAST = ["No aplica", NO_SIZE, NO_MATERIAL, NO_SYSTEM];
 let sizeRank = new Map(), byLevel = () => 0;
 const text_ = (a, b) => LAST.indexOf(a) - LAST.indexOf(b) || a.localeCompare(b, "es", { numeric: true });
-const orderOf = by => by === "floor" ? byLevel : by === "disc" ? (a, b) => DISC_ORDER.indexOf(a) - DISC_ORDER.indexOf(b) : by === "kind" ? (a, b) => KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b) : by === "size" || by === "main" ? (a, b) => (sizeRank.get(a) ?? 1e9) - (sizeRank.get(b) ?? 1e9) || text_(a, b) : text_;
+const orderOf = by => by === "floor" ? byLevel : by === "disc" ? (a, b) => DISC_ORDER.indexOf(a) - DISC_ORDER.indexOf(b) : by === "net" ? (a, b) => NET_ORDER.indexOf(a) - NET_ORDER.indexOf(b) : by === "kind" ? (a, b) => KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b) : by === "size" || by === "main" ? (a, b) => (sizeRank.get(a) ?? 1e9) - (sizeRank.get(b) ?? 1e9) || text_(a, b) : text_;
 function split(list, by) { const order = orderOf(by); return [...Map.groupBy(list, BY[by])].sort((a, b) => order(a[0], b[0])); }
 
 const FILTERS = { disc: "Disciplina", net: "Red", kind: "Elemento", size: "Diámetro o sección", form: "Tipo de accesorio", family: "Materialidad", floor: "Piso", system: "Sistema del modelo", model: "Modelo" }, chosen = {};
 const STATES = { "": "Todo", missing: "Con información faltante", grupo: "Por clasificar", disciplina: "Sin disciplina", red: "Red sin precisar", "diámetro": "Sin diámetro", material: "Sin material", piso: "Sin piso" };
-const passes = (p, skip) => Object.keys(FILTERS).every(by => by === skip || !chosen[by] || BY[by](p) === chosen[by])
+const passes = (p, skip) => Object.keys(FILTERS).every(by => by === skip || !chosen[by]?.length || chosen[by].includes(BY[by](p)))
   && (!chosen.state || (chosen.state === "missing" ? missingNet(p.e).length : missingNet(p.e).includes(chosen.state)))
   && (!chosen.text || words(`${p.e.name} ${p.e.type} ${p.e.material} ${p.e.family} ${p.e.system}`).includes(words(chosen.text)));
 const current = () => portions.filter(p => passes(p));
 
+// Varios valores por filtro y varios filtros a la vez. Se aplica al dejar de marcar, para no recalcular en cada clic.
+const openFilters = new Set(); let waiting;
+function applyFilters(focus) { clearTimeout(waiting); waiting = setTimeout(() => guarded(async () => { selected.clear(); marked = []; render(focus); if (painted) await paint(); }), 600); }
 function renderFilters() {
-  const change = (by, value) => guarded(async () => { chosen[by] = value; selected.clear(); marked = []; render(by); if (painted) await paint(); });
   $("filters").replaceChildren(...Object.entries(FILTERS).map(([by, title]) => {
+    const mine = chosen[by] ||= [];
     // Cada lista ofrece solo lo que existe con los demás filtros.
     const names = split(portions.filter(p => passes(p, by)), by).map(([n]) => n).filter(n => n !== "No aplica");
-    if (chosen[by] && !names.includes(chosen[by])) names.push(chosen[by]);
-    const s = el("select", { id: `f-${by}` }, el("option", { value: "" }, "Todos"), ...names.map(n => el("option", { value: n, selected: n === chosen[by] }, n)));
-    s.onchange = () => change(by, s.value);
-    return el("label", {}, title, s);
-  }), (() => { const s = el("select", { id: "f-state" }, ...Object.entries(STATES).map(([value, text]) => el("option", { value, selected: value === (chosen.state || "") }, text))); s.onchange = () => change("state", s.value); return el("label", {}, "Información", s); })(),
-  (() => { const s = el("input", { id: "f-text", type: "search", value: chosen.text || "" }); s.onchange = () => change("text", s.value); return el("label", {}, "Buscar en el nombre", s); })());
+    for (const n of mine) if (!names.includes(n)) names.push(n);
+    const label = () => `${title}: ${!mine.length ? "todo" : mine.length < 3 ? mine.join(", ") : `${mine.length} elegidos`}`, head = el("summary", { className: mine.length ? "on" : "" }, label());
+    const box = el("details", { className: "many", open: openFilters.has(by) }, head, el("div", {}, ...names.map((n, i) => {
+      const tick = el("input", { type: "checkbox", checked: mine.includes(n), id: `f-${by}-${i}` });
+      tick.onchange = () => { if (tick.checked) mine.push(n); else mine.splice(mine.indexOf(n), 1); head.textContent = label(); head.className = mine.length ? "on" : ""; applyFilters(tick.id); };
+      return el("label", {}, tick, n);
+    })));
+    box.id = `f-${by}`;
+    box.ontoggle = () => { box.open ? openFilters.add(by) : openFilters.delete(by); };
+    return box;
+  }), (() => { const s = el("select", { id: "f-state" }, ...Object.entries(STATES).map(([value, text]) => el("option", { value, selected: value === (chosen.state || "") }, text))); s.onchange = () => { chosen.state = s.value; applyFilters("f-state"); }; return el("label", {}, "Información", s); })(),
+  (() => { const s = el("input", { id: "f-text", type: "search", value: chosen.text || "" }); s.onchange = () => { chosen.text = s.value; applyFilters("f-text"); }; return el("label", {}, "Buscar en el nombre", s); })());
 }
 
 // ---- Colores ----
@@ -452,8 +463,9 @@ function renderRows(focus) {
 }
 
 // ---- Tablas por disciplina ----
+const ALL = "todas";
 const AXES = { desc: "Tipo y material", net: "Red", size: "Diámetro o sección", main: "Diámetro principal", floor: "Piso", family: "Materialidad", form: "Tipo de accesorio", system: "Sistema del modelo" };
-let tab = "", tables = [];
+let tab = ALL, tables = [];
 for (const [id, first] of [["prow", "net"], ["pcol", "size"]]) $(id).replaceChildren(...Object.entries(AXES).map(([value, text]) => el("option", { value, selected: value === first }, text)), ...(id === "pcol" ? [el("option", { value: "" }, "Solo el total")] : []));
 // Una tabla por elemento. Filas y columnas a elección, como una tabla dinámica.
 function pivotOf(own, kind, rowBy, colBy) {
@@ -464,9 +476,10 @@ function pivotOf(own, kind, rowBy, colBy) {
   return { kind, unit, digits: unit === "m" ? 2 : 0, title: `${EK[kind].name}, ${unit}`, head: AXES[r], cols, rows, sum: row("Total", own) };
 }
 function renderPivots() {
-  const groups = Map.groupBy(current(), p => p.e.disc), keys = Object.keys(DISC).filter(d => groups.has(d));
+  const groups = Map.groupBy(current(), p => p.e.disc), found = Object.keys(DISC).filter(d => groups.has(d)), keys = found.length > 1 ? [ALL, ...found] : found, nameOf = d => d === ALL ? "Todas las disciplinas" : DISC[d].name;
+  if (keys.length > 1) groups.set(ALL, current());
   if (!keys.includes(tab)) tab = keys[0] || "";
-  $("tabs").replaceChildren(...keys.map(d => { const b = el("button", { type: "button" }, $("paintby").value === "disc" ? swatch(groups.get(d)) : "", DISC[d].name); b.setAttribute("aria-pressed", d === tab); b.onclick = () => { tab = d; renderPivots(); [...$("tabs").children].find(x => x.textContent === DISC[d].name)?.focus(); }; return b; }));
+  $("tabs").replaceChildren(...keys.map(d => { const b = el("button", { type: "button" }, $("paintby").value === "disc" ? swatch(groups.get(d)) : "", nameOf(d)); b.setAttribute("aria-pressed", d === tab); b.onclick = () => { tab = d; renderPivots(); [...$("tabs").children].find(x => x.textContent === nameOf(d))?.focus(); }; return b; }));
   if (!tab) { tables = []; return $("pivots").replaceChildren(el("p", {}, "Nada cumple esos filtros.")); }
   tables = [...Map.groupBy(groups.get(tab), p => p.e.kind)].sort((a, b) => KIND_ORDER.indexOf(EK[a[0]].name) - KIND_ORDER.indexOf(EK[b[0]].name)).map(([k, own]) => pivotOf(own, k, $("prow").value, $("pcol").value));
   $("pivots").replaceChildren(...tables.map(t => {
@@ -493,7 +506,10 @@ function renderImplied() {
   $("irows").replaceChildren(...groups.map(({ id, own, x, n }) => { const pick = el("button", { type: "button", title: SEE }, `${x.what} ${x.sizeName}`); pick.onclick = () => guarded(() => choose(`falta:${id}`, own.flatMap(y => y.elements))); return el("tr", {}, el("td", {}, el("div", { className: "name" }, pick)), el("td", {}, x.e.family), el("td", {}, NET[x.e.net].name), el("td", { className: "n" }, fmt(n, 0)), el("td", { style: "white-space:normal" }, x.why)); }));
   if (!groups.length) $("irows").append(el("tr", {}, el("td", { colSpan: 5 }, "No se dedujo nada faltante con estos filtros.")));
   const used = [...new Set(elements.filter(e => JOINED.test(e.kind) && e.kind !== "ducto").map(e => e.family))].sort(text_);
-  $("lengths").replaceChildren(...used.map(f => { const i = el("input", { type: "number", min: 0, max: 50, step: 0.05, value: lengths[f] ?? COMMERCIAL[f] ?? 0 }); i.onchange = () => { const v = Number(i.value); if (!(v >= 0.5 && v <= 50) && v !== 0) { i.value = lengths[f] ?? COMMERCIAL[f] ?? 0; return say("El largo comercial debe estar entre 0,5 y 50 m, o ser 0.", true); } lengths[f] = v; save(LENGTHS_STORE, lengths); implied = impliedBy(elements, linked.joints.filter(j => !j[0].hidden), lengths); renderImplied(); say(`Empalmes de ${f} calculados con tubos de ${fmt(v)} m.`); }; return el("label", {}, f, i); }));
+  $("lengths").replaceChildren(...used.map(f => { const i = el("input", { type: "number", min: 0, max: 50, step: 0.05, value: lengths[f] ?? COMMERCIAL[f] ?? 0 }); i.onchange = () => { const v = Number(i.value); if (!(v >= 0.5 && v <= 50) && v !== 0) { i.value = lengths[f] ?? COMMERCIAL[f] ?? 0; return say("El largo comercial debe estar entre 0,5 y 50 m, o ser 0.", true); } lengths[f] = v; save(LENGTHS_STORE, lengths); implied = impliedBy(elements, linked.joints.filter(j => !j[0].hidden), lengths); renderImplied(); say(`Empalmes de ${f} calculados con tubos de ${fmt(v)} m.`); }; const u = el("select", {}, ...[["in", "Pulgadas"], ["mm", "Milímetros"]].map(([v, t]) => el("option", { value: v, selected: unitOf(f, edits.units) === v }, t)));
+    u.setAttribute("aria-label", `Unidad del diámetro de ${f}`); i.setAttribute("aria-label", `Largo comercial de ${f}, en metros`);
+    u.onchange = () => guarded(async () => { edits.units[f] = u.value; save(UNITS_STORE, edits.units); compute(); if (painted) await paint(); say(`${f}: diámetros en ${u.value === "mm" ? "milímetros" : "pulgadas"}.`); });
+    return el("div", { className: "field" }, el("strong", {}, f), u, i); }));
 }
 function renderCards() {
   $("cards").replaceChildren(...split(current(), "disc").map(([name, own]) => { const t = totalsNet(own), n = k => new Set(own.filter(p => p.e.kind === k).map(p => p.e)).size, c = el("div", {}, name, el("b", {}, `${fmt(t.length || 0)} m`), `${fmt(n("accesorio"), 0)} accesorios, ${fmt(t.points - n("accesorio"), 0)} equipos, aparatos y otros`); c.style.borderColor = $("paintby").value === "disc" && palette.get(name) || DISC[own[0].e.disc].color; return c; }));
@@ -503,7 +519,7 @@ function render(focus) {
   sizeRank = new Map(elements.filter(e => e.size).flatMap(e => [[e.sizeName, e.size], [e.mainName, e.size]])); byLevel = floorOrderNet(elements, levels.map(l => ({ ...l, name: elements.find(e => e.modelId === l.modelId && e.floor === `Piso ${floorNumber(l.name)}`)?.floor || l.name })));
   renderFilters(); renderLegend(); renderCards(); renderPivots(); renderRows(); renderBar(); renderImplied(); if (!focus) renderNets();
   $("alerts").replaceChildren(...warnings().map(x => { const see = el("button", { type: "button" }, SEE); see.onclick = () => guarded(() => choose(`alerta:${x.title}`, x.elements)); return el("div", { className: `alert ${x.level}` }, el("strong", {}, `${x.title}: ${x.count}. `), `${x.help} `, see); }));
-  if (focus) $(`f-${focus}`)?.focus();
+  if (focus) $(focus)?.focus();
 }
 function download(blob, name) { const url = URL.createObjectURL(blob); el("a", { href: url, download: name }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
 // ---- Selección en el visor ----
@@ -635,7 +651,7 @@ async function buildExcel() {
   detail.autoFilter = { from: "A1", to: "Y1" };
   const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
   for (const x of warnings()) for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, e.ifcId]);
-  const filters = Object.entries({ ...FILTERS, state: "Información", text: "Buscar" }).filter(([k]) => chosen[k]).map(([k, t]) => `${t}: ${k === "state" ? STATES[chosen[k]] : chosen[k]}`);
+  const filters = Object.entries({ ...FILTERS, state: "Información", text: "Buscar" }).filter(([k]) => chosen[k]?.length).map(([k, t]) => `${t}: ${k === "state" ? STATES[chosen[k]] : [chosen[k]].flat().join(", ")}`);
   warn.addRow(["nota", "Criterios", "Solo lo modelado, sin desperdicio. Lo deducido (bujes y empalmes) va aparte en «Falta por modelar» y no se suma. Los accesorios sin diámetro toman el de los tubos que tocan (15 mm de holgura). Los tramos verticales se reparten entre los pisos que cruzan y se cuentan como unidad en el primero. La lámina es perímetro por longitud, sin accesorios."]);
   warn.addRow(["nota", "Origen", `Proyecto ${project?.name || ""}. ${origin} ${filters.length ? `Filtros: ${filters.join("; ")}.` : "Sin filtros."} Generado el ${new Date().toLocaleString("es-CO")}, versión ${VERSION}.`]);
   return book.xlsx.writeBuffer();
