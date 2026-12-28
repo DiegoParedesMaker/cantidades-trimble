@@ -30,7 +30,8 @@ def abrir(ruta):
     for t in T:
         t.update(x=t['x'] * k, y=t['y'] * k, h=t['h'] * k)
     vistos = {(t['texto'], round(t['x'], 2), round(t['y'], 2)): t for t in reversed(T)}
-    return dict(textos=list(vistos.values())[::-1], lineas=[[*(c * k for c in l[:4]), l[4]] for l in d['lineas']], sin_leer=d.get('sinLeer') or {})
+    return dict(textos=list(vistos.values())[::-1], lineas=[[*(c * k for c in l[:4]), l[4]] for l in d['lineas']],
+                cotas=[[*(c * k for c in q[:7]), q[7]] for q in d.get('cotas', ())], sin_leer=d.get('sinLeer') or {})
 
 
 def _escala(T):

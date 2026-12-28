@@ -13,6 +13,7 @@ import cimentacion
 import columnas
 import dli
 import dwg
+import dwgcol
 import ifc
 import losas_base
 import mamposteria
@@ -141,14 +142,17 @@ def leer_dwg(p, h, nombre, vs, al):
         raise ValueError(p['error'])
     T = dwg.abrir(p['ruta'])['textos']
     leidos = sum(bool(notacion(t['texto'])) for t in T)
-    if not dwg.es_vigas(p['ruta']):
-        al.append((h, nombre, 'ALTA' if leidos else 'MEDIA', 'Alcance', f'DWG NO cuantificado: no se reconoció ningún despiece de vigas (nombre, sección y piso a la izquierda del alzado). Tiene {leidos} rótulos de refuerzo.'))
+    columnas_dwg, pilas_dwg = dwgcol.titulos(T)
+    tipos = [n for n, si in (('dwg', dwg.es_vigas(p['ruta'])), ('dwg_columnas', columnas_dwg), ('dwg_pilas', pilas_dwg)) if si]
+    if not tipos:
+        al.append((h, nombre, 'ALTA' if leidos else 'MEDIA', 'Alcance', f'DWG NO cuantificado: no se reconoció ningún despiece de vigas (nombre, sección y piso a la izquierda del alzado), columnas ("REFUERZO VERTICAL" y sus ejes) ni pilas ("DETALLE DE PILAS"). Tiene {leidos} rótulos de refuerzo.'))
         return [], leidos
-    nuevos = dwg.leer_plano(p['ruta'], h, al)
-    for v in nuevos:
-        v['veces'], v['lector'] = p['veces'] * v['son'], 'dwg'
-    vs += nuevos
-    return ['dwg'], leidos
+    for n in tipos:
+        nuevos = {'dwg': dwg.leer_plano, 'dwg_columnas': dwgcol.leer_columnas, 'dwg_pilas': dwgcol.leer_pilas}[n](p['ruta'], h, al)
+        for v in nuevos:
+            v['veces'], v['lector'] = p['veces'] * v['son'], n
+        vs += nuevos
+    return tipos, leidos
 
 
 TRAZAS = []      # errores completos de la ultima corrida, para el diagnostico
@@ -235,7 +239,7 @@ def leer(planos, al, con_modelo=False):
 
 def _cruzar(vs, en_planta, vigas_planta, al):
     """Lo que un plano define y otro ubica: numero de columnas por tipo y vigas de planta sin despiece."""
-    cols = {v['nombre']: v for v in vs if v['nombre'].startswith('COL ')}
+    cols = {v['nombre']: v for v in vs if v['nombre'].startswith('COL ') and not v.get('ejes')}
     for n, v in cols.items():
         if en_planta[n]:
             v['veces'] *= en_planta[n]
@@ -421,6 +425,7 @@ def generar(planos, salida, titulo, cartillas=(), dli_salida=None, modelos=(), s
         mod['mallas'] = modelo.mallas(esps, mod['losas'], al)
         mod['cruce'] = modelo.muros(vs, mod['muros'], al)
         mod['vigas'] = modelo.vigas(vs, mod['modelo'], al)
+        mod['columnas'] = dwgcol.contra_modelo(vs, mod['modelo'], al)
         losas += modelo.como_losas(mod['mallas'])
     if mamp:
         vs += mamp['elementos']
@@ -493,6 +498,8 @@ SUPUESTOS = [
     'Cabezales: barras en U arriba y abajo de cada corte, con la L de la figura; un cabezal cuadrado con un solo corte lleva lo mismo en los dos sentidos.',
     'Vigas en DWG: los rótulos y las barras se leen del archivo y cada L se comprueba contra la barra dibujada. Los estribos usan la longitud del detalle de su sección o, si falta, una ESTIMADA con 4 cm de recubrimiento.',
     'Vigas en DWG: cada viga se cuenta una vez por piso. Si el archivo trae dos despieces distintos de la misma viga y piso, queda el que coincide con su dibujo y, después, el más pesado; siempre se avisa.',
+    'Columnas y pilas en DWG: barras según sus rótulos y estribos según las cotas del alzado. Cada separación lleva un juego completo: el estribo y los ganchos del detalle de su sección. Si un rótulo de estribos no alcanza para su tramo y el dibujo sí, se cuenta lo dibujado y se avisa.',
+    'Las barras se dan rectas: el pequeño quiebre del empalme de columnas no se figura.',
     'No se cuantifican escaleras, dinteles ni detalles típicos.']
 
 
@@ -639,6 +646,12 @@ def hojas_modelo(wb, mod):
         w.cell(r, 9, f'=D{r}*H{r}')
         for c in (4, 6, 7, 8, 9):
             w.cell(r, c).number_format = '#,##0.00'
+    if mod['columnas']:
+        ws, f = hoja(wb, 'Columnas plano-modelo', ['Sección (m)', 'Columnas', 'Altura total en despiece (m)', 'Altura total en modelo (m)', 'Estado'],
+                     [['{:.2f} x {:.2f}'.format(*c['seccion']), c['son'], c['plano'], c['modelo'], 'REVISAR' if c['otra'] else 'Igual'] for c in mod['columnas']], [14, 12, 16, 16, 12],
+                     'Despiece: del primer al último nivel acotado (N.P.A). Modelo: volumen / sección. Se marca lo que difiere más de 1 m y del 5 %.')
+        for r in range(f, ws.max_row + 1):
+            ws.cell(r, 3).number_format = ws.cell(r, 4).number_format = '#,##0.00'
     if mod['vigas']:
         w, f0 = hoja(wb, 'Vigas plano-modelo', ['Piso', 'Sección (m)', 'Vigas en despiece', 'Longitud en despiece (m)', 'Longitud en modelo (m)', 'Diferencia (m)', 'Estado'],
                      [[dwg.nombra([f['piso']]), '{:.2f} x {:.2f}'.format(*f['seccion']), f['vigas'], f['plano'], f['modelo'], None, 'REVISAR' if f['otra'] else 'Igual'] for f in mod['vigas']], [16, 14, 12, 14, 14, 13, 12],
@@ -674,7 +687,7 @@ def diagnostico(planos, modelos=(), separacion=None):
                     d['dibujo'] = json.load(f)
                 d['dibujo'].update(total_lineas=len(d['dibujo']['lineas']), lineas=d['dibujo']['lineas'][:150000])
                 T = dwg.abrir(p['ruta'])['textos']
-                d.update(vigas=dwg.es_vigas(p['ruta']), notaciones=Counter(b['variante'] for t in T if (b := notacion(t['texto']))).most_common())
+                d.update(vigas=dwg.es_vigas(p['ruta']), columnas_pilas=[[e for _, e, _ in g] for g in dwgcol.titulos(T)], notaciones=Counter(b['variante'] for t in T if (b := notacion(t['texto']))).most_common())
                 continue
             with open(p['ruta'], 'rb') as f:
                 b = f.read()

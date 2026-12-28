@@ -39,7 +39,7 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
 <h2>2. Revisa la selección</h2>
 <p>Indica cuántas veces se repite cada plano en el edificio, por ejemplo 5 si la losa es la misma del nivel 2 al 6. Si marcas cartillas <b>.dli</b>, sus vigas y muros se comparan con los planos. Un título como "PISO 8-PISO 10" ya cuenta los tres pisos: no lo repitas.</p>
 <p>Si el alzado de un muro y sus secciones están en hojas distintas, márcalas todas.</p>
-<p>De un <b>.dwg</b> se leen los despieces de vigas dibujados a escala en el espacio modelo. Si marcas también el modelo <b>.ifc</b>, el Excel compara los metros de viga de cada piso y sección. No marques el PDF y el DWG del mismo despiece: el acero se sumaría dos veces.</p>
+<p>De un <b>.dwg</b> se leen los despieces de vigas, columnas y pilas dibujados a escala en el espacio modelo. Si marcas también el modelo <b>.ifc</b>, el Excel compara los metros de viga y de columna. No marques el PDF y el DWG del mismo despiece: el acero se sumaría dos veces.</p>
 <p>Para las mallas electrosoldadas marca también el modelo <b>.ifc</b> estructural del edificio, uno solo: el plano dice qué malla lleva cada placa y el modelo da su área. Con ese modelo también salen los tenores.</p>
 <p>Para las dovelas de los muros no estructurales marca además el modelo <b>.ifc</b> arquitectónico o de mampostería.</p>
 <details id="masonry"><summary>Separación máxima de dovelas</summary>
@@ -80,7 +80,7 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "9";
+const VERSION = "10";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { note("mensaje", text); $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -149,7 +149,7 @@ async function openFolder(folder) {
 const TIPOS = { vigas: "Despiece de vigas", columnas: "Despiece de columnas", pilas: "Pilas", cimentacion: "Vigas de fundación", muros: "Despiece de muros", pantallas: "Muros con alzado y secciones",
   cajas: "Despiece de vigas o columnas en recuadros", zapatas: "Cuadro de zapatas", planta: "Planta: se cruza con los despieces",
   losa: "Refuerzo de losa", malla: "Malla base de losa", localizacion: "Localización de columnas",
-  pilotes: "Pilotes", cabezales: "Cabezales", dwg: "Vigas en DWG", informativo: "Sin despiece: planta, índice o notas" };
+  pilotes: "Pilotes", cabezales: "Cabezales", dwg: "Vigas en DWG", dwg_columnas: "Columnas en DWG", dwg_pilas: "Pilas en DWG", informativo: "Sin despiece: planta, índice o notas" };
 const guess = name => { const m = name.match(/N(\d+) a N(\d+)/i); return m && +m[2] > +m[1] ? m[2] - m[1] + 1 : 1; };
 function toggle(file, on) {
   if (on) chosen.set(file.id, chosen.get(file.id) || { ...file, times: isDwg(file.name) ? 1 : guess(file.name) }); else chosen.delete(file.id);

@@ -32,7 +32,8 @@ _UNIDAD = {'M': 1., 'CM': .01, 'MM': .001}
 def notacion(s):
     """Rótulo de una barra en la notación de cualquier oficina -> dict(tipo, cant, num, sep en cm, L en m, variante), o None.
     num es None si el diámetro no es una barra comercial en octavos de pulgada: no se cambia por la más parecida."""
-    m = _ROTULO.match(s.strip().upper().replace('´´', '"').replace('’’', '"'))
+    s = re.sub(r"(\d)'\s*-\s*(?=\d/\d)", r'\1-', s.strip().upper().replace('´´', '"').replace('’’', '"'))      # 1'-1/4'' es 1 1/4"
+    m = _ROTULO.match(s)
     if not m or not (m['sep'] or m['L']):
         return None
     if m['n']:
