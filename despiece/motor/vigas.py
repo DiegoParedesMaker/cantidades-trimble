@@ -7,7 +7,7 @@ PT_M = 72 / .0254            # puntos PDF por metro de papel
 RECUB = .075                 # nota del plano: recubrimiento en fundaciones 7.5 cm
 GANCHO_EST = {3: .13, 4: .18}  # desarrollo por gancho de las cartillas DL-NET revisadas
 DB = {2: .00635, 3: .0095, 4: .0127, 5: .0159, 6: .0191, 7: .0222, 8: .0254, 9: .0287, 10: .0323}
-GANCHO_90 = {3: .15, 4: .20, 5: .25, 6: .31, 7: .36, 8: .41, 9: .49, 10: .55}  # libreria DL-NET Ferrasa
+GANCHO_90 = {3: .15, 4: .20, 5: .25, 6: .31, 7: .36, 8: .41, 9: .49, 10: .55}  # largo de gancho a 90 en metros, por numero de barra
 L_COMERCIAL = 12.0
 
 
