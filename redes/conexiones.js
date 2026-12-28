@@ -150,6 +150,16 @@ const inch2 = (p, q) => `${p}x${q}`, SANITARY = { bushing: new Set(["2x1.5", "3x
 const listed = (kind, [p, q]) => SANITARY[kind].has(inch2(Math.round(canon(p) / INCH * 100) / 100, Math.round(canon(q) / INCH * 100) / 100));
 // Largo comercial en metros; 0 = no se calcula. Pavco Colombia: presión y sanitaria 6 m, conduit 3 m con campana. Los demás son supuestos editables.
 const COMMERCIAL = { "PVC presión": 6, "PVC sanitaria": 6, "PVC ventilación y lluvias": 6, "CPVC": 3, "Conduit PVC": 3, "EMT": 3, "IMC": 3, "Acero": 6, "Acero galvanizado": 6, "Cobre": 6, "PE-AL-PE": 0, "Polietileno": 0 };
+// Separación máxima entre soportes, en metros: [horizontal, vertical]. NTC 1500:2023, tabla 4.8.5.
+const SUPPORT = { "PVC": [1.2, 3], "PVC presión": [1.2, 3], "PVC sanitaria": [1.2, 3], "PVC ventilación y lluvias": [1.2, 3], "CPVC": [1.2, 3, 0.9], "PE-AL-PE": [0.8, 1.2], "Polipropileno": [1.2, 3, 0.8], "Cobre": [3, 3, 1.8], "Acero": [3.7, 4.6], "Acero galvanizado": [3.7, 4.6], "Acero inoxidable": [3, 3], "Hierro fundido": [1.5, 4.6] };
+const SMALL = { "CPVC": 1, "Polipropileno": 1, "Cobre": 1.25 };   // hasta este diámetro, en pulgadas, vale la tercera cifra
+const rise = e => Math.abs(e.b[2] - e.a[2]) / Math.max(1e-6, Math.hypot(...minus(e.b, e.a)));   // 0: horizontal; 1: vertical
+const LEVEL = 0.1, STEEP = 0.95;
+function supportStep(e) {
+  const s = SUPPORT[e.family]; if (!s) return undefined;
+  if (rise(e) > 0.7) return s[1];
+  return s[2] && e.sizes[0]?.d && canon(e.sizes[0]) <= SMALL[e.family] * INCH * 1.05 ? s[2] : s[0];
+}
 function impliedBy(elements, joints, lengths) {
   const out = [], drain = f => /^PVC (sanitaria|ventilación)/.test(f || ""), add = (e, what, sizeName, size, n, why, list) => out.push({ e, floor: e.floor, what, sizeName, size, n, why, elements: list });
   const reduce = (e, pair, why, list) => pair.every(s => s.d) && add(e, e.disc === "elec" || e.disc === "tel" ? "Reducción" : "Buje o reducción", pair.map(partName).join(" x "), pair[0].d, 1, `${why}${drain(e.family) && !listed("bushing", pair) ? " Pavco no lista ese buje en PVC sanitaria: puede necesitar dos." : ""}`, list);
@@ -160,7 +170,55 @@ function impliedBy(elements, joints, lengths) {
     if (table && f.sizes.every(s => s.d)) for (const s of f.sizes.slice(1)) if (!listed(table, [f.sizes[0], s])) reduce(f, [f.sizes[0], s], `Pavco no lista una ${f.form.toLowerCase()} reducida de esas medidas.`, [f]);
     const long = lengths[f.family] ?? COMMERCIAL[f.family];
     if (JOINED.test(f.kind) && f.kind !== "ducto" && long > 0 && f.length > long + 0.01) add(f, "Empalme por largo comercial", f.sizeName, f.size, Math.ceil((f.length - 0.01) / long) - 1, `Tramo más largo que el tubo comercial de ${mm(long)} m.`, [f]);
+    // Fracción de soporte: se redondea hacia arriba por grupo y piso, no por tramo.
+    const step = f.kind === "tuberia" && f.disc === "hidro" && f.a && f.length > 0 && supportStep(f);
+    if (step) add(f, "Soporte estimado", f.sizeName, f.size, f.length / step, `Uno cada ${mm(step)} m en tramos ${rise(f) > 0.7 ? "verticales" : "horizontales"} (NTC 1500:2023, tabla 4.8.5). Solo aplica a tubería a la vista o colgada, no a la embebida ni a la enterrada.`, [f]);
   }
+  return out;
+}
+
+// ---- Reglas de norma que se pueden comprobar con la forma ----
+// NTC 1500:2023 (8.4.4, 8.6.3, 8.8.1 y 12.1) y ANSI/TIA-568.0-E. all incluye lo oculto, para no cortar las redes.
+const CLEANOUT = /REGISTRO|LIMPIEZA|CLEAN ?OUT|INSPECCION/;
+function standardsBy(all, joints) {
+  const out = { shrink: [], tee: [], elbow: [], turn: [], far: [], telecom: [] }, drain = e => /^(residual|lluvia|desague)$/.test(e.net);
+  const next = new Map(), tie = (p, q) => { for (const [x, y] of [[p, q], [q, p]]) { const at = next.get(x); at ? at.push(y) : next.set(x, [y]); } };
+  for (const f of all) { for (const p of f.ports || []) tie(f, p.e); if (JOINS.test(f.kind)) for (const g of f.links || []) if (!next.get(f)?.includes(g)) tie(f, g); }
+  for (const [p, q] of joints) tie(p, q);
+  // Dirección del tubo alejándose del punto p.
+  const away = (e, p) => { const far = Math.hypot(...minus(e.a, p)) > Math.hypot(...minus(e.b, p)) ? e.a : e.b, near = far === e.a ? e.b : e.a, d = minus(far, near), l = Math.hypot(...d) || 1; return d.map(q => q / l); };
+  // En cada nudo, lo que entra no puede ser mayor que lo que sale. Sale el único tubo que baja desde el nudo.
+  const node = ports => {
+    const ends = ports.filter(x => x.p && x.e.kind === "tuberia" && drain(x.e) && x.e.sizes[0]?.d).map(x => ({ e: x.e, u: away(x.e, x.p), s: x.e.sizes[0] })), down = ends.filter(x => x.u[2] < -0.002);
+    if (down.length !== 1) return;
+    const [exit] = down, entry = ends.filter(x => x !== exit && (x.u[2] > 0.002 || exit.u[2] < -STEEP) && canon(x.s) > canon(exit.s) && !sameSize(x.s, exit.s))
+      // Pie de inodoro de 4" vertical con salida de 3": la norma lo permite.
+      .filter(x => !(x.u[2] > STEEP && x.e.length < 1 && Math.round(canon(x.s) / INCH) === 4 && Math.round(canon(exit.s) / INCH) === 3));
+    if (entry.length) out.shrink.push(exit.e, ...entry.map(x => x.e));
+  };
+  const visited = new Set();
+  for (const f of all) if (JOINS.test(f.kind) && f.ports && !visited.has(f)) { const own = [f]; visited.add(f); for (const g of own) for (const h of g.links) if (!visited.has(h)) { visited.add(h); own.push(h); } node(own.flatMap(g => g.ports)); }
+  for (const [p, q, at] of joints) node([{ e: p, p: at }, { e: q, p: at }]);
+
+  // Recorrido más largo dentro de una red: de un extremo al más lejano, dos veces.
+  const farthest = (start, inside) => { const from = new Map([[start, undefined]]), length = new Map([[start, start.a ? start.length || 0 : 0]]), line = [start]; let best = start; for (const e of line) { if (length.get(e) > length.get(best)) best = e; for (const g of next.get(e) || []) if (!from.has(g) && inside(g)) { from.set(g, e); length.set(g, length.get(e) + (g.a ? g.length || 0 : 0)); line.push(g); } } return { best, from, total: length.get(best), line }; };
+  const longest = (start, inside) => { const { best, line } = farthest(start, inside), end = farthest(best, inside), path = []; for (let e = end.best; e; e = end.from.get(e)) path.push(e); return { total: end.total, path, line }; };
+  const runs = (inside, visit) => { const done = new Set(); for (const e of all) if (inside(e) && !done.has(e)) { const run = longest(e, inside); for (const x of run.line) done.add(x); visit(run); } };
+
+  const spot = e => e.body?.c || (e.box3 && e.box3.min.map((q, k) => (q + e.box3.max[k]) / 2)), clean = all.filter(e => e.disc === "hidro" && !JOINED.test(e.kind) && (e.form === "Tapón" || CLEANOUT.test(words(`${e.type} ${e.name}`))) && spot(e)), cleanNear = (p, r) => clean.some(e => Math.hypot(...minus(spot(e), p)) <= r);
+  const flat = e => drain(e) && (JOINS.test(e.kind) ? e.ports : e.kind === "tuberia" && e.a && rise(e) < LEVEL);
+  runs(flat, ({ total, path, line }) => { if (total > 30.5 && !line.some(e => e.a ? cleanNear(e.a, 0.5) || cleanNear(e.b, 0.5) : clean.includes(e))) out.far.push(...path.filter(e => e.a)); });
+  runs(e => e.disc === "tel" && (e.kind === "conduit" || (JOINS.test(e.kind) && e.ports)), ({ total, path }) => { if (total > 90) out.telecom.push(...path.filter(e => e.a)); });
+
+  for (const f of all) if (f.kind === "accesorio" && drain(f) && f.ports) {
+    const ends = f.ports.filter(x => x.p && x.e.kind === "tuberia").map(x => away(x.e, x.p)), level = ends.filter(u => Math.abs(u[2]) < LEVEL), size = Math.max(0, ...f.sizes.filter(s => s.d).map(canon));
+    if (f.form === "Tee" && ends.length === 3 && level.length === 3) out.tee.push(f);
+    if (f.form !== "Codo" || ends.length !== 2) continue;
+    const turn = 180 - Math.acos(Math.max(-1, Math.min(1, dot3(...ends)))) * 180 / Math.PI, sweep = /RADIO LARGO|CURVA LARGA|ABIERTA|LONG|SWEEP/.test(words(`${f.type} ${f.name}`));
+    if (turn > 80 && size > 2.1 * INCH && !sweep && level.length === 2) out.elbow.push(f);
+    if (turn > 50 && level.length === 2 && f.body && !cleanNear(f.body.c, 12.2)) out.turn.push(f);
+  }
+  for (const k in out) out[k] = [...new Set(out[k])].filter(e => !e.hidden);
   return out;
 }
 

@@ -101,7 +101,7 @@ h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix 
   <p>La lámina es el perímetro del ducto por su longitud, sin accesorios ni desperdicio.</p>
 
   <h2>Lo que falta por modelar</h2>
-  <p>Deducido de cómo se conectan los tubos. No se suma a ninguna de las tablas anteriores. Pulsa una fila para ver dónde ocurre.</p>
+  <p>Bujes y empalmes, deducidos de cómo se conectan los tubos, y soportes estimados con la separación máxima de la NTC 1500:2023. No se suma a ninguna de las tablas anteriores. Pulsa una fila para ver dónde ocurre.</p>
   <div class="scroll"><table class="left"><thead><tr><th scope="col">Elemento y medida</th><th scope="col">Materialidad</th><th scope="col">Red</th><th scope="col" class="n">Und</th><th scope="col">Por qué</th></tr></thead><tbody id="irows"></tbody></table></div>
   <details><summary>Unidad del diámetro y largo comercial por materialidad</summary><p>La unidad es la que usan los catálogos: polietileno de agua y polipropileno en mm; PVC, CPVC, acero, cobre, conduit y PE-AL-PE en pulgadas. Lo que el modelo traiga en mm se pasa al diámetro comercial. Si tu proveedor usa otra, cámbiala aquí.</p><p>Con el largo, en metros, se calculan los empalmes. 6 m para PVC presión y sanitaria, y 3 m para conduit (que trae campana) salen de los manuales de Pavco Colombia. Los demás son supuestos: corrígelos según tu proveedor. Con 0 no se calculan.</p><div class="options" id="lengths"></div></details>
 
@@ -111,7 +111,7 @@ h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix 
 
   <h2>Información faltante y alertas</h2>
   <div id="alerts"></div>
-  <p>Las cantidades son solo lo modelado: sin desperdicio, soportes ni cableado que no estén en el modelo. Bujes y empalmes faltantes van aparte, en «Lo que falta por modelar».</p>
+  <p>Las cantidades son solo lo modelado: sin desperdicio, soportes ni cableado que no estén en el modelo. Bujes, empalmes y soportes van aparte, en «Lo que falta por modelar».</p>
   <button class="b" id="diagnostic">Copiar diagnóstico</button>
 </div>
 <p id="version"></p>
@@ -122,13 +122,13 @@ h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix 
 <script src="../calculo.js?v=20"></script>
 <script src="../geometria.js?v=20"></script>
 <script src="../arquitectura/lector.js?v=9"></script>
-<script src="redes.js?v=3"></script>
-<script src="conexiones.js?v=3"></script>
-<script src="lector-redes.js?v=3"></script>
+<script src="redes.js?v=4"></script>
+<script src="conexiones.js?v=4"></script>
+<script src="lector-redes.js?v=4"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "3";
+const VERSION = "4";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -137,7 +137,7 @@ const attempt = async fn => { try { return await fn(); } catch { return undefine
 const fmt = (n, d = 2) => n === undefined ? "" : n.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
 
 let ws, project, raws = [], elements = [], portions = [], info = new Map(), levels = [], split_ = [], alien = 0, systemCount = 0;
-let linked = { stats: {}, joints: [], groups: [] }, implied = [], joined = [];
+let linked = { stats: {}, joints: [], groups: [] }, implied = [], joined = [], rules = {};
 let selected = new Map(), open = new Set(), skipped = {}, turn = 0, origin = "";
 const load = (id, empty) => { try { return JSON.parse(localStorage.getItem(id)) || empty; } catch { return empty; } }, save = (id, value) => { try { localStorage.setItem(id, JSON.stringify(value)); } catch { /* dura la sesión */ } };
 const KINDS_STORE = "redes.tipos", COLORS_STORE = "redes.colores", LENGTHS_STORE = "redes.largos", UNITS_STORE = "redes.unidades", netStore = () => `redes.sistemas.${project?.id || ""}`;
@@ -310,11 +310,12 @@ function compute() {
   joined = own.filter(e => renamed(e.modelId, e.floor) !== e.floor);
   for (const e of own) e.floor = renamed(e.modelId, e.floor);
   implied = impliedBy(own, linked.joints.filter(j => !j[0].hidden), lengths);
+  rules = standardsBy(nets, linked.joints);
   const x = linked.stats;
   if (raws.length) geoSay(`${x.deducidos ? `${fmt(x.deducidos, 0)} accesorios y válvulas tomaron el diámetro de sus tubos. ` : ""}${x.extremos ? `Extremos de tubería conectados a una pieza: ${fmt(100 * x.conectados / x.extremos, 0)} %. ` : ""}${info.size ? `Se leyó el IFC de ${fmt(elements.filter(e => info.has(e.key)).length, 0)} de ${fmt(elements.length, 0)} elementos. ` : ""}${systemCount || elements.some(e => e.system !== NO_SYSTEM) ? "" : "Sin sistemas: la red sale del nombre, el material, el modelo y las conexiones. "}${alien ? `Elementos que no son de redes y no se cuentan: ${alien}.` : ""}`);
   selected.clear(); render();
 }
-const warnings = () => alertsNet(elements, split_, implied, joined);
+const warnings = () => alertsNet(elements, split_, implied, joined, rules);
 
 async function read() {
   const picks = [...$("models").querySelectorAll("input:checked")].map(b => b.model);
@@ -500,7 +501,8 @@ function renderNets() {
   }));
 }
 const impliedNow = () => implied.filter(x => passes({ e: x.e, f: 1, floor: x.floor }));
-function impliedGroups(list) { return [...Map.groupBy(list, x => JSON.stringify([x.what, x.sizeName, x.e.family, NET[x.e.net].name, x.why]))].map(([id, own]) => ({ id, own, x: own[0], n: own.reduce((t, x) => t + x.n, 0) })).sort((a, b) => b.x.what.localeCompare(a.x.what) * -1 || text_(a.x.e.family, b.x.e.family) || a.x.size - b.x.size); }
+const whole = l => Math.ceil(l.reduce((t, x) => t + x.n, 0) - 1e-9);
+function impliedGroups(list) { return [...Map.groupBy(list, x => JSON.stringify([x.what, x.sizeName, x.e.family, NET[x.e.net].name, x.why]))].map(([id, own]) => ({ id, own, x: own[0], n: [...Map.groupBy(own, y => y.floor).values()].reduce((t, l) => t + whole(l), 0) })).sort((a, b) => b.x.what.localeCompare(a.x.what) * -1 || text_(a.x.e.family, b.x.e.family) || a.x.size - b.x.size); }
 function renderImplied() {
   const groups = impliedGroups(impliedNow());
   $("irows").replaceChildren(...groups.map(({ id, own, x, n }) => { const pick = el("button", { type: "button", title: SEE }, `${x.what} ${x.sizeName}`); pick.onclick = () => guarded(() => choose(`falta:${id}`, own.flatMap(y => y.elements))); return el("tr", {}, el("td", {}, el("div", { className: "name" }, pick)), el("td", {}, x.e.family), el("td", {}, NET[x.e.net].name), el("td", { className: "n" }, fmt(n, 0)), el("td", { style: "white-space:normal" }, x.why)); }));
@@ -644,7 +646,7 @@ async function buildExcel() {
   byNet.autoFilter = { from: "A1", to: "E1" };
 
   const absent = sheet("Falta por modelar", [["Disciplina", 30], ["Red", 32], ["Materialidad", 26], ["Elemento que falta", 30], ["Medida", 18], ["Por qué", 60], ...floors.map(f => [f, 12, N]), ["Total", 14, N]]);
-  for (const { own, x } of impliedGroups(impliedNow())) { const n = absent.rowCount + 1, values = floors.map(f => own.filter(y => y.floor === f).reduce((t, y) => t + y.n, 0)); absent.addRow([DISC[x.e.disc].name, NET[x.e.net].name, x.e.family, x.what, x.sizeName, x.why, ...values.map(v => v || null), { formula: `SUM(${absent.getColumn(7).letter}${n}:${absent.getColumn(6 + floors.length).letter}${n})`, result: values.reduce((t, v) => t + v, 0) }]); }
+  for (const { own, x } of impliedGroups(impliedNow())) { const n = absent.rowCount + 1, values = floors.map(f => whole(own.filter(y => y.floor === f))); absent.addRow([DISC[x.e.disc].name, NET[x.e.net].name, x.e.family, x.what, x.sizeName, x.why, ...values.map(v => v || null), { formula: `SUM(${absent.getColumn(7).letter}${n}:${absent.getColumn(6 + floors.length).letter}${n})`, result: values.reduce((t, v) => t + v, 0) }]); }
   const CHECK = { igual: "Verificada con la forma", difiere: "No cuadra con la forma", calculada: "Calculada con la forma", dato: "Solo dato del modelo", estimada: "Estimada" };
   const detail = sheet("Detalle", [["Disciplina", 28], ["Red", 30], ["Elemento", 22], ["Tipo de accesorio", 17], ["Tipo", 40], ["Material", 24], ["Diámetro o sección", 18], ["Piso", 18], ["Sistema del modelo", 28], ["Nombre", 40], ["Parte del elemento", 11, "0.0%"], ["Und", 7, "#,##0"], ["Longitud m", 12, "#,##0.000"], ["Lámina m²", 12, N], ["De dónde sale el diámetro", 26], ["Verificación de la longitud", 24], ["Origen del material", 14], ["Se reconoció por", 20], ["Falta", 24], ["Clase IFC", 24], ["Modelo", 28], ["GUID", 26], ["Materialidad", 26], ["Origen de la materialidad", 28], ["Red conectada n.º", 12, "0"]]);
   for (const p of list) { const { e, f } = p; detail.addRow([BY.disc(p), BY.net(p), BY.kind(p), BY.form(p), shortType(e), e.material, e.sizeName, p.floor, e.system, e.name, f, p.first ? 1 : 0, EK[e.kind].line ? (e.length || 0) * f : null, e.area ? e.area * f : null, e.sizeSource, CHECK[e.check] || "", e.materialSource || "Falta", e.netSource, missingNet(e).join(", "), e.cls, e.model, e.ifcId, e.family, e.familySource || "", e.group || null]); }
@@ -652,7 +654,7 @@ async function buildExcel() {
   const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
   for (const x of warnings()) for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, e.ifcId]);
   const filters = Object.entries({ ...FILTERS, state: "Información", text: "Buscar" }).filter(([k]) => chosen[k]?.length).map(([k, t]) => `${t}: ${k === "state" ? STATES[chosen[k]] : [chosen[k]].flat().join(", ")}`);
-  warn.addRow(["nota", "Criterios", "Solo lo modelado, sin desperdicio. Lo deducido (bujes y empalmes) va aparte en «Falta por modelar» y no se suma. Los accesorios sin diámetro toman el de los tubos que tocan (15 mm de holgura). Los tramos verticales se reparten entre los pisos que cruzan y se cuentan como unidad en el primero. La lámina es perímetro por longitud, sin accesorios."]);
+  warn.addRow(["nota", "Criterios", "Solo lo modelado, sin desperdicio. Lo deducido (bujes, empalmes y soportes de agua y desagües) va aparte en «Falta por modelar» y no se suma. Los accesorios sin diámetro toman el de los tubos que tocan (15 mm de holgura). Los tramos verticales se reparten entre los pisos que cruzan y se cuentan como unidad en el primero. La lámina es perímetro por longitud, sin accesorios."]);
   warn.addRow(["nota", "Origen", `Proyecto ${project?.name || ""}. ${origin} ${filters.length ? `Filtros: ${filters.join("; ")}.` : "Sin filtros."} Generado el ${new Date().toLocaleString("es-CO")}, versión ${VERSION}.`]);
   return book.xlsx.writeBuffer();
 }
@@ -699,7 +701,7 @@ $("excel").onclick = () => guarded(async () => {
   say("Excel listo, con los filtros que tengas puestos. Si no se descargó, usa «Copiar estas tablas».");
 });
 $("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
-  version: VERSION, origen: origin, geometria: $("geo").textContent, elementos: elements.length, ajenos: alien, omitidos: skipped, conexiones: linked.stats, aislar: isolation || "sin usar", sistemasVisor: systemSeen, datosDePisos: storeyData.slice(0, 40), pisosUnidos: joined.length, materialidad: Object.fromEntries(split(portions, "family").map(([f, o]) => [f, `${fmt(totalsNet(o).length || 0)} m, ${totalsNet(o).points} und`])), falta: impliedGroups(implied).map(g => `${g.x.what} ${g.x.sizeName} | ${g.x.e.family} | ${NET[g.x.e.net].name}: ${g.n}`).slice(0, 80), accesorios: [...Map.groupBy(elements.filter(e => e.kind === "accesorio"), e => `${e.form} ${e.sizeName} | ${e.family} | ${e.sizeSource || "sin fuente"}`)].map(([k, l]) => `${k}: ${l.length}`).slice(0, 150), niveles: levels.map(l => `${l.name}: ${fmt(l.z)}`),
+  version: VERSION, origen: origin, geometria: $("geo").textContent, elementos: elements.length, ajenos: alien, omitidos: skipped, conexiones: linked.stats, norma: Object.fromEntries(Object.entries(rules).map(([k, l]) => [k, l.length])), aislar: isolation || "sin usar", sistemasVisor: systemSeen, datosDePisos: storeyData.slice(0, 40), pisosUnidos: joined.length, materialidad: Object.fromEntries(split(portions, "family").map(([f, o]) => [f, `${fmt(totalsNet(o).length || 0)} m, ${totalsNet(o).points} und`])), falta: impliedGroups(implied).map(g => `${g.x.what} ${g.x.sizeName} | ${g.x.e.family} | ${NET[g.x.e.net].name}: ${g.n}`).slice(0, 80), accesorios: [...Map.groupBy(elements.filter(e => e.kind === "accesorio"), e => `${e.form} ${e.sizeName} | ${e.family} | ${e.sizeSource || "sin fuente"}`)].map(([k, l]) => `${k}: ${l.length}`).slice(0, 150), niveles: levels.map(l => `${l.name}: ${fmt(l.z)}`),
   resumen: split(portions, "disc").flatMap(([d, a]) => split(a, "net").flatMap(([n, b]) => split(b, "kind").map(([k, c]) => { const t = totalsNet(c); return `${d} | ${n} | ${k}: ${t.count} und, ${fmt(t.length || 0)} m`; }))),
   sistemas: [...Map.groupBy(elements, e => e.netKey)].map(([k, l]) => `${k} (${l[0].netSource}): ${l.length}`).slice(0, 150),
   tipos: [...Map.groupBy(elements, e => `${e.kind}${e.form ? ` ${e.form}` : ""} | ${e.cls} | ${e.type} | ${e.sizeName} (${e.sizeSource}) | ${e.material} | ${e.net}`)].map(([k, l]) => `${k}: ${l.length}, ${fmt(l.reduce((t, e) => t + (e.length || 0), 0))} m`).slice(0, 300),

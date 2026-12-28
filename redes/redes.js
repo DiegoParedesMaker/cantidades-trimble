@@ -420,7 +420,7 @@ function missingNet(e) {
 }
 
 const middle = e => e.body?.c || e.box3.min.map((q, k) => (q + e.box3.max[k]) / 2);
-function alertsNet(elements, split = [], implied = [], joined = []) {
+function alertsNet(elements, split = [], implied = [], joined = [], rules = {}) {
   const out = [], add = (level, title, help, list) => { if (list.length) out.push({ level, title, help, elements: list, count: list.length }); }, lacks = w => elements.filter(e => missingNet(e).includes(w));
   add("alta", "Por clasificar", "No se reconoció qué son. Asígnales un grupo en «Explorar».", lacks("grupo"));
   add("alta", "Sin disciplina", "Ni el sistema, ni el nombre, ni el modelo dicen a qué red pertenecen. Asígnalas en «Redes reconocidas».", lacks("disciplina"));
@@ -440,9 +440,15 @@ function alertsNet(elements, split = [], implied = [], joined = []) {
   add("media", "Reducciones con una sola boca conocida", "Aparecen como «2\" x ?»: solo se encontró un tubo conectado.", elements.filter(e => e.half));
   add("media", "El material no corresponde al tipo", "El nombre del tipo dice una cosa y el material otra. En la materialidad mandó el nombre.", elements.filter(e => e.madeOf));
   add("media", "Accesorios de otro material que sus tubos", "Su nombre dice una materialidad y todos sus tubos otra. En la materialidad mandaron los tubos.", elements.filter(e => e.familyWas));
-  // Pendiente mínima de los desagües horizontales: 1/4", 1/8" y 1/16" por pie según el diámetro (Código Internacional de Plomería 2018, base de la NTC 1500).
+  // Pendiente mínima de los desagües horizontales: 21, 10 y 5 mm por metro según el diámetro (NTC 1500:2023, tabla 8.4.1).
   const slope = e => Math.abs(e.b[2] - e.a[2]) / Math.max(1e-6, Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]));
-  add("media", "Desagües con menos pendiente que la mínima", "Referencia: 2 % hasta 2 1/2\", 1 % de 3\" a 6\" y 0,5 % desde 8\". Tramos de más de 50 cm. Puede ser que se modelaron planos.", elements.filter(e => e.kind === "tuberia" && /^(residual|lluvia|desague)$/.test(e.net) && e.a && e.size && e.length > 0.5 && slope(e) < 1 && slope(e) < (e.size < 70 ? 0.0208 : e.size < 180 ? 0.0104 : 0.0052) * 0.9));
+  add("media", "Desagües con menos pendiente que la mínima", "NTC 1500:2023, tabla 8.4.1: 21 mm por metro hasta 2 1/2\", 10 de 3\" a 6\" y 5 desde 8\". Tramos de más de 50 cm, con 10 % de holgura. Puede ser que se modelaron planos.", elements.filter(e => e.kind === "tuberia" && /^(residual|lluvia|desague)$/.test(e.net) && e.a && e.size && e.length > 0.5 && slope(e) < 1 && slope(e) < (e.size < 70 ? 0.021 : e.size < 180 ? 0.01 : 0.005) * 0.9));
+  add("alta", "Desagües que se reducen aguas abajo", "NTC 1500:2023, 8.4.4 y 12.1.5: el diámetro no se reduce en el sentido del flujo. El sentido sale de la pendiente modelada; donde todo está plano no se puede comprobar.", rules.shrink || []);
+  add("media", "Tees de desagüe acostadas", "NTC 1500:2023, tabla 8.6.3: la tee sanitaria solo sirve para pasar de horizontal a vertical. En horizontal va una yee.", rules.tee || []);
+  add("media", "Codos de 90° horizontales en desagües de más de 2\"", "NTC 1500:2023, tabla 8.6.3: entre tramos horizontales, el codo corto solo se admite en desagües de aparato de hasta 2\". Usa dos de 45° o una curva abierta. Si el tuyo es de radio largo y el nombre no lo dice, descártalo.", rules.elbow || []);
+  add("media", "Giros de desagüe sin punto de limpieza cerca", "NTC 1500:2023, 8.8.1.4: giros horizontales de más de 45° sin un tapón, registro o caja de inspección a menos de 12,2 m en línea recta. Un sifón removible también puede servir y aquí no se cuenta.", rules.turn || []);
+  add("media", "Desagües largos sin punto de limpieza", "NTC 1500:2023, 8.8.1.1: recorridos horizontales de más de 30,5 m en los que no se encontró ningún tapón, registro ni caja de inspección.", rules.far || []);
+  add("media", "Ductos de telecomunicaciones de más de 90 m", "ANSI/TIA-568.0-E: el enlace permanente horizontal en cobre no pasa de 90 m. Se mide el recorrido continuo entre cajas. Que un tramo no salga aquí no prueba que el enlace completo cumpla.", rules.telecom || []);
   add("baja", "Pisos unidos", "Tenían nombres distintos en cada modelo, el mismo número y la misma altura.", joined);
   add("media", "Diámetro estimado por la forma", "El modelo no dice el diámetro nominal. Se dedujo del diámetro exterior; compruébalo.", elements.filter(e => e.guessed));
   add("media", "Diámetro que no está en el catálogo", "Su material se vende en pulgadas, pero la medida exterior no corresponde a ningún diámetro comercial. Revisa el tipo en el modelo.", elements.filter(e => e.sizeSource === "Diámetro exterior de la forma"));
