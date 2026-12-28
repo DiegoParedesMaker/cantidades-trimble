@@ -37,7 +37,8 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
   <label>Planos PDF o cartilla .dli <input type="file" id="file" accept=".pdf,.dli" multiple></label></details>
 
 <h2>2. Revisa la selección</h2>
-<p>Indica cuántas veces se repite cada plano en el edificio, por ejemplo 5 si la losa es la misma del nivel 2 al 6. Para obtener el archivo de DL-NET marca también una cartilla <b>.dli</b> guardada con su programa: se usa como base y, si trae las mismas vigas, se compara con los planos.</p>
+<p>Indica cuántas veces se repite cada plano en el edificio, por ejemplo 5 si la losa es la misma del nivel 2 al 6. Si marcas cartillas <b>.dli</b>, sus vigas y muros se comparan con los planos.</p>
+<p id="basis"></p>
 <ul id="chosen"></ul>
 <button class="b main" id="run" disabled>Hacer despiece</button>
 
@@ -56,7 +57,7 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "1";
+const VERSION = "2";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -119,7 +120,6 @@ async function openFolder(folder) {
 // "Planta N2 a N6" son 5 niveles; lo demás queda en 1 y lo ajusta la persona.
 const guess = name => { const m = name.match(/N(\d+) a N(\d+)/i); return m && +m[2] > +m[1] ? m[2] - m[1] + 1 : 1; };
 function toggle(file, on) {
-  if (on && isDli(file.name)) for (const [id, f] of chosen) if (isDli(f.name)) chosen.delete(id);   // una sola cartilla
   if (on) chosen.set(file.id, chosen.get(file.id) || { ...file, times: guess(file.name) }); else chosen.delete(file.id);
 }
 
@@ -134,10 +134,23 @@ function drawItems() {
 function drawChosen() {
   const files = [...chosen.values()];
   $("chosen").replaceChildren(...files.map(f => el("li", {}, el("span", { textContent: f.name }),
-    isDli(f.name) ? "Cartilla base" : el("label", {}, "Veces ", el("input", { type: "number", min: 1, max: 200, step: 1, value: f.times, onchange: e => { f.times = e.target.value = Math.min(200, Math.max(1, Math.round(+e.target.value) || 1)); } })),
+    isDli(f.name) ? "Cartilla para comparar" : el("label", {}, "Veces ", el("input", { type: "number", min: 1, max: 200, step: 1, value: f.times, onchange: e => { f.times = e.target.value = Math.min(200, Math.max(1, Math.round(+e.target.value) || 1)); } })),
     el("button", { className: "link", textContent: "Quitar", ariaLabel: `Quitar ${f.name}`, onclick: () => { chosen.delete(f.id); drawItems(); drawChosen(); } }))));
   if (!files.length) $("chosen").append(el("li", {}, "Todavía no hay planos marcados."));
   $("run").disabled = busy || !files.some(f => isPdf(f.name));
+}
+
+// El .dli se arma sobre una cartilla real de DL-NET (trae la biblioteca de barras del proveedor, que no se puede publicar aquí).
+// La primera que se use queda guardada en este navegador para no pedirla cada vez.
+const basis = {
+  get() { try { return JSON.parse(localStorage.getItem("despiece-base")); } catch { return null; } },
+  set(v) { try { v ? localStorage.setItem("despiece-base", JSON.stringify(v)) : localStorage.removeItem("despiece-base"); } catch { /* navegador sin almacenamiento: se pide cada vez */ } drawBasis(); }
+};
+function drawBasis() {
+  const b = basis.get();
+  $("basis").replaceChildren(...b
+    ? [`El archivo de DL-NET se arma sobre la cartilla ${b.name}, guardada en este navegador. `, el("button", { className: "link", textContent: "Olvidarla", onclick: () => basis.set(null) })]
+    : ["Para obtener el archivo de DL-NET marca una cartilla .dli cualquiera guardada con ese programa. Solo hace falta la primera vez."]);
 }
 
 async function bytesOf(file) {
@@ -164,11 +177,14 @@ function read(message) {
 async function run() {
   busy = true; drawChosen(); $("result").hidden = true;
   try {
-    const files = [...chosen.values()], pdfs = files.filter(f => isPdf(f.name)), dli = files.find(f => isDli(f.name)), planos = [];
+    const files = [...chosen.values()], pdfs = files.filter(f => isPdf(f.name)), dlis = files.filter(f => isDli(f.name)), planos = [], cartillas = [];
     for (const f of pdfs) { say(`Descargando ${planos.length + 1} de ${pdfs.length}: ${f.name}`); planos.push({ nombre: f.name, veces: f.times, bytes: await bytesOf(f) }); }
-    const cartilla = dli && await bytesOf(dli);
+    for (const f of dlis) cartillas.push(await bytesOf(f));
+    const saved = basis.get();
+    if (saved) cartillas.unshift(Uint8Array.from(atob(saved.data), c => c.charCodeAt(0)));
     say("Preparando el lector de planos. La primera vez puede tardar un minuto…");
-    out = await read({ planos, cartilla, titulo: `${project?.name || "Proyecto"} - despiece de refuerzo` });
+    out = await read({ planos, cartillas, titulo: `${project?.name || "Proyecto"} - despiece de refuerzo` });
+    if (!saved && dlis.length && out.res.dli) basis.set({ name: dlis[0].name, data: btoa(Array.from(cartillas[0], b => String.fromCharCode(b)).join("")) });
     show(out.res);
   } finally { busy = false; drawChosen(); }
 }
@@ -177,9 +193,9 @@ function show(r) {
   const cell = (v, n) => el("td", { className: n ? "n" : "", textContent: v }), row = (...cells) => el("tr", {}, ...cells);
   $("dli").hidden = !r.dli;
   $("kilos").replaceChildren(...r.kilos.map(([d, k]) => row(cell(d), cell(fmt(k), 1))), row(cell("Total"), cell(fmt(r.kilos.reduce((s, [, k]) => s + k, 0)), 1)));
-  $("reading").replaceChildren(...r.planos.map(p => row(cell(p.nombre), cell({ vigas: "Despiece de vigas", losa: "Refuerzo de losa" }[p.tipo] || "NO CUANTIFICADO"), cell(p.leidos, 1), cell(p.raros, 1), cell(p.veces, 1))));
+  $("reading").replaceChildren(...r.planos.map(p => row(cell(p.nombre), cell({ vigas: "Despiece de vigas", muros: "Despiece de muros", losa: "Refuerzo de losa", malla: "Malla base de losa" }[p.tipo] || "NO CUANTIFICADO"), cell(p.leidos, 1), cell(p.raros, 1), cell(p.veces, 1))));
   const [same, all] = r.contraste;
-  $("compare").textContent = all ? `Comparación con la cartilla: ${same} de ${all} líneas de vigas coinciden. El detalle está en la hoja Contraste vigas del Excel.` : "";
+  $("compare").textContent = all ? `Comparación con las cartillas: ${same} de ${all} líneas coinciden. El detalle está en la hoja Contraste del Excel.` : "";
   const groups = Object.groupBy(r.alertas, a => a[2]), names = { ALTA: "Alta", MEDIA: "Media", REVISAR: "Por revisar con la norma", BAJA: "Baja" };
   $("alerts").replaceChildren(...Object.entries(groups).map(([level, list]) => el("details", { open: level === "ALTA" }, el("summary", {}, `${names[level]} (${list.length})`),
     ...list.map(([plan, element, , , text]) => el("div", { className: "alert " + level }, el("b", {}, `${plan} · ${element}: `), text)))));
@@ -202,7 +218,7 @@ $("file").onchange = e => { for (const f of e.target.files) toggle({ id: `pc:${f
 
 guarded(async () => {
   if (!await checkVersion()) return;
-  drawItems(); drawChosen();
+  drawItems(); drawChosen(); drawBasis();
   if (window.parent === window) { $("local").open = true; return say("Esta página se abre desde el menú izquierdo de Trimble Connect. Aquí solo puedes usar archivos de este computador."); }
   ws = await TrimbleConnectWorkspace.connect(window.parent, (event, arg) => {
     if (event === "extension.accessToken" && arg.data !== "pending") { tokenWaiters.forEach(done => done(arg.data)); tokenWaiters = []; }

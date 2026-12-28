@@ -14,7 +14,7 @@ async function preparar() {
   const py = await loadPyodide();
   await py.loadPackage(PAQUETES.map(p => WHL + p));
   py.FS.mkdirTree("/motor");
-  for (const f of ["lector", "vigas", "dli", "despiece"]) {
+  for (const f of ["lector", "vigas", "muros", "losas_base", "dli", "despiece"]) {
     const r = await fetch(new URL(`motor/${f}.py${self.location.search}`, self.location));
     if (!r.ok) throw new Error(`no se pudo cargar ${f}.py`);
     py.FS.writeFile(`/motor/${f}.py`, await r.text());
@@ -32,16 +32,16 @@ import despiece
   return py;
 }
 
-onmessage = async ({ data: { planos, cartilla, titulo } }) => {
+onmessage = async ({ data: { planos, cartillas, titulo } }) => {
   try {
     const py = await (motor ??= preparar());
     postMessage({ aviso: "Leyendo los planos…" });
     const datos = { titulo, planos: planos.map((p, i) => { py.FS.writeFile(`/tmp/${i}.pdf`, p.bytes); return { nombre: p.nombre, veces: p.veces, ruta: `/tmp/${i}.pdf` }; }) };
-    if (cartilla) py.FS.writeFile("/tmp/base.dli", cartilla);
-    py.globals.set("entrada", JSON.stringify({ ...datos, cartilla: cartilla ? "/tmp/base.dli" : null }));
+    datos.cartillas = cartillas.map((b, i) => { py.FS.writeFile(`/tmp/${i}.dli`, b); return `/tmp/${i}.dli`; });
+    py.globals.set("entrada", JSON.stringify(datos));
     const res = JSON.parse(py.runPython(`
 e = json.loads(entrada)
-json.dumps(despiece.generar(e["planos"], "/tmp/s.xlsx", e["titulo"], e["cartilla"], "/tmp/s.dli"))`));
+json.dumps(despiece.generar(e["planos"], "/tmp/s.xlsx", e["titulo"], e["cartillas"], "/tmp/s.dli"))`));
     planos.forEach((_, i) => py.FS.unlink(`/tmp/${i}.pdf`));
     postMessage({ res, xlsx: py.FS.readFile("/tmp/s.xlsx"), dli: res.dli ? py.FS.readFile("/tmp/s.dli") : undefined });
   } catch (e) {

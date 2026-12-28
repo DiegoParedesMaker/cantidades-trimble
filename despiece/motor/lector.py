@@ -3,9 +3,11 @@ import re
 from functools import lru_cache
 
 import pdfplumber
+from pdfminer.psparser import PSBaseParser
 
 NUM = {2: ('1/4"', .249), 3: ('3/8"', .56), 4: ('1/2"', .994), 5: ('5/8"', 1.552), 6: ('3/4"', 2.235),
-       7: ('7/8"', 3.042), 8: ('1"', 3.973), 9: ('1 1/8"', 5.06), 10: ('1 1/4"', 6.404)}
+       7: ('7/8"', 3.042), 8: ('1"', 3.973), 9: ('1 1/8"', 5.06), 10: ('1 1/4"', 6.404),
+       84: ('Malla 84', 18.84), 106: ('Malla 106', 23.75)}     # mallas: kg por panel de 2.35 x 6.00
 
 N = r'(\d+(?:[.,]\d+)?)'
 PATRONES = [
@@ -14,6 +16,20 @@ PATRONES = [
     ('longitudinal', re.compile(rf'^((?:\d+\s*#\d+)(?:\s*\+\s*\d+\s*#\d+)*)\s*L\s*=\s*{N}$')),
 ]
 PARECE_REFUERZO = re.compile(r'#\s*\d|\bL\s*=\s*\d|\d\s*[EG]\s*#')
+
+
+_octal = PSBaseParser._parse_string_1
+
+
+def _octal_tolerante(self, s, i):
+    # Ghostscript escribe rutas de Windows sin escapar en el titulo ("PDF\\445..."). La norma PDF manda
+    # ignorar el desborde del octal; pdfminer aborta y se perderia el plano completo.
+    if len(self.oct) == 3 and int(self.oct, 8) > 255:
+        self.oct = b'%o' % (int(self.oct, 8) & 255)
+    return _octal(self, s, i)
+
+
+PSBaseParser._parse_string_1 = _octal_tolerante
 
 
 def textos(pagina):

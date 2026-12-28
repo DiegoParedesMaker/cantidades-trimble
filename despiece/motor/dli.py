@@ -85,11 +85,13 @@ def num(v):
 
 
 def linea(b):
+    if b['tipo'] == 'M':
+        return f'{b["cant"]}  M  "XX-{b["num"]:03d}"  {num(b["a"])}*{b["b"]:.1f}  '
     d = f'"{DIAM[b["num"]]}"'
     if b['tipo'] == 'E':
         return f'{b["cant"]}  E  {d}  {num(b["a"])}*{num(b["b"])}   G{num(b["g"])}   F0/45'
     if b['tipo'] == 'G':
-        return f'{b["cant"]}  G  {d}  {num(b["a"])}   G{num(b["g"])}/{num(b["g"])}   F0/0'
+        return f'{b["cant"]}  G  {d}  {num(b["a"])}   G{num(b["g"])}/{num(b["g"])}   F{b.get("f", "0/0")}'
     # sin letra, DL-NET toma la medida como longitud total con ganchos incluidos: igual que la L del plano
     g = b.get('ganchos') or 0
     pata = f'L{num(round(b["sobra"] / g, 2))}' if g else ''

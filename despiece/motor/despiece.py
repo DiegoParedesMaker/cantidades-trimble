@@ -7,12 +7,14 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 import dli
+import losas_base
+import muros
 import vigas as mv
 from lector import NUM, abrir, interpretar
 
 FORMA = {('E', None): 'Estribo rectangular', ('G', None): 'Gancho suplementario', ('R', 0): 'Recta',
          ('R', 1): 'L (una escuadra)', ('R', 2): 'C (dos escuadras)',
-         ('R', None): 'Sin confirmar'}
+         ('R', None): 'Sin confirmar', ('M', None): 'Panel de malla (cantidad en paneles, peso por panel)'}
 
 
 def leer_losa(ruta, hoja, elem, al):
@@ -31,35 +33,41 @@ def leer_losa(ruta, hoja, elem, al):
     return barras
 
 
-def contraste_vigas(vs, ruta, al):
-    """Compara viga por viga contra la cartilla; repetidas se emparejan en el orden del plano."""
+def contraste(vs, ruta, al):
+    """Compara elemento por elemento contra la cartilla; repetidos se emparejan en el orden del plano."""
     grupos = defaultdict(list)
     elems = dli.elementos(dli.leer(ruta))
-    for n, _, ls in elems:
-        grupos[re.sub(r'-\d+$', '', n)].append((n, ls))
+    for n, c, ls in elems:
+        grupos[re.sub(r'-\d+$', '', n)].append((n, c, ls))
     if not any(c for _, c, _ in elems):
-        al.append(('Cartilla', 'Vigas de fundación', 'ALTA', 'Cartilla', f'La cartilla tiene cantidad 0 en los {len(elems)} elementos; confirmar en DL-NET que el peso total no de cero.'))
+        al.append(('Cartilla', '-', 'ALTA', 'Cartilla', f'La cartilla tiene cantidad 0 en los {len(elems)} elementos; confirmar en DL-NET que el peso total no de cero.'))
     filas = []
     for v in vs:
         g = grupos[v['nombre']]
-        nombre, ls = g.pop(0) if g else (None, [])
+        nombre, veces, ls = g.pop(0) if g else (None, None, [])
         v['id'] = nombre or v['nombre']
+        if v.get('son') and veces and veces != v['veces']:
+            al.append(('Cartilla', v['id'], 'ALTA', 'Cartilla', f'El plano indica {v["veces"]} muros iguales y la cartilla tiene {veces}.'))
         plano, cart = Counter(), Counter()
         for b in v['barras']:
-            plano[b['tipo'], b['num'], round(b['L'] if b['tipo'] == 'R' else b.get('a', 0), 2)] += b['cant']
+            if 'corte' in b:
+                plano[b['tipo'], b['num'], tuple(round(b[k], 2) for k in (('L',) if b['tipo'] == 'R' else ('a', 'b')) if b.get(k))] += b['cant']
         ganchos = defaultdict(set)
         for x in ls:
             t, c, n, med, gan = dli.interpretar(x)
-            cart[t, n, round(med[0], 2)] += c
+            k = t, n, tuple(round(m, 2) if isinstance(m, float) else m for m in med)
+            # 3 cm o menos es redondeo de recubrimiento, no otra barra
+            igual = [p for p in plano if p[:2] == k[:2] and len(p[2]) == len(k[2]) and all(isinstance(j, float) and abs(i - j) < .035 for i, j in zip(p[2], k[2]))]
+            cart[min(igual, key=lambda p: sum(abs(i - j) for i, j in zip(p[2], k[2]))) if igual else k] += c
             if t != 'R':
                 ganchos[t, n].add(gan)
         for (t, n), gs in ganchos.items():
             if n in mv.GANCHO_EST and gs != {mv.GANCHO_EST[n]}:
                 al.append(('Cartilla', v['id'], 'MEDIA', 'Cartilla', f'{t} de {NUM[n][0]} con gancho {sorted(gs)} m; en el resto de la cartilla ese diámetro usa {mv.GANCHO_EST[n]:.2f} m.'))
-        for k in sorted(set(plano) | set(cart)):
-            filas.append((v['hoja'], v['id'], k[0], NUM[k[1]][0], k[2], plano[k], cart[k]))
+        for k in sorted(set(plano) | set(cart), key=str):
+            filas.append((v['hoja'], v['id'], k[0], NUM[k[1]][0], ' x '.join(f'{x:.2f}' if isinstance(x, float) else x for x in k[2]), plano[k], cart[k]))
     for g in grupos.values():
-        filas += [('-', n, '-', '-', '-', 0, 'solo en cartilla') for n, _ in g]
+        filas += [('-', n, '-', '-', '-', 0, 'solo en cartilla') for n, _, _ in g]
     return filas
 
 
@@ -83,9 +91,13 @@ def hoja(wb, titulo, cab, filas, anchos, nota=None):
 
 
 def tipo_de_plano(ruta):
-    """-> ('vigas' | 'losa' | None, rotulos leidos, textos que parecen refuerzo y no se entienden)"""
+    """-> ('vigas' | 'muros' | 'malla' | 'losa' | None, rotulos leidos, textos que parecen refuerzo y no se entienden)"""
     leidos, raros, viga, tipos = 0, set(), False, set()
     for _, _, T in abrir(ruta):
+        if muros.es_muros(T):
+            return 'muros', sum(bool(muros.VERTICAL.match(t['texto']) or muros.TRANSV.match(t['texto'])) for t in T), raros
+        if c := losas_base.capas(T):
+            return 'malla', len(c), raros
         viga |= any(t['texto'].startswith('V-F') for t in T)
         for t in T:
             bs = interpretar(t)
@@ -118,12 +130,18 @@ def leer(planos, al):
                 for v in nuevas:
                     v['veces'] = p['veces']
                 vs += nuevas
-            elif tipo == 'losa':
+            elif tipo == 'muros':
+                nuevos = muros.leer_plano(p['ruta'], h, al)
+                for v in nuevos:
+                    v['veces'] = p['veces'] * v['son']
+                vs += nuevos
+            elif tipo:
                 elem = re.sub(r'\s+', ' ', nombre.split(h, 1)[-1]).strip(' -_') or nombre
-                losas.append(dict(hoja=h, elemento=elem, veces=p['veces'], barras=leer_losa(p['ruta'], h, elem, al)))
+                barras = (losas_base.leer if tipo == 'malla' else leer_losa)(p['ruta'], h, elem, al)
+                losas.append(dict(hoja=h, elemento=elem, veces=p['veces'], barras=barras))
             else:
                 ej = '; '.join(sorted(raros)[:15])
-                al.append((h, nombre, 'ALTA', 'Alcance', 'Plano NO cuantificado: el aplicativo lee despieces de vigas de fundación y refuerzo adicional de losas.'
+                al.append((h, nombre, 'ALTA', 'Alcance', 'Plano NO cuantificado: el aplicativo lee despieces de vigas de fundación, muros, refuerzo adicional y mallas de losas.'
                            + (f' Textos de refuerzo sin leer ({len(raros)}): {ej}' if raros else '')))
         except Exception as e:
             tipo = None
@@ -132,22 +150,32 @@ def leer(planos, al):
     return vs, losas, estado
 
 
-def generar(planos, salida, titulo, cartilla=None, dli_salida=None):
-    """Escribe el Excel y, con una cartilla base, el .dli. -> resumen para la pantalla."""
+def lineas(barras):
+    """Una línea DL-NET por figura distinta, con las cantidades sumadas."""
+    c = Counter()
+    for b in barras:
+        if 'corte' in b:
+            c[dli.linea(dict(b, cant=0))[1:]] += b['cant']
+    return [f'{n}{x}' for x, n in c.items()]
+
+
+def generar(planos, salida, titulo, cartillas=(), dli_salida=None):
+    """Escribe el Excel y, si hay cartillas, el .dli sobre la primera y el contraste con todas. -> resumen para la pantalla."""
     abrir.cache_clear()
     al, cont = [], []
     vs, losas, estado = leer(planos, al)
     regs = None
-    if cartilla:
+    for c in cartillas:
         try:
-            regs = dli.leer(cartilla)
-            nombres = {re.sub(r'-\d+$', '', n) for n, _, _ in dli.elementos(regs)}
+            r = dli.leer(c)
+            nombres = {re.sub(r'-\d+$', '', n) for n, _, _ in dli.elementos(r)}
         except Exception as e:
-            regs = None
-            al.append(('Cartilla', '-', 'ALTA', 'Cartilla', f'No se pudo leer el .dli elegido: {e}. No se genera el archivo de DL-NET.'))
-        else:
-            if nombres & {v['nombre'] for v in vs}:
-                cont = contraste_vigas(vs, cartilla, al)
+            al.append(('Cartilla', '-', 'ALTA', 'Cartilla', f'No se pudo leer un .dli elegido: {e}. No se usa.'))
+            continue
+        regs = regs or r
+        suyos = [v for v in vs if v['nombre'] in nombres and 'id' not in v]
+        if suyos:
+            cont += contraste(suyos, c, al)
     total = Counter(v['nombre'] for v in vs)
     visto = Counter()
     for v in vs:
@@ -158,12 +186,13 @@ def generar(planos, salida, titulo, cartilla=None, dli_salida=None):
     for x in vs + losas:
         for b in x['barras']:
             kilos[b['num']] += (mv.peso(b) or 0) * x['veces']
-    al.sort(key=lambda a: (ORDEN[a[2]], a[0], a[1]))
+    al = sorted(dict.fromkeys(al), key=lambda a: (ORDEN[a[2]], a[0], a[1]))
     excel(salida, titulo, vs, losas, al, cont, estado)
 
     if regs and (vs or losas):
-        el = [(v['id'], v['veces'], [dli.linea(b) for b in v['barras'] if 'corte' in b]) for v in vs]
-        el += [(f'{l["hoja"]} {l["elemento"]}'[:30].strip(), l['veces'], [dli.linea(b) for b in l['barras']]) for l in losas]
+        el = [(v['id'], v['veces'], lineas(v['barras'])) for v in vs]
+        el += [(f'{l["hoja"]} {l["elemento"]}'[:30].strip(), l['veces'], lineas(l['barras'])) for l in losas]
+        el = [e for e in el if e[2]]
         dli.escribir(dli_salida, dli.con_elementos(regs, el))
         if dli.elementos(dli.leer(dli_salida)) != el:
             raise ValueError('el .dli generado no se lee igual a lo calculado')
@@ -182,7 +211,10 @@ SUPUESTOS = [
     'Pesos por metro nominales: 1/4" 0,249; 3/8" 0,56; 1/2" 0,994; 5/8" 1,552; 3/4" 2,235; 7/8" 3,042; 1" 3,973 kg/m.',
     'Separación de estribos: NSR-10 C.15.13.4 (vigas de amarre de cimentación). Escuadras: C.7.1.2 (12 db). Confirmar en la publicación oficial.',
     'En el .dli las barras en L y en C llevan la longitud total del rótulo y la medida de cada escuadra, redondeada al centímetro.',
-    'No se cuantifican mallas, muros, pilas, columnas, vigas aéreas, escaleras ni detalles típicos.']
+    'Muros: recubrimiento 2 cm; estribos y ganchos por piso multiplicados por los pisos de cada sección; horizontales por capa dibujada, acortadas en los bordes como muestra el dibujo.',
+    'Muros: los ganchos por estribo de borde se cuentan en el dibujo. Los rótulos que se contradicen quedan en Alertas.',
+    'Mallas: área del rectángulo de la losa medida en el dibujo, paneles de 2,35 x 6,00 m con 11,6 m2 útiles. Es una estimación hasta tener la modulación.',
+    'No se cuantifican pilas, columnas, vigas aéreas, escaleras ni detalles típicos.']
 
 
 def excel(salida, titulo, vs, losas, al, cont, estado):
@@ -199,8 +231,9 @@ def excel(salida, titulo, vs, losas, al, cont, estado):
                           b['sobra'] / g if g else b.get('g'), b.get('corte'), v['veces'], NUM[b['num']][1], None, dli.linea(b) if 'corte' in b else None])
     for l in losas:
         for b in l['barras']:
-            filas.append([l['hoja'], l['elemento'], b['texto'], 'Recta', NUM[b['num']][0], b['cant'], b['sep'], None, None,
-                          0, None, b['L'], l['veces'], NUM[b['num']][1], None, dli.linea(b)])
+            malla = b['tipo'] == 'M'
+            filas.append([l['hoja'], l['elemento'], b['texto'], FORMA['M', None] if malla else 'Recta', NUM[b['num']][0], b['cant'], b['sep'],
+                          f'{b["a"]:.2f} x {b["b"]:.2f}' if malla else None, None, 0, None, b['corte'], l['veces'], NUM[b['num']][1], None, dli.linea(b)])
     ws, f0 = hoja(wb, 'Memorias', ['Plano', 'Elemento', 'Rótulo leído', 'Forma', 'Diámetro', 'Cantidad', 'Separación (m)',
                                    'Medidas estribo o gancho (m)', 'Tramo recto medido (m)', 'No. ganchos', 'Longitud por gancho (m)',
                                    'Longitud de corte (m)', 'Veces que se repite', 'Peso (kg/m)', 'Peso total (kg)', 'Línea DL-NET'],
@@ -212,8 +245,8 @@ def excel(salida, titulo, vs, losas, al, cont, estado):
             ws.cell(r, c).number_format = '#,##0.00'
 
     if cont:
-        w, f = hoja(wb, 'Contraste vigas', ['Plano', 'Viga (nombre en cartilla)', 'Tipo', 'Diámetro', 'Longitud o lado (m)', 'Cantidad en plano', 'Cantidad en cartilla', 'Diferencia', 'Estado'],
-                    cont, [9, 24, 8, 10, 18, 16, 18, 12, 14], 'R = longitudinal, E = estribo (lado corto), G = gancho (largo)')
+        w, f = hoja(wb, 'Contraste', ['Plano', 'Elemento (nombre en cartilla)', 'Tipo', 'Diámetro', 'Medida (m)', 'Cantidad en plano', 'Cantidad en cartilla', 'Diferencia', 'Estado'],
+                    cont, [9, 24, 8, 10, 18, 16, 18, 12, 14], 'R = barra longitudinal (longitud total), E = estribo (lados), G = gancho u horizontal con ganchos (tramo recto)')
         for r in range(f, w.max_row + 1):
             w.cell(r, 8, f'=F{r}-G{r}')
             w.cell(r, 9, f'=IF(H{r}=0,"Igual","DIFERENTE")')
