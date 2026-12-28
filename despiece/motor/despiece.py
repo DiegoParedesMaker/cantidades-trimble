@@ -602,7 +602,7 @@ def hojas_modelo(wb, mod):
             w.cell(r, 8).number_format = '#,##0.00'
 
 
-def diagnostico(planos, modelos=()):
+def diagnostico(planos, modelos=(), separacion=None):
     """Todo lo que hace falta para saber por que un plano no se lee, sin tener el PDF. No sale del navegador."""
     abrir.cache_clear()
     TRAZAS.clear()
@@ -634,7 +634,7 @@ def diagnostico(planos, modelos=()):
             d['error'] = traceback.format_exc()
     ms, con = [], False
     for r in modelos:
-        mod, mamp = leer_modelo([r], al)
+        mod, mamp = leer_modelo([r], al, separacion)
         con |= bool(mod)
         ms.append(mamp and dict(mamposteria=[[t[k] if isinstance(t[k], str) else round(t[k], 3) for k in ('nivel', 'tipo', 'clase', 'forma', 'largo', 'alto', 'espesor')] for t in mamp['tramos']]) or mod and dict(losas=mod['losas'], muros=[[m['nivel'], m['tipo'], *(round(m[k], 3) for k in ('espesor', 'largo', 'alto', 'neta'))] for m in mod['muros']]))
     vs, losas, estado, _ = leer(planos, al, con)

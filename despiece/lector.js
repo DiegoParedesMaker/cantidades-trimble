@@ -49,7 +49,7 @@ onmessage = async ({ data: { planos, cartillas = [], modelos = [], titulo, separ
     datos.modelos = modelos.map((b, i) => { py.FS.writeFile(`/tmp/${i}.ifc`, b); return `/tmp/${i}.ifc`; });
     py.globals.set("entrada", JSON.stringify(datos));
     if (diagnostico) {
-      const texto = py.runPython(`json.dumps(despiece.diagnostico(json.loads(entrada)["planos"], json.loads(entrada)["modelos"]), default=str, ensure_ascii=False)`);
+      const texto = py.runPython(`json.dumps(despiece.diagnostico(json.loads(entrada)["planos"], json.loads(entrada)["modelos"], json.loads(entrada).get("separacion")), default=str, ensure_ascii=False)`);
       limpiar(py);
       return postMessage({ diagnostico: texto });
     }

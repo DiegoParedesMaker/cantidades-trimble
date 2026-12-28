@@ -54,9 +54,46 @@ def _une(tramos, junta=.05):
     return sal
 
 
+def _huecos(M, vanos, o, u):
+    """Huella de cada vano en el plano del muro; si viene por caras, el rectángulo que lo encierra."""
+    sal = []
+    for w in vanos:
+        m = ifc._colocacion(M, M[w][5])
+        for i in (i for r in M[M[w][6]][2] if M[r][1] == 'Body' for i in M[r][3]):
+            if M.tipo(i) == 'IFCFACETEDBREP':
+                q = [[c - k for c, k in zip(ifc._pto(m, p), o)] for c in ifc._caras(M, M[i][0]) for b in c for p in b]
+                xs, zs = [ifc._dot(p, u) for p in q], [p[2] for p in q]
+                sal.append([(min(xs), min(zs)), (max(xs), min(zs)), (max(xs), max(zs)), (min(xs), max(zs))])
+            else:
+                sal += [ifc._proyecta(s, o, u, ifc.EJES[3])[0] for s in ifc._solidos(M, i, m)]
+    return sal
+
+
+def _de_caras(M, m, caras, vanos, esc):
+    """Como _muro, para un muro dado por sus caras: en Revit el eje x del muro es su largo, y basta la silueta de una cara."""
+    ys = [p[1] for c in caras for q in c for p in q]
+    y0, y1 = min(ys), max(ys)
+    lado = [q for c in caras if all(abs(p[1] - y1) < 1e-4 / esc for q in c for p in q) for q in c]
+    if not lado or (y1 - y0) * esc > .4 or abs(m[3][2]) < .999:
+        raise ifc.NoMedible('muro curvo o de planta irregular')
+    u, v = m[1], m[2]
+    ox, oy, oz = ifc._dot(m[0], u), ifc._dot(m[0], v), m[0][2]
+    huecos = _huecos(M, vanos, m[0], u)
+    silueta = [[(p[2], p[0]) for p in q] for q in lado]
+    xs, celdas = sorted({p[0] for q in lado for p in q} | {p[0] for h in huecos for p in h}), []
+    for a, b in zip(xs, xs[1:]):
+        if b - a > 1e-6:
+            x = (a + b) / 2
+            quitar = [t for h in huecos for t in ifc._tramos([[(q, p) for p, q in h]], x)]
+            celdas += [((ox + a) * esc, (ox + b) * esc, (oz + p) * esc, (oz + q) * esc) for p, q in _menos(ifc._tramos(silueta, x), quitar)]
+    return u, v, (oy + (y0 + y1) / 2) * esc, (y1 - y0) * esc, celdas
+
+
 def _muro(M, e, vanos, esc):
     """-> eje en planta (origen, dirección), espesor y celdas (x0, x1, z0, z1) macizas, en metros."""
     m = ifc._colocacion(M, M[e][5])
+    if M[e][6] and (caras := [c for r in M[M[e][6]][2] if M[r][1] == 'Body' for i in M[r][3] if M.tipo(i) == 'IFCFACETEDBREP' for c in ifc._caras(M, M[i][0])]):
+        return _de_caras(M, m, caras, vanos, esc)
     cuerpo = [s for r in M[M[e][6]][2] if M[r][1] == 'Body' for i in M[r][3] for s in _piezas(M, i, m)] if M[e][6] else []
     suma, resta = [s for s in cuerpo if not s[0]], [s for s in cuerpo if s[0]]
     if len(suma) != 1 or abs(ifc._unit(suma[0][2])[2]) < .999:
@@ -70,11 +107,11 @@ def _muro(M, e, vanos, esc):
     plano = lambda q: [(ifc._dot(p, u), ifc._dot(p, v)) for p in q]
     huella = ifc._tramos([plano(base)], medio)
     if len(huella) != 1 or esp * esc > .4:
-        raise ifc.NoMedible('muro con planta irregular')
+        raise ifc.NoMedible('muro curvo o de planta irregular')
     x0, x1 = huella[0]
     z0, z1 = sorted((base[0][2], base[0][2] + d[2]))
     o = (0., 0., 0.)
-    huecos = [ifc._proyecta(s, o, u, ifc.EJES[3])[0] for s in resta if s[1]] + [ifc._proyecta(s, o, u, ifc.EJES[3])[0] for w in vanos for s in ifc._cuerpo(M, w)]
+    huecos = [ifc._proyecta(s, o, u, ifc.EJES[3])[0] for s in resta if s[1]] + _huecos(M, vanos, o, u)
     planos = []
     for _, solido, corte in resta:
         if solido is None:

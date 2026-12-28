@@ -127,6 +127,8 @@ def calcular(vs, losas, M, mod, mamp, al):
     if vol and 'vigueta' in kg and 'vigueta' not in vol and 'viga' in vol:
         kg['viga'] = kg.get('viga', 0.) + kg.pop('vigueta')
         al.append(('Modelo', 'Viguetas', 'BAJA', 'Tenores', 'El modelo no distingue las viguetas de las vigas: van juntas en un solo tenor.'))
+    if 'zapata' in vol and 'zapata' in est and 'zapata' not in falta and abs(vol['zapata'] / est['zapata'] - 1) > .05:
+        al.append(('Modelo', 'Zapatas', 'ALTA', 'Coherencia', f'El modelo tiene {vol["zapata"]:.2f} m³ de zapatas y el cuadro del plano da {est["zapata"]:.2f} m³. Uno de los dos no está al día, o faltan planos por marcar: confirmar medidas y acero.'))
     filas = []
     for t, nombre in TIPOS.items():
         if t not in kg and t not in vol:

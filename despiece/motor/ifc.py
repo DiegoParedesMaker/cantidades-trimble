@@ -194,6 +194,35 @@ def _cuerpo(M, e):
     return [s for r in (M[M[e][6]][2] if M[e][6] else ()) if M[r][1] == 'Body' for i in M[r][3] for s in _solidos(M, i, m)]
 
 
+def _caras(M, i):
+    """Caras de una cáscara: cada una, su lista de contornos con los puntos en el sentido que manda el modelo."""
+    return [[[tuple(M[p][0]) for p in M[M[b][0]][0]][::1 if M[b][1] == '.T.' else -1] for b in M[f][0]] for f in M[i][0]]
+
+
+def _orientar(caras):
+    """Las superficies sueltas no traen un sentido común: se voltean cara a cara. Solo hay volumen si cada arista la comparten dos caras."""
+    if any(len(f) != 1 for f in caras):
+        raise NoMedible('superficie con huecos')
+    aristas = lambda ps: zip(ps, ps[1:] + ps[:1])
+    vecinas = {}
+    for k, (ps,) in enumerate(caras):
+        for p, q in aristas(ps):
+            vecinas.setdefault(frozenset((p, q)), []).append(k)
+    if any(len(d) != 2 for d in vecinas.values()):
+        raise NoMedible('superficie abierta')
+    sal, cola = {0: caras[0][0]}, [0]
+    while cola:
+        k = cola.pop()
+        for p, q in aristas(sal[k]):
+            for j in vecinas[frozenset((p, q))]:
+                if j not in sal:
+                    sal[j] = caras[j][0][::-1] if (p, q) in aristas(caras[j][0]) else caras[j][0]
+                    cola.append(j)
+    if len(sal) != len(caras):
+        raise NoMedible('superficie en varias partes')
+    return [[sal[k]] for k in sorted(sal)]
+
+
 def _vol(M, i):
     """-> (volumen de un ítem en unidades del modelo, si es exacto)"""
     t, a = M.tipo(i), M[i]
@@ -208,14 +237,12 @@ def _vol(M, i):
         c, hs = _perfil(M, a[0])
         area = lambda q: abs(sum(p[0] * r[1] - r[0] * p[1] for p, r in zip(q, q[1:] + q[:1]))) / 2
         return (area(c) - sum(map(area, hs))) * a[3] * abs(_unit(M[a[2]][0])[2]), True
-    if t == 'IFCFACETEDBREP':
-        v = 0.
-        for f in M[a[0]][0]:
-            for b in M[f][0]:
-                ps = [M[p][0] for p in M[M[b][0]][0]]
-                ps = ps if M[b][1] == '.T.' else ps[::-1]
-                v += sum(_dot(ps[0], _cruz(p, q)) for p, q in zip(ps[1:], ps[2:]))
-        return abs(v) / 6, True
+    if t in ('IFCFACETEDBREP', 'IFCFACEBASEDSURFACEMODEL'):
+        suelta, v = t == 'IFCFACEBASEDSURFACEMODEL', 0.
+        for c in a[0] if suelta else a:
+            caras = _caras(M, c)
+            v += abs(sum(_dot(ps[0], _cruz(p, q)) for f in (_orientar(caras) if suelta else caras) for ps in f for p, q in zip(ps[1:], ps[2:])))
+        return v / 6, True
     raise NoMedible(f'sólido {t}')
 
 

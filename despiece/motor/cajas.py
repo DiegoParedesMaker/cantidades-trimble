@@ -334,6 +334,21 @@ def cruzar(vs, plantas, al):
         if n != cols[k]:
             al.append((con[k]['hoja'] if k in con else '-', k, 'ALTA', 'Coherencia', f'El despiece dice {n} columna(s) y la planta de localización muestra {cols[k]}. Se cuantifica lo que dice el despiece; confirmar antes de pedir acero.'))
     vigas = [v for v in suyos if v.get('clase') == 'Viga']
+    rotulo = []
+    for v in vigas:      # la planta repite el nombre de otra viga y solo la sección delata cuál es
+        niv = 'CIM' if v['nivel'].startswith('CIM') else v['nivel']
+        if (niv, v['base']) in vig or not v.get('seccion'):
+            continue
+        es = lambda q, w: abs(q[0] - w['seccion'][0]) < .006 and abs(q[1] - w['seccion'][1]) < .006
+        for k, (n, secs) in list(vig.items()):
+            w = next((w for w in vigas if w is not v and w['base'] == k[1] and w.get('seccion') and ('CIM' if w['nivel'].startswith('CIM') else w['nivel']) == niv == k[0]), None)
+            mal = [q for q in secs if es(q, v)]
+            if w and len(secs) == 2 and mal and any(es(q, w) for q in secs) and not es(mal[0], w) and n == v['son'] + w['son']:
+                vig[k], vig[niv, v['base']] = [w['son'], secs - set(mal)], [v['son'], set(mal)]
+                rotulo.append(f'{v["son"]} vigas {v["nombre"]} figuran como {k[1]} ({mal[0][0] * 100:.0f}x{mal[0][1] * 100:.0f})')
+                break
+    if rotulo:
+        al.append(('-', 'Vigas', 'REVISAR', 'Coherencia', f'Rótulo repetido en la planta: {"; ".join(rotulo)}. Por sección y cantidad coinciden con el despiece; confirmar el nombre con el diseñador.'))
     niveles, secc, cant, sin, usadas = {k[0] for k in vig}, {}, [], [], set()
     otro = set()
     for v in vigas:
