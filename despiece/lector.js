@@ -18,7 +18,7 @@ async function preparar() {
   const py = await loadPyodide();
   await py.loadPackage(PAQUETES.map(p => WHL + p));
   py.FS.mkdirTree("/motor");
-  for (const f of ["lector", "vigas", "columnas", "cimentacion", "pilotes", "dwg", "dwgcol", "muros", "pantallas", "losas_base", "cajas", "dli", "ifc", "modelo", "mamposteria", "tenores", "despiece"]) {
+  for (const f of ["lector", "vigas", "columnas", "cimentacion", "pilotes", "dwg", "dwgcol", "muros", "pantallas", "losas_base", "cajas", "dli", "ifc", "modelo", "bordes", "mamposteria", "tenores", "despiece"]) {
     const r = await fetch(new URL(`motor/${f}.py${self.location.search}`, self.location));
     if (!r.ok) throw new Error(`no se pudo cargar ${f}.py`);
     py.FS.writeFile(`/motor/${f}.py`, await r.text());
@@ -57,7 +57,7 @@ async function guardar(py, p, i) {
   return plano;
 }
 
-onmessage = async ({ data: { planos, cartillas = [], modelos = [], titulo, separacion, diagnostico, excel } }) => {
+onmessage = async ({ data: { planos, cartillas = [], modelos = [], titulo, separacion, genericas, diagnostico, excel } }) => {
   try {
     const py = await (motor ??= preparar());
     if (excel) {
@@ -68,7 +68,7 @@ onmessage = async ({ data: { planos, cartillas = [], modelos = [], titulo, separ
       return postMessage({ res, dli: res.errores.length ? undefined : py.FS.readFile("/tmp/e.dli") });
     }
     const limpiar = py => py.FS.readdir("/tmp").filter(f => /^\d+\.(pdf|ifc|json)$/.test(f)).forEach(f => py.FS.unlink("/tmp/" + f));
-    const datos = { titulo, separacion, planos: [] };
+    const datos = { titulo, separacion, genericas, planos: [] };
     for (const [i, p] of planos.entries()) datos.planos.push(await guardar(py, p, i));
     datos.cartillas = cartillas.map((b, i) => { py.FS.writeFile(`/tmp/${i}.dli`, b); return `/tmp/${i}.dli`; });
     datos.modelos = modelos.map((b, i) => { py.FS.writeFile(`/tmp/${i}.ifc`, b); return `/tmp/${i}.ifc`; });
@@ -82,7 +82,7 @@ onmessage = async ({ data: { planos, cartillas = [], modelos = [], titulo, separ
     const res = JSON.parse(py.runPython(`
 e = json.loads(entrada)
 if os.path.exists("/tmp/s.ifc"): os.remove("/tmp/s.ifc")
-json.dumps(despiece.generar(e["planos"], "/tmp/s.xlsx", e["titulo"], e["cartillas"], "/tmp/s.dli", e["modelos"], e.get("separacion"), "/tmp/s.ifc"))`));
+json.dumps(despiece.generar(e["planos"], "/tmp/s.xlsx", e["titulo"], e["cartillas"], "/tmp/s.dli", e["modelos"], e.get("separacion"), "/tmp/s.ifc", e.get("genericas") or ""))`));
     limpiar(py);
     postMessage({ res, xlsx: py.FS.readFile("/tmp/s.xlsx"), dli: res.dli ? py.FS.readFile("/tmp/s.dli") : undefined, ifc: res.mamposteria ? py.FS.readFile("/tmp/s.ifc") : undefined });
   } catch (e) {

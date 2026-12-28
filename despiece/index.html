@@ -41,6 +41,7 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
 <p>Si el alzado de un muro y sus secciones están en hojas distintas, márcalas todas.</p>
 <p>De un <b>.dwg</b> se leen los despieces de vigas, columnas y pilas dibujados a escala en el espacio modelo. Si marcas también el modelo <b>.ifc</b>, el Excel compara los metros de viga y de columna. No marques el PDF y el DWG del mismo despiece: el acero se sumaría dos veces.</p>
 <p>Para las mallas electrosoldadas marca también el modelo <b>.ifc</b> estructural del edificio, uno solo: el plano dice qué malla lleva cada placa y el modelo da su área. Con ese modelo también salen los tenores.</p>
+<p>Marca también la hoja de <b>especificaciones</b>: los detalles que se dibujan una sola vez, como la unión placa-muro o muro-muro, se aplican a todos los bordes medidos en el modelo.</p>
 <p>Para las dovelas de los muros no estructurales marca además el modelo <b>.ifc</b> arquitectónico o de mampostería.</p>
 <details id="masonry"><summary>Separación máxima de dovelas</summary>
   <p>Son las del plano de no estructurales. Cámbialas si tu proyecto pide otras.</p>
@@ -48,6 +49,11 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
   <label class="f">Muros de más de 2,60 m de alto (m) <input type="number" id="s-alto" min="0.4" max="4" step="0.05" value="1.5"></label>
   <label class="f">Antepechos (m) <input type="number" id="s-antepecho" min="0.4" max="4" step="0.05" value="2.4"></label>
   <label class="f"><input type="checkbox" id="s-todos"> Contar también los muros cuyo tipo no dice si son de mampostería, por ejemplo "Divisorios"</label>
+</details>
+<details><summary>Detalle genérico de vigas de borde (V-T, B-T, N-T)</summary>
+  <p>Si la planta rotula estas vigas y ningún plano trae su despiece, escribe aquí el detalle, una viga por línea. El aplicativo mide en la planta todos los metros y le aplica ese refuerzo.</p>
+  <label class="f" for="generic">Ejemplo de escritura: V-T: 4#5 + E#3 c/0.20</label>
+  <textarea id="generic" rows="2" style="width:100%;box-sizing:border-box"></textarea>
 </details>
 <p id="basis"></p>
 <ul id="chosen"></ul>
@@ -80,7 +86,7 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "10";
+const VERSION = "11";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { note("mensaje", text); $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -148,7 +154,7 @@ async function openFolder(folder) {
 // "Planta N2 a N6" son 5 niveles; lo demás queda en 1 y lo ajusta la persona.
 const TIPOS = { vigas: "Despiece de vigas", columnas: "Despiece de columnas", pilas: "Pilas", cimentacion: "Vigas de fundación", muros: "Despiece de muros", pantallas: "Muros con alzado y secciones",
   cajas: "Despiece de vigas o columnas en recuadros", zapatas: "Cuadro de zapatas", planta: "Planta: se cruza con los despieces",
-  losa: "Refuerzo de losa", malla: "Malla base de losa", localizacion: "Localización de columnas",
+  losa: "Refuerzo de losa", adicional: "Refuerzo adicional de losa", detalles: "Detalles genéricos: se aplican en el modelo", malla: "Malla base de losa", localizacion: "Localización de columnas",
   pilotes: "Pilotes", cabezales: "Cabezales", dwg: "Vigas en DWG", dwg_columnas: "Columnas en DWG", dwg_pilas: "Pilas en DWG", informativo: "Sin despiece: planta, índice o notas" };
 const guess = name => { const m = name.match(/N(\d+) a N(\d+)/i); return m && +m[2] > +m[1] ? m[2] - m[1] + 1 : 1; };
 function toggle(file, on) {
@@ -254,7 +260,7 @@ async function run() {
     const saved = basis.bytes();
     if (saved) cartillas.unshift(saved);
     say("Preparando el lector de planos. La primera vez puede tardar un minuto…");
-    out = await read({ planos, cartillas, modelos, separacion: spacing(), titulo: `${project?.name || "Proyecto"} - despiece de refuerzo` });
+    out = await read({ planos, cartillas, modelos, separacion: spacing(), genericas: $("generic").value, titulo: `${project?.name || "Proyecto"} - despiece de refuerzo` });
     if (!saved && dlis.length && out.res.dli) basis.keep(dlis[0].name, cartillas[0]);
     show(out.res);
   } finally { busy = false; drawChosen(); }

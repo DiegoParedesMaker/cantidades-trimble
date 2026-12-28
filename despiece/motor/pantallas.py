@@ -232,7 +232,7 @@ def _cruzan(barras, p, alto):
 
 def _muro(a, secs, al):
     h, n, pisos = a['hoja'], a['nombre'], a['pisos']
-    v = dict(hoja=h, nombre=n, son=a['son'], barras=list(a['barras']), largos={}, filas={})
+    v = dict(hoja=h, nombre=n, son=a['son'], barras=list(a['barras']), largos={}, filas={}, flejes=set())
     nombres = [p['nombre'] for p in pisos]
     alto = abs(pisos[0]['y'] - pisos[1]['y'])
     medibles = all('y0' in b for b in a['barras'])
@@ -289,6 +289,8 @@ def _muro(a, secs, al):
                 continue
             clave = _clave(p['nombre'])
             v['largos'][clave] = s['medidas'][1], s['medidas'][0]
+            if s['estribos'] or s['u']:                 # la U también cierra el extremo
+                v['flejes'].add(clave)
             if sh:
                 v['filas'][clave] = fh['n'], sh
             if not nh or s['estribos'] and not entero and not f.get('estribos'):

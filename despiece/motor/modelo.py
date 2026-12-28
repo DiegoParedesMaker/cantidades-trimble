@@ -65,12 +65,19 @@ def especificaciones(ruta, hoja, nombre, al):
                 al.append((hoja, nombre, 'ALTA', 'Lectura', f'"{t["texto"]}": no se identificó a qué placa pertenece. No se cuantifica.'))
         for tit, ms in grupos.items():
             nums = [_malla(d, s) for d, s, _ in ms]
-            if ZONAS.search(_norma(tit)):
-                al.append((hoja, tit, 'ALTA', 'Alcance', f'La malla ({"; ".join(sorted({m[2] for m in ms}))}) va por zonas (centro, apoyos o recuadros), no en toda la placa. No se cuantifica con el área total; falta la modulación.'))
-            elif None in nums:
+            esp = re.search(r'E\s*=\s*(\d?\.\d+)', _norma(tit))
+            zonas = ZONAS.search(_norma(tit)) or esp
+            if None in nums:
                 al.append((hoja, tit, 'ALTA', 'Alcance', f'No hay una malla comercial definida para {"; ".join(m[2] for m, n in zip(ms, nums) if n is None)}. No se cuantifica.'))
             else:
-                sal.append(dict(hoja=hoja, titulo=tit, pisos=_pisos(tit) or (de_planta if 'ENTREPISO' in _norma(tit) else set()), capas=nums, traslapo=lap))
+                e = dict(esp=esp and float(esp[1]))
+                if zonas:                               # el detalle rotula la misma malla en varios puntos: una capa por diámetro
+                    t0 = next(t for t in T if t['texto'] == tit)
+                    e['prolonga'] = sum(t['texto'] in ('0.50', '.50') and 0 < t0['y'] - t['y'] < 200 and abs(t['x'] - t0['x']) < 300 for t in T) >= 2
+                    nums = sorted(set(nums), reverse=True)
+                    al.append((hoja, tit, 'REVISAR', 'Alcance', f'Detalle típico: se toma {" y ".join(f"malla {n}" for n in nums)} en toda la placa{f" de {esp[1]} m" if esp else ""} (una capa por cada diámetro rotulado; la que sube sobre los apoyos es la misma malla).'
+                               + (' Donde limita con otra placa, la malla superior se prolonga 0,50 m y la inferior lleva un empalme de 1,00 m, como en el detalle.' if e['prolonga'] else '') + ' Área medida en el modelo; no reemplaza la modulación.'))
+                sal.append(dict(e, hoja=hoja, titulo=tit, pisos=_pisos(tit) or (de_planta if 'ENTREPISO' in _norma(tit) else set()), capas=nums, traslapo=lap))
     return sal
 
 
@@ -104,7 +111,7 @@ def _asignar(esps, losas, al):
             g = [l for l in aereas if num[id(l)] is not None]
         else:
             g = []
-        g = [l for l in g if id(l) not in ya]
+        g = [l for l in g if id(l) not in ya and (not e.get('esp') or abs(l['espesor'] - e['esp']) < .006)]
         ya |= {id(l) for l in g}
         if not g:
             al.append((e['hoja'], e['titulo'], 'ALTA', 'Modelo', 'No se encontró en el modelo la placa que corresponde a esta malla. No se cuantifica.'))
@@ -132,7 +139,8 @@ def mallas(esps, losas, al):
         for n in sorted(set(e['capas'])):
             c = e['capas'].count(n)
             neta = round(l['neta'], 2)
-            filas.append(dict(hoja=e['hoja'], nivel=l['nivel'], num=n, capas=c, neta=neta, traslapo=lap, util=util, paneles=math.ceil(round(neta * c / util, 6))))
+            extra = round((l.get('limite') or 0) * (.5 if n == max(e['capas']) else 1.), 2) if e.get('prolonga') else 0.
+            filas.append(dict(hoja=e['hoja'], nivel=l['nivel'], espesor=l['espesor'], num=n, capas=c, neta=neta, extra=extra, traslapo=lap, util=util, paneles=math.ceil(round((neta * c + extra) / util, 6))))
     return filas
 
 
@@ -168,7 +176,7 @@ def muros(vs, muros_ifc, al):
             cabe = sorted((m for m in libres if L - 2 * esp - .03 <= m['largo'] <= L + .06), key=lambda m: (abs(m['espesor'] - esp) > .005, abs(m['largo'] - L)))[:v['veces']]
             libres = [m for m in libres if not any(m is c for c in cabe)]
             filas.append(dict(piso=p, muro=v['nombre'], veces=v['veces'], largo=L, espesor=esp, modelo=len(cabe), otro=sum(abs(m['espesor'] - esp) > .005 for m in cabe),
-                              espesor_modelo=', '.join(sorted({f'{m["espesor"]:.2f}' for m in cabe})), neta=sum(m['neta'] for m in cabe),
+                              espesor_modelo=', '.join(sorted({f'{m["espesor"]:.2f}' for m in cabe})), neta=sum(m['neta'] for m in cabe), guids=[m['guid'] for m in cabe],
                               alto=cabe[0]['alto'] if cabe else None, filas=v.get('filas', {}).get(p)))
     for n in dict.fromkeys(f['muro'] for f in filas):
         faltan = [f for f in filas if f['muro'] == n and f['modelo'] < f['veces']]
