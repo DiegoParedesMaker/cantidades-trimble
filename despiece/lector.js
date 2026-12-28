@@ -1,0 +1,51 @@
+// Corre el lector de planos (Python) dentro del navegador: los planos no salen a ningún servidor.
+import { loadPyodide } from "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/pyodide.mjs";
+
+const WHL = "https://files.pythonhosted.org/packages/";
+const PAQUETES = [
+  "20/8b/28c4eaec9d6b036a52cb44720408f26b1a143ca9bce76cc19e8f5de00ab4/pdfminer_six-20260107-py3-none-any.whl",
+  "25/27/0b40cb094fe566445fef76ff5c458b63031baf17c246b40b116d472ce2ac/pdfplumber-0.11.11-py3-none-any.whl",
+  "c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl",
+  "c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl",
+  "db/8f/61959034484a4a7c527811f4721e75d02d653a35afb0b6054474d8185d4c/charset_normalizer-3.4.7-py3-none-any.whl"];
+
+let motor;
+async function preparar() {
+  const py = await loadPyodide();
+  await py.loadPackage(PAQUETES.map(p => WHL + p));
+  py.FS.mkdirTree("/motor");
+  for (const f of ["lector", "vigas", "dli", "despiece"]) {
+    const r = await fetch(new URL(`motor/${f}.py${self.location.search}`, self.location));
+    if (!r.ok) throw new Error(`no se pudo cargar ${f}.py`);
+    py.FS.writeFile(`/motor/${f}.py`, await r.text());
+  }
+  // pdfplumber importa módulos de imagen y cifrado que aquí no se usan (los PDF con clave se rechazan antes)
+  py.runPython(`
+import json, os, sys
+from unittest.mock import MagicMock
+for m in ("PIL", "PIL.Image", "PIL.ImageDraw", "pypdfium2", "cryptography", "cryptography.hazmat", "cryptography.hazmat.backends",
+          "cryptography.hazmat.primitives", "cryptography.hazmat.primitives.ciphers"):
+    sys.modules[m] = MagicMock()
+sys.path.insert(0, "/motor")
+import despiece
+`);
+  return py;
+}
+
+onmessage = async ({ data: { planos, cartilla, titulo } }) => {
+  try {
+    const py = await (motor ??= preparar());
+    postMessage({ aviso: "Leyendo los planos…" });
+    const datos = { titulo, planos: planos.map((p, i) => { py.FS.writeFile(`/tmp/${i}.pdf`, p.bytes); return { nombre: p.nombre, veces: p.veces, ruta: `/tmp/${i}.pdf` }; }) };
+    if (cartilla) py.FS.writeFile("/tmp/base.dli", cartilla);
+    py.globals.set("entrada", JSON.stringify({ ...datos, cartilla: cartilla ? "/tmp/base.dli" : null }));
+    const res = JSON.parse(py.runPython(`
+e = json.loads(entrada)
+json.dumps(despiece.generar(e["planos"], "/tmp/s.xlsx", e["titulo"], e["cartilla"], "/tmp/s.dli"))`));
+    planos.forEach((_, i) => py.FS.unlink(`/tmp/${i}.pdf`));
+    postMessage({ res, xlsx: py.FS.readFile("/tmp/s.xlsx"), dli: res.dli ? py.FS.readFile("/tmp/s.dli") : undefined });
+  } catch (e) {
+    if (!(await Promise.resolve(motor).catch(() => null))) motor = undefined;   // si falló la carga, el próximo intento empieza de nuevo
+    postMessage({ error: String(e.message || e).trim().split("\n").pop() });
+  }
+};

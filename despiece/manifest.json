@@ -1,0 +1,7 @@
+{
+  "title": "Despiece de refuerzo",
+  "description": "Lee los planos PDF de refuerzo del proyecto y entrega las memorias en Excel, la cartilla para DL-NET y las alertas de lo que no pudo leer.",
+  "url": "https://diegoparedesmaker.github.io/cantidades-trimble/despiece/index.html",
+  "icon": "https://diegoparedesmaker.github.io/cantidades-trimble/despiece/icon.svg",
+  "extensionType": ["project"]
+}
