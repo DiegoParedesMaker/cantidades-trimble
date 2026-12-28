@@ -104,6 +104,7 @@ def _muro(tit, T, esp, dibujo, patas, contornos, escala, ptm, hoja, al):
                 key=lambda t: abs(t['x'] - e['x']), default=None)
         if p:
             niveles[int(p['texto'].split()[1])] = e
+    v['largos'] = {p: (largo[e['v']], e['v']) for p, e in niveles.items() if largo[e['v']]}
     secc = []
     for t in T:
         m = PISOS.match(t['texto'])
