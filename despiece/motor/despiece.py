@@ -201,6 +201,7 @@ def leer(planos, al, con_modelo=False, genericas=None):
             for v in bordes.vigas_borde(p['ruta'], h, elem, p['veces'], genericas or {}, al):
                 v['veces'], v['lector'] = p['veces'], 'vigas_borde'
                 vs.append(v)
+                tipos = tipos or ['vigas_borde']
             for clave, d in bordes.detalles(p['ruta'], h).items():
                 dets.setdefault(clave, d)
                 tipos = tipos or ['detalles']
@@ -227,7 +228,7 @@ def leer(planos, al, con_modelo=False, genericas=None):
                     for v in nuevos:
                         v['veces'], v['lector'] = p['veces'] * v.get('son', 1), tipo
                     vs += nuevos
-                elif tipo not in ('localizacion', 'planta', 'informativo', 'adicional', 'detalles'):
+                elif tipo not in ('localizacion', 'planta', 'informativo', 'adicional', 'detalles', 'vigas_borde'):
                     barras = (losas_base.leer if tipo == 'malla' else leer_losa)(p['ruta'], h, elem, al)
                     losas.append(dict(hoja=h, elemento=elem, veces=p['veces'], barras=barras))
         except Exception as e:

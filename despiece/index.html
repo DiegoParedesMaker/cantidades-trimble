@@ -154,7 +154,7 @@ async function openFolder(folder) {
 // "Planta N2 a N6" son 5 niveles; lo demás queda en 1 y lo ajusta la persona.
 const TIPOS = { vigas: "Despiece de vigas", columnas: "Despiece de columnas", pilas: "Pilas", cimentacion: "Vigas de fundación", muros: "Despiece de muros", pantallas: "Muros con alzado y secciones",
   cajas: "Despiece de vigas o columnas en recuadros", zapatas: "Cuadro de zapatas", planta: "Planta: se cruza con los despieces",
-  losa: "Refuerzo de losa", adicional: "Refuerzo adicional de losa", detalles: "Detalles genéricos: se aplican en el modelo", malla: "Malla base de losa", localizacion: "Localización de columnas",
+  losa: "Refuerzo de losa", adicional: "Refuerzo adicional de losa", vigas_borde: "Vigas de borde medidas en planta", detalles: "Detalles genéricos: se aplican en el modelo", malla: "Malla base de losa", localizacion: "Localización de columnas",
   pilotes: "Pilotes", cabezales: "Cabezales", dwg: "Vigas en DWG", dwg_columnas: "Columnas en DWG", dwg_pilas: "Pilas en DWG", informativo: "Sin despiece: planta, índice o notas" };
 const guess = name => { const m = name.match(/N(\d+) a N(\d+)/i); return m && +m[2] > +m[1] ? m[2] - m[1] + 1 : 1; };
 function toggle(file, on) {
