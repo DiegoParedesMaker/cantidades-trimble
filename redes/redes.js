@@ -13,17 +13,17 @@ const DISC = {
 // Redes de cada disciplina, de lo más preciso a lo general. «vague»: se reconoce la disciplina, pero no la red.
 // lines: solo aplica a tuberías y sus accesorios; ducts: solo a ductos y aire.
 const NET = {
-  alarma:   { disc: "tel", name: "Detección y alarma", color: "#c2185b", re: /FIRE ALARM|\bALARMA|DETECTOR|DETECCION|ESTROBO|\bSIRENA/ },
+  alarma:   { disc: "tel", name: "Detección y alarma", color: "#c2185b", re: /FIRE ALARM|\bALARMA|DETECTOR|DETECCION|ESTROBO|\bSTROBO?|\bSIRENA/ },
   rci:      { disc: "rci", name: "Red contra incendios", color: "#d3202f", re: /INCENDIO|\bRCI\b|\bPCI\b|FIRE ?(PROTECT|SUPPRES|SPRINK|HYDR|HOSE)|SPRINKLER|ROCIADOR|SIAMESA|HIDRANTE|TUBERIA (HUMEDA|SECA)|PREACCION|EXTINTOR|EXTINGUISH/ },
   refrig:   { disc: "hvac", name: "Refrigerante", color: "#6a5acd", re: /REFRIGERA(NTE|CION|NT)|LINEA DE (LIQUIDO|SUCCION)|LIQUID LINE|SUCTION LINE/ },
   condens:  { disc: "hvac", name: "Drenaje de condensados", color: "#5f8f8f", re: /CONDENSAD[OA]S?\b|CONDENSATE/ },
   helada:   { disc: "hvac", name: "Agua helada y de condensación", color: "#2e8bc0", re: /AGUA (HELADA|FRIA HIDRONICA|DE CONDENSACION)|CHILLED ?WATER|CONDENSER ?WATER|HYDRONIC|HIDRONIC|\bCHW[SR]?\b/ },
   retorno:  { disc: "hvac", name: "Aire de retorno", color: "#c774b2", re: /RETURN ?AIR|AIRE DE RETORNO|RETORNO DE AIRE/ },
-  extraccion: { disc: "hvac", name: "Extracción", color: "#9e8b16", re: /EXHAUST|EXTRACCION|EXTRACTOR|AIRE VICIADO/ },
+  extraccion: { disc: "hvac", name: "Extracción", color: "#9e8b16", re: /EXHAUST|EXTRACCION|(?<!TOMA )EXTRACTOR|AIRE VICIADO/ },
   exterior: { disc: "hvac", name: "Aire exterior", color: "#4caf50", re: /OUTSIDE ?AIR|FRESH ?AIR|AIRE (EXTERIOR|FRESCO|NUEVO)/ },
   suministro: { disc: "hvac", name: "Aire de suministro", color: "#00b8d4", re: /SUPPLY ?AIR|AIRE DE (SUMINISTRO|IMPULSION)|(SUMINISTRO|IMPULSION) DE AIRE/ },
   gas:      { disc: "gas", name: "Red de gas", color: "#e0b400", re: /\bGAS\b|\bGLP\b|NATURAL ?GAS/ },
-  caliente: { disc: "hidro", name: "Agua caliente", color: "#e8472b", re: /AGUA CALIENTE|HOT ?WATER|\bACS\b|\bDHW\b|\bCPVC\b|RECIRCULA|CALENTADOR|WATER HEATER/ },
+  caliente: { disc: "hidro", name: "Agua caliente", color: "#e8472b", re: /AGUA CALIENTE|HOT ?WATER|\bACS\b|\bDHW\b|RECIRCULA|CALENTADOR|WATER HEATER/ },
   lluvia:   { disc: "hidro", name: "Aguas lluvias", color: "#00897b", re: /LLUVIA|PLUVIAL|STORM|RAIN ?WATER|ROOF DRAIN/ },
   ventsan:  { disc: "hidro", name: "Ventilación sanitaria", color: "#7cb342", lines: true, re: /\bVENT\b|VENTILACION|REVENTILA|\bVENTEO/ },
   residual: { disc: "hidro", name: "Aguas residuales", color: "#8b5a2b", system: /\bSANITARI[AO]\b/, re: /RESIDUAL|AGUAS? (NEGRA|SERVIDA|GRIS)|SANITARY|WASTE ?WATER|SEWAGE|\bSEWER|ALCANTARILL/ },
@@ -34,7 +34,7 @@ const NET = {
   fuerza:   { disc: "elec", name: "Fuerza y tomas", color: "#f4511e", re: /TOMACORRIENTE|\bTOMA (DOBLE|SENCILL|TRIFILAR|GFCI|ELECTRIC|REGULAD|NORMAL|BIFASIC|TRIFASIC|MONOFASIC)|RECEPTACLE|INTERRUPTOR|\bPOWER\b|\bFUERZA\b|ACOMETIDA/ },
   datos:    { disc: "tel", name: "Voz, datos y TV", color: "#8e44ad", re: /\bDATOS?\b|\bDATA\b|\bVOZ\b|TELEFON|TELECOM|COMUNICACI|COMMUNICATION|\bTV\b|TELEVISION|\bRJ ?45\b|FIBRA OPTICA|CABLEADO ESTRUCTURADO/ },
   seguridad: { disc: "tel", name: "Seguridad y control", color: "#5e35b1", re: /\bCCTV\b|SEGURIDAD|SECURITY|CONTROL DE ACCESO|ACCESS CONTROL|CITOFON|NURSE CALL/ },
-  desague:  { disc: "hidro", name: "Desagües, red sin precisar", color: "#a9826a", vague: true, re: /DESAGUE|\bSANITARIA\b|\bSUMIDERO|FLOOR DRAIN|\bDRENAJE|\bBAJANTE|\bWASTE\b/ },
+  desague:  { disc: "hidro", name: "Desagües, red sin precisar", color: "#a9826a", vague: true, re: /DESAGUE|\bSANITARIA\b|\bPVC ?S\b|\bSUMIDERO|FLOOR DRAIN|\bDRENAJE|\bBAJANTE|\bWASTE\b/ },
   abasto:   { disc: "hidro", name: "Suministro de agua, red sin precisar", color: "#64a7ea", vague: true, re: /SUMINISTRO|ACUEDUCTO|\bABASTO|\bPVC ?P\b|\bPVC PRESION/ },
   hidro:    { disc: "hidro", name: "Hidrosanitaria, red sin precisar", color: "#7793b8", vague: true, re: /HIDROSANIT|HIDRAULIC|PLUMBING|PLOMERIA|\bAGUAS?\b|\bWATER\b/ },
   aire:     { disc: "hvac", name: "Aire, red sin precisar", color: "#12a594", vague: true, re: /AIRE ACONDICIONADO|AIR ?CONDITION|\bHVAC\b|DIFUSOR|DIFFUSER|\bFAN ?COIL|MINI ?SPLIT|MANEJADORA|CASSETTE|CONDENSADORA|EVAPORADORA|\bCHILLER|VENTILADOR|\bVENTILA|AIR TERMINAL/ },
@@ -43,8 +43,13 @@ const NET = {
   otra:     { disc: "otra", name: "Sin red", color: "#7a7f87", vague: true }
 };
 // Siglas usuales en el nombre del modelo. Son una pista: mandan el sistema, el nombre y la clase del elemento.
-const MODEL = [["rci", /(^|[^A-Z])(RCI|PCI|INC\w*|SPK|FP)(?=[^A-Z]|$)/], ["gas", /(^|[^A-Z])(GAS\w*|GLP)(?=[^A-Z]|$)/], ["electrica", /(^|[^A-Z])(ELE\w*|ELC|ILU\w*)(?=[^A-Z]|$)/], ["telecom", /(^|[^A-Z])(TEL\w*|COM|VYD|VOZ|DAT\w*|SEG\w*|CCTV)(?=[^A-Z]|$)/],
+const MODEL = [["alarma", /(^|[^A-Z])(DET|DETEC\w*|ALARMA\w*)(?=[^A-Z]|$)/], ["rci", /(^|[^A-Z])(RCI|PCI|INC\w*|SPK|FP)(?=[^A-Z]|$)/], ["gas", /(^|[^A-Z])(GAS\w*|GLP)(?=[^A-Z]|$)/], ["electrica", /(^|[^A-Z])(ELE\w*|ELC|ILU\w*)(?=[^A-Z]|$)/], ["telecom", /(^|[^A-Z])(TEL\w*|COM|VYD|VOZ|DAT\w*|SEG\w*|CCTV)(?=[^A-Z]|$)/],
   ["aire", /(^|[^A-Z])(AA|AAC|AACC|HVAC|MEC\w*|VEN\w*|CLI\w*|AIRE\w*)(?=[^A-Z]|$)/], ["hidro", /(^|[^A-Z])(HSA|HS|HID\w*|SAN\w*|PLU\w*|PLO\w*|AF|ACS|AN|ALL)(?=[^A-Z]|$)/]];
+// Cuando el nombre del archivo dice algo más que la disciplina: «HSA_SUMINISTRO», «AF», «ALL», «ILU». Solo precisa dentro de la misma disciplina.
+const MODEL_FINE = [["lluvia", /(^|[^A-Z])(ALL|LLU\w*|PLUV\w*)(?=[^A-Z]|$)/], ["caliente", /(^|[^A-Z])(ACS|CPVC)(?=[^A-Z]|$)/], ["fria", /(^|[^A-Z])(AF|AP|APOT\w*)(?=[^A-Z]|$)/], ["residual", /(^|[^A-Z])(AN|AR|RESID\w*)(?=[^A-Z]|$)/], ["desague", /(^|[^A-Z])DES(AG\w*)?(?=[^A-Z]|$)/], ["abasto", /(^|[^A-Z])SUM(IN\w*)?(?=[^A-Z]|$)/], ["luz", /(^|[^A-Z])ILU\w*/], ["seguridad", /(^|[^A-Z])(CCTV|SEG\w*)(?=[^A-Z]|$)/], ["datos", /(^|[^A-Z])(VYD|VOZ|DAT\w*)(?=[^A-Z]|$)/]];
+// CPVC se toma como agua caliente mientras el sistema o el nombre no digan otra cosa (criterio de Diego Paredes, 2026-12-27).
+// Dentro de lo hidrosanitario, el material y las siglas del nombre suelen decir la red: «PVC- VENT», «PVC- ALL», «CAJA A.R.».
+const HINT = [["ventsan", /\bVENT\b/], ["lluvia", /\bA ?LL\d*\b/], ["residual", /\bA ?R\b|\bA ?N\b/], ["caliente", /\bCPVC\b/], ["fria", /\bPVC ?P\b|\bPVC PRESION/]];
 // Clases del IFC que por sí solas dicen la red.
 const CLASS_NET = [["aire", /^IFC(AIRTERMINAL|DUCT|FAN$|CHILLER|COIL|COOLINGTOWER|UNITARYEQUIPMENT|DAMPER|EVAPORAT|CONDENSER)/], ["rci", /^IFCFIRESUPPRESSION/], ["luz", /^IFC(LIGHTFIXTURE|LAMP)/], ["electrica", /^IFC(CABLE|OUTLET|SWITCHINGDEVICE|ELECTRIC|TRANSFORMER|JUNCTIONBOX|PROTECTIVEDEVICE)/], ["datos", /^IFC(COMMUNICATIONS|AUDIOVISUAL)/], ["alarma", /^IFC(ALARM|SENSOR)/], ["aparatos", /^IFCSANITARYTERMINAL/], ["desague", /^IFC(WASTETERMINAL|STACKTERMINAL|INTERCEPTOR)/]];
 
@@ -68,13 +73,15 @@ const EK = {
 const ALIEN = /^IFC(WALL|SLAB|COLUMN|BEAM|DOOR|WINDOW|ROOF|STAIR|RAMP|RAILING|CURTAINWALL|PLATE|MEMBER|FURNI|SYSTEMFURNI|FOOTING|PILE|REINFORC|TENDON|CEILING|GEOGRAPHIC|CIVIL|TRANSPORT)/;
 const TRAY = /BANDEJA|CABLE ?TRAY|CANALETA|ESCALERILLA|\bLADDER|WIREWAY/, CONDUIT = /CONDUIT|\bEMT\b|\bIMC\b|\bRMC\b|\bTMG\b|TUBOS? (SIN|CON) UNION|CORAZA/, DUCT = /\bDUCT|\bCONDUCTOS?\b/, CABLE = /\bCABLES?\b|ALAMBRE|\bCONDUCTOR(ES)?\b|\bWIRE/;
 const PIPE = /TUBERIA|\bTUBOS?\b|\bPIPES?\b|\bTUBING/, INSUL = /AISLA|INSULAT|\bLINING/, HOLD = /SOPORTE|ABRAZADERA|\bHANGER|COLGANTE|\bCLAMP|RIOSTRA SISMICA/;
-const VALVE = /VALVULA|\bVALVE|\bCHEQUE\b|\bDAMPER|COMPUERTA|MEDIDOR|CONTADOR|\bMETER\b|MANOMETRO|FLUJOMETRO|REGULADOR|\bFILTRO EN YE/;
+const VALVE = /VALVULA|\bVALVE|\bCHEQUE\b|\bDAMPER|COMPUERTA|MEDIDOR|CONTADOR|\bMETER\b|MANOMETRO|FLUJOMETRO|FLOTADOR|REGULADOR|\bFILTRO EN YE/;
 const EQUIP = /\bBOMBA|\bPUMP|TANQUE|\bTANK|CALENTADOR|\bHEATER|CALDERA|\bBOILER|CHILLER|CONDENSADORA|EVAPORADORA|FAN ?COIL|MANEJADORA|\bUMA\b|\bSPLIT|MINISPLIT|CASSETTE|VENTILADOR|EXTRACTOR|\bFAN\b|TABLERO|PANELBOARD|SWITCHBOARD|TRANSFORMADOR|TRANSFORMER|PLANTA ELECTRICA|GENERADOR|GENERATOR|\bUPS\b|\bRACK\b|GABINETE|HIDRONEUMATIC|HIDROACUMULADOR|TRAMPA DE GRASA|SUBESTACION|\bCELDA\b|\bCHILLER/;
-const BOX = /\bCAJAS?\b|JUNCTION ?BOX|PULL ?BOX|CONDULET|MANHOLE|\bPOZO\b|INSPECCION/;
+const BOX = /\bCAJAS?\b|JUNCTION ?BOX|PULL ?BOX|CONDULET|\bCAJILLA|\bARMARIO|MANHOLE|\bPOZO\b|INSPECCION/;
 const POINT = /ROCIADOR|SPRINKLER|DIFUSOR|DIFFUSER|REJILLA|GRILLE|\bLOUVER|LUMINARIA|LAMPARA|\bLED\b|\bBALA\b|\bTOMA|RECEPTACLE|INTERRUPTOR|\bSWITCH|SANITARIO|INODORO|TOILET|LAVAMANOS|LAVAPLATOS|LAVADERO|\bORINAL|DUCHA|GRIFER|SUMIDERO|TRAGANTE|\bDRAIN|SENSOR|DETECTOR|\bCAMARA|ALTAVOZ|SPEAKER|ESTROBO|\bSIRENA|PULSADOR|\bSALIDA|\bOUTLET|\bDATA|TELEFON|FRANKLIN|HIDRANTE|SIAMESA|EXTINTOR/;
-const FORMS = [["Codo", /\bCODO|\bELBOW|\bBEND\b|\bCURVA/], ["Yee", /\bYEE\b|\bYE\b|\bWYE|\bY SANITARIA|\bLATERAL/], ["Tee", /\bTEE?\b|\bT SANITARIA|\bTEES\b/], ["Cruz", /\bCRUZ|\bCRUCETA|\bCROSS/], ["Reducción", /REDUC|TRANSITION|TRANSICION|\bBUJE|BUSHING/], ["Sifón", /SIFON|\bTRAP\b/], ["Brida", /\bBRIDA|\bFLANGE/], ["Tapón", /TAPON|\bCAP\b|\bTAPA|\bPLUG|\bENDCAP/], ["Unión", /\bUNION|COUPLING|COUPLER|ACOPLE|\bCOPAS?\b|\bCOPLA|CONECTOR|CONNECTOR|MANGUITO/], ["Adaptador", /ADAPTADOR|ADAPTER/], ["Derivación", /\bTAP\b|TAKE ?OFF|INJERTO|DERIVACION/]];
+const FORMS = [["Tee-yee", /\bTEE YEE/], ["Codo", /\bCODO|\bELBOW|\bBEND\b|\bCURVA/], ["Yee", /\bYEE\b|\bYE\b|\bWYE|\bY SANITARIA|\bLATERAL/], ["Tee", /\bTEE?\b|\bT SANITARIA|\bTEES\b/], ["Cruz", /\bCRUZ|\bCRUCETA|\bCROSS/], ["Reducción", /REDUC|TRANSITION|TRANSICION|\bBUJE|BUSHING/], ["Sifón", /SIFON|\bTRAP\b/], ["Brida", /\bBRIDA|\bFLANGE/], ["Tapón", /TAPON|\bCAP\b|\bTAPA|\bPLUG|\bENDCAP/], ["Unión", /\bUNION|COUPLING|COUPLER|ACOPLE|\bCOPAS?\b|\bCOPLA|CONECTOR|CONNECTOR|MANGUITO|\bUNIVERSAL/], ["Adaptador", /\bADAPT/], ["Derivación", /\bTAP\b|TAKE ?OFF|INJERTO|DERIVACION/]];
 const FORM_CODE = { BEND: "Codo", JUNCTION: "Derivación", TRANSITION: "Reducción", CONNECTOR: "Unión", OBSTRUCTION: "Tapón", TEE: "Tee", CROSS: "Cruz", REDUCER: "Reducción" };
 
+// Los nombres de propiedades se repiten miles de veces: se normalizan una sola vez.
+const nameKeys = new Map(), nameKey = s => { let k = nameKeys.get(s); if (k === undefined) nameKeys.set(s, k = key(s)); return k; };
 const cleanName = s => String(s).replace(/[*?~<>=]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
 const blank = s => !String(s ?? "").trim() || /^<.*>$|POR CATEGORIA|BY CATEGORY|^DEFAULT|SIN ASIGNAR|UNASSIGNED|^(UNDEFINED|NO DEFINIDO|NINGUN[OA]?|NONE|N\/?A|NOTDEFINED|USERDEFINED)$/.test(plain(s).trim());
 
@@ -88,13 +95,17 @@ function kindOf(cls, text, code = "") {
   if (/^IFCCABLESEGMENT/.test(c)) return "cable";
   if (/^IFCFLOWSEGMENT/.test(c)) return has(TRAY) ? "bandeja" : has(CONDUIT) ? "conduit" : has(DUCT) ? "ducto" : has(CABLE) ? "cable" : "tuberia";
   if (/FITTING/.test(c)) return has(BOX) ? "caja" : "accesorio";
+  if (has(/\bCAJILLA|\bARMARIO/)) return "caja";
   if (/^IFC(JUNCTIONBOX|DISTRIBUTIONCHAMBER)/.test(c)) return "caja";
   if (/^IFC(VALVE|DAMPER|FLOWMETER)/.test(c)) return "valvula";
+  if (/^IFCFIRESUPPRESSION/.test(c) && has(VALVE)) return "valvula";
+  if (/^IFC(SANITARYTERMINAL|FLOWINSTRUMENT|ELECTRICAPPLIANCE)/.test(c) && has(EQUIP) && !has(NET.aparatos.re)) return "equipo";
   if (/^IFC(AIRTERMINAL(?!BOX)|SANITARYTERMINAL|WASTETERMINAL|STACKTERMINAL|FIRESUPPRESSION|LIGHTFIXTURE|LAMP|OUTLET|SWITCHINGDEVICE|AUDIOVISUAL|COMMUNICATIONS|SENSOR|ALARM|ACTUATOR|CONTROLLER|ELECTRICAPPLIANCE|FLOWINSTRUMENT)/.test(c)) return has(BOX) && !has(/LUMINARIA/) ? "caja" : "salida";
   if (/^IFC(DISCRETEACCESSORY|FASTENER|MECHANICALFASTENER)/.test(c)) return "soporte";
   // Clases generales: decide el nombre.
   if (has(HOLD)) return "soporte";
   if (has(NET.aparatos.re) && !has(PIPE) && !has(VALVE)) return "salida";
+  if (has(/^TOMACORRIENTE|^TOMA /)) return "salida";
   if (has(VALVE)) return "valvula";
   if (has(EQUIP)) return "equipo";
   if (has(BOX)) return "caja";
@@ -112,15 +123,20 @@ function kindOf(cls, text, code = "") {
 }
 
 // La primera fuente que reconoce algo fija la disciplina; las siguientes solo precisan la red dentro de ella.
-function netOf(kind, { system, text, cls, model }) {
+function netOf(kind, { system, text, cls, model, material = "" }) {
   const airy = kind === "ducto", tubes = /^(tuberia|accesorio|valvula|aislamiento)$/.test(kind), ok = n => !(n.lines && !tubes) && !(n.points && (tubes || airy));
   const read = s => s && Object.keys(NET).find(k => NET[k].re && ok(NET[k]) && NET[k].re.test(s));
   const service = system && (read(system) || Object.keys(NET).find(k => NET[k].system?.test(system)));
-  const hard = CLASS_NET.find(([, re]) => re.test(cls))?.[0] || (/^(conduit|bandeja|cable)$/.test(kind) ? "electrica" : undefined);
-  const byModel = MODEL.find(([, re]) => re.test(model))?.[0], words_ = words(model);
-  const found = [[service && NET[service].vague && NET.residual.system.test(system) ? "residual" : service, "Sistema"], [hard, "Clase del elemento"], [read(text), "Nombre"], [byModel && (byModel === "hidro" && read(words_) || byModel), "Nombre del modelo"], [read(words_), "Nombre del modelo"], [airy && "aire", "Nombre"]].filter(f => f[0]);
+  const hard = CLASS_NET.find(([n, re]) => re.test(cls) && !(n === "aparatos" && kind === "equipo"))?.[0] || (/^(conduit|bandeja|cable)$/.test(kind) ? "electrica" : undefined);
+  const byModel = MODEL.find(([, re]) => re.test(model))?.[0], words_ = words(model), code = byModel && MODEL_FINE.find(([n, re]) => NET[n].disc === NET[byModel].disc && re.test(model))?.[0];
+  const found = [[service && NET[service].vague && NET.residual.system.test(system) ? "residual" : service, "Sistema"], [hard, "Clase del elemento"], [read(text), "Nombre"], [code || byModel && (byModel === "hidro" && read(words_) || byModel), "Nombre del modelo"], [read(words_), "Nombre del modelo"], [read(material), "Material"], [airy && "aire", "Nombre"]].filter(f => f[0]);
   // El conduit y las bandejas también llevan voz y datos: ahí el modelo puede decir otra cosa.
-  if (/^(conduit|bandeja|cable|caja)$/.test(kind) && byModel === "telecom" && !service) found.unshift(["telecom", "Nombre del modelo"]);
+  if (/^(conduit|bandeja|cable|caja|accesorio)$/.test(kind) && byModel && NET[byModel].disc === "tel" && !service) found.unshift([byModel, "Nombre del modelo"]);
+  const plastic = /\bC?PVC\b/.test(`${text} ${material}`);
+  if (found.length ? NET[found[0][0]].disc === "hidro" : plastic) {
+    const drains = found.some(f => /^(desague|residual|lluvia|ventsan)$/.test(f[0])), hint = HINT.find(([k, re]) => ok(NET[k]) && (re.test(text) || re.test(material)) && !(k === "fria" && drains)), hints = hint ? [[hint[0], hint[1].test(text) ? "Nombre" : "Material"]] : /\bPVC ?S\b/.test(material) ? [["residual", "Material"]] : [], at = found.findIndex(f => f[1] === "Nombre del modelo");
+    found.splice(at < 0 ? found.length : at, 0, ...hints);
+  }
   if (!found.length) return { net: "otra", netSource: "" };
   // Una pista general del nombre no le gana a la disciplina del modelo.
   const start = found[0][1] === "Nombre" && NET[found[0][0]].vague && byModel && NET[byModel].disc !== NET[found[0][0]].disc ? found.find(f => f[1] === "Nombre del modelo") : found[0];
@@ -180,11 +196,12 @@ function namedSizes(name) {
   for (const m of s.matchAll(new RegExp(`(?<![\\d./])${NUM}\\s*("|MM\\b)`, "g"))) { const d = toMm(amountOf(m[1]), m[2]); if (d >= 6 && d <= 1500) out.push({ d }); }
   return out;
 }
-const unique = list => [...new Map(list.map(s => [partName(s), s])).values()];
+// «DN15 (G1/2")» es una sola medida.
+const unique = list => [...new Map(list.map(s => [partName(s), s])).values()].filter((s, i, all) => !(s.d && all.some((t, j) => j !== i && t.d && Math.abs(t.d - Math.round(t.d)) > 0.02 && Math.abs(s.d - Math.round(s.d)) < 0.02 && Math.abs((DN[Math.round(s.d)] || 0) * INCH - t.d) < 0.2)));
 
 const NAMED = {
   size: ["TAMANO", "SIZE", "TAMANOGLOBAL", "OVERALLSIZE", "TAMANOTOTAL"],
-  diameter: ["NOMINALDIAMETER", "DIAMETRONOMINAL", "DIAMETER", "DIAMETRO", "DIAMETROTAMANOCOMERCIAL", "DIAMETERTRADESIZE", "TAMANOCOMERCIAL", "TRADESIZE", "DN"],
+  diameter: ["NOMINALDIAMETER", "DIAMETRONOMINAL", "DIAMETER", "DIAMETRO", "DIAMETROTAMANOCOMERCIAL", "DIAMETERTRADESIZE", "NOMINALDIAMETER1", "TAMANOCOMERCIAL", "TRADESIZE", "DN"],
   outer: ["OUTSIDEDIAMETER", "OUTERDIAMETER", "DIAMETROEXTERIOR"], radius: ["NOMINALRADIUS", "RADIONOMINAL"],
   wide: ["WIDTH", "ANCHO", "ANCHURA"], tall: ["HEIGHT", "ALTO", "ALTURA"],
   length: ["LENGTH", "LONGITUD", "LARGO", "LONGITUDDECORTE", "CUTLENGTH"], angle: ["ANGLE", "ANGULO"],
@@ -192,7 +209,7 @@ const NAMED = {
   category: ["CATEGORY", "CATEGORIA"], material: ["MATERIAL", "PIPESEGMENT", "SEGMENTODETUBERIA", "SEGMENTDESCRIPTION", "DESCRIPCIONDESEGMENTO"]
 };
 function given(raw, what) {
-  for (const wanted of NAMED[what]) for (const set of raw.properties || []) if (!CALCULATED.test(key(set.name))) for (const p of set.properties || []) if (key(p.name) === wanted && !blank(p.value)) return p;
+  for (const wanted of NAMED[what]) for (const set of raw.properties || []) if (!CALCULATED.test(nameKey(set.name))) for (const p of set.properties || []) if (nameKey(p.name) === wanted && !blank(p.value)) return p;
   return undefined;
 }
 const textOf = (raw, what) => { const p = given(raw, what); return p ? String(p.value).trim() : ""; };
@@ -208,18 +225,23 @@ function sizeOf(p, shape) {
   return n >= 14 ? n : TRADE.includes(n) ? n * INCH : n < 1 ? n * 1000 : n * INCH;
 }
 
-// Diámetro exterior de fábrica → nominal, en pulgadas: IPS (PVC, CPVC de agua, acero), CTS (cobre y CPVC) y EMT.
-const OD = { ips: { 0.5: 21.3, 0.75: 26.7, 1: 33.4, 1.25: 42.2, 1.5: 48.3, 2: 60.3, 2.5: 73, 3: 88.9, 4: 114.3, 6: 168.3, 8: 219.1, 10: 273, 12: 323.9 }, cts: { 0.5: 15.9, 0.75: 22.2, 1: 28.6, 1.25: 34.9, 1.5: 41.3, 2: 54 }, emt: { 0.5: 17.9, 0.75: 23.4, 1: 29.5, 1.25: 38.4, 1.5: 44.2, 2: 55.8, 2.5: 73, 3: 88.9, 4: 114.3 } };
+// Diámetro exterior de fábrica → nominal, en pulgadas. IPS: PVC presión y conduit, acero. SAN: PVC sanitaria (3" es más delgada). CTS: cobre y CPVC.
+// IPS y SAN según los manuales de Pavco Colombia; PE-AL-PE según la ficha 1216, 1620, 2025, 2632.
+const OD = { san: { 1.5: 48.3, 2: 60.3, 3: 82.55, 4: 114.3, 6: 168.3, 8: 219.1, 10: 273 }, pap: { 0.5: 16, 0.625: 18, 0.75: 20, 1: 25, 1.25: 32 }, ips: { 0.5: 21.3, 0.75: 26.7, 1: 33.4, 1.25: 42.2, 1.5: 48.3, 2: 60.3, 2.5: 73, 3: 88.9, 4: 114.3, 6: 168.3, 8: 219.1, 10: 273, 12: 323.9 }, cts: { 0.5: 15.9, 0.75: 22.2, 1: 28.6, 1.25: 34.9, 1.5: 41.3, 2: 54 }, emt: { 0.5: 17.9, 0.75: 23.4, 1: 29.5, 1.25: 38.4, 1.5: 44.2, 2: 55.8, 2.5: 73, 3: 88.9, 4: 114.3 } };
 function nominalFrom(od, kind, text) {
-  const table = OD[kind === "conduit" ? "emt" : /\bCPVC\b|COBRE|COPPER/.test(text) ? "cts" : "ips"];
-  const best = Object.entries(table).reduce((a, b) => Math.abs(b[1] - od) < Math.abs(a[1] - od) ? b : a);
-  return Math.abs(best[1] - od) <= 0.04 * od ? Number(best[0]) * INCH : undefined;
+  const main = /PE ?AL ?PE/.test(text) ? "pap" : kind === "conduit" ? /\bEMT\b/.test(text) ? "emt" : "ips" : /\bCPVC\b|COBRE|COPPER/.test(text) ? "cts" : /\bPVC ?S\b|SANITARI|\bVENT|\bALL\b|LLUVIA/.test(text) ? "san" : "ips";
+  const match = (table, slack) => { const best = Object.entries(OD[table]).reduce((a, b) => Math.abs(b[1] - od) < Math.abs(a[1] - od) ? b : a); return Math.abs(best[1] - od) <= slack * od ? Number(best[0]) * INCH : undefined; };
+  return match(main, 0.04) ?? (main === "ips" && kind !== "conduit" ? match("san", 0.01) : kind === "conduit" ? match(main === "emt" ? "ips" : "emt", 0.01) : undefined);
 }
 
 function sizesOf(raw, kind, shape, text) {
   const od = shape?.od && shape.od * 1000, flat = shape?.w && [{ w: shape.w * 1000, h: shape.h * 1000 }], said = parseSizes(textOf(raw, "size"));
   const pipe = /^(tuberia|conduit)$/.test(kind), d = sizeOf(given(raw, "diameter"), od) ?? (given(raw, "radius") && 2 * sizeOf(given(raw, "radius"), od && od / 2));
-  const w = sizeOf(given(raw, "wide")), h = sizeOf(given(raw, "tall")), name = namedSizes(`${raw.product?.name || ""} ${raw.product?.objectType || ""}`);
+  const w = sizeOf(given(raw, "wide")), h = sizeOf(given(raw, "tall")), full = typeName(raw.product), exact = shape?.a && !shape.seen;
+  // «Familia_DN15-DN80:1/2"»: la medida es la del tipo, no el rango de la familia.
+  const short = namedSizes(full.split(":").slice(1).join(":")), name = /MANOMETR|PRESSURE GAUGE/.test(plain(full)) ? [] : short.length ? short : namedSizes(full.replace(/\bDN ?\d+ ?- ?(DN)? ?\d+/gi, " "));
+  if (!EK[kind].sized && !EK[kind].line && kind !== "salida") return [[], ""];
+  if (kind === "accesorio") { const bores = ["NOMINALDIAMETER1", "NOMINALDIAMETER2", "NOMINALDIAMETER3"].flatMap(n => (raw.properties || []).flatMap(q => q.properties || []).filter(p => nameKey(p.name) === n).slice(0, 1)).map(p => sizeOf(p)).filter(Boolean); if (bores.length && !said.length) return [unique(bores.map(d => ({ d }))).sort((p, q) => q.d - p.d), "Propiedad del modelo"]; }
   // El tamaño escrito dice las dos bocas de una reducción; en un tramo manda el diámetro.
   if (pipe && d) return [[{ d }], "Propiedad del modelo"];
   if (said.length) return [unique(said), "Propiedad del modelo"];
@@ -228,12 +250,23 @@ function sizesOf(raw, kind, shape, text) {
   if (name.length && !/^(ducto|bandeja)$/.test(kind)) return [unique(EK[kind].line ? name.slice(0, 1) : name), "Nombre"];
   if (!EK[kind].line) return [[], ""];
   const outer = pipe && (sizeOf(given(raw, "outer"), od) || od);
-  if (outer) { const n = nominalFrom(outer, kind, text); return [[{ d: n || Math.round(outer) }], n ? "Estimado por el diámetro exterior" : "Diámetro exterior de la forma"]; }
+  if (outer) { const n = nominalFrom(outer, kind, text); return [[{ d: n || Math.round(outer) }], n ? exact ? "Diámetro exterior exacto y tabla de fábrica" : "Estimado por el diámetro exterior" : "Diámetro exterior de la forma"]; }
   if (kind === "ducto" && od) return [[{ d: Math.abs(od - 10 * Math.round(od / 10)) <= 0.01 * od ? 10 * Math.round(od / 10) : Math.round(od) }], "Forma 3D"];
   return flat ? [[{ w: Math.round(flat[0].w), h: Math.round(flat[0].h) }], "Forma 3D"] : [[], ""];
 }
 
 const MATERIALS = [["CPVC", /\bCPVC\b/], ["PVC", /\bU?PVC\b/], ["PE-AL-PE", /\bPE ?AL ?PE\b|PEALPE/], ["Polietileno", /\bHDPE\b|\bPEAD\b|POLIETILENO|POLYETHYLENE/], ["Polipropileno", /\bPPR\b|POLIPROPILENO/], ["Cobre", /\bCOBRE|COPPER/], ["Acero inoxidable", /INOXIDABLE|STAINLESS/], ["Acero galvanizado", /GALVANI/], ["Acero", /\bACERO|\bSTEEL|CARBON/], ["EMT", /\bEMT\b/], ["IMC", /\bIMC\b/], ["Hierro fundido", /HIERRO|CAST IRON/], ["Aluminio", /ALUMINI?O|ALUMINUM/]];
+
+// Materialidad: con qué está hecho y para qué se vende. Es lo que separa las compras de una red.
+const FAMILIES = [["CPVC", /\bCPVC\b/], ["PE-AL-PE", /\bPE ?AL ?PE\b/], ["PVC ventilación y lluvias", /\bPVC\b.*\b(VENT|A ?LL|LLUVIAS?)\b/], ["PVC sanitaria", /\bPVC ?S\b|\bPVC\b.*(SANITARI|DESAGUE)/], ["PVC presión", /\bPVC ?P\b|\bPVCP\b|\bPVC\b.*(PRESION|\bRDE\b|PRESSURE)/], ["EMT", /\bEMT\b/], ["IMC", /\bIMC\b/], ["Acero inoxidable", /INOXIDABLE|STAINLESS/], ["Acero galvanizado", /GALVANI|\bH ?G\b/], ["Cobre", /COBRE|COPPER/], ["Polietileno", /\bHDPE\b|\bPEAD\b|\bPE ?(80|100)\b|POLIETILENO|POLYETHYLENE/], ["Polipropileno", /\bPPR\b|POLIPROPILENO/], ["Acero", /\bACERO|\bSTEEL|CARBON|RANURAD[OA]|GRUVLOK/], ["Hierro fundido", /HIERRO|DUCTILE IRON|CAST IRON/], ["Bronce y latón", /BRONCE|BRONZE|BRASS|LATON/], ["PVC", /\bPVC\b/], ["Aluminio", /ALUMINI?O|ALUMINUM/]];
+function familyOf(typeText, material, disc, kind) {
+  const read = t => { const f = FAMILIES.find(([, re]) => re.test(t))?.[0]; return f === "PVC" && /^(elec|tel)$/.test(disc) ? "Conduit PVC" : f; }, name = read(typeText), made = read(words(material));
+  // El nombre del tipo manda sobre el material: a veces toda una red comparte un solo material de Revit.
+  const vented = made === "PVC ventilación y lluvias" && /^PVC( sanitaria)?$/.test(name || ""), family = vented || (name === "PVC" && /^PVC/.test(made || "")) ? made : name || made;
+  if (!family) return { family: kind === "salida" || kind === "equipo" ? "No aplica" : NO_MATERIAL, familySource: "" };
+  const broad = f => ({ "Acero galvanizado": "Acero", EMT: "Acero", IMC: "Acero", "Hierro fundido": "Acero", "PVC ventilación y lluvias": "PVC sanitaria", "Conduit PVC": "PVC" })[f] || f;
+  return { family, familySource: family === name ? "Nombre del tipo" : "Material del modelo", madeOf: name && made && made !== "PVC" && name !== "PVC" && broad(name) !== broad(made) ? made : undefined };
+}
 
 // Forma de un tramo recto: eje, longitud y sección. t: triángulos en metros.
 function segmentShape(t) {
@@ -260,37 +293,48 @@ function segmentShape(t) {
   if (!side) return { length: best.long, options: [], up: Math.abs(a[2]) };
   const v = cross(a, side), [u0, u1] = extent(side), [v0, v1] = extent(v);
   let flat = 0, around = 0; normals.forEach((q, i) => { if (Math.abs(dot(a, q)) < 0.03) { around += areas[i]; const c = Math.abs(dot(side, q)); if (c < 0.02 || c > 0.999) flat += areas[i]; } });
-  const out = { length: best.long, options: list.map(f => f.long), up: Math.abs(a[2]) };
+  const [w0, w1] = extent(a), at = w => a.map((q, k) => q * w + side[k] * (u0 + u1) / 2 + v[k] * (v0 + v1) / 2), out = { length: best.long, options: list.map(f => f.long), up: Math.abs(a[2]), a: at(w0), b: at(w1), seen: true };
   if (flat > 0.98 * around) return { ...out, w: u1 - u0, h: v1 - v0 };
   let r = 0; for (let i = 0; i < t.length; i += 3) r = Math.max(r, Math.hypot(t[i] * side[0] + t[i + 1] * side[1] + t[i + 2] * side[2] - (u0 + u1) / 2, t[i] * v[0] + t[i + 1] * v[1] + t[i + 2] * v[2] - (v0 + v1) / 2));
   return { ...out, od: 2 * r };
 }
 
+// Trimble escribe los materiales por capas como «Layer1.Material».
+const layersOf = raw => (raw.properties || []).filter(s => /^IFCMATERIAL/.test(nameKey(s.name))).flatMap(s => s.properties || []).filter(p => /^LAYER\d+MATERIAL$/.test(nameKey(p.name))).map(p => String(p.value ?? "")).filter((n, i, all) => !blank(n) && all.indexOf(n) === i).slice(0, 3);
 const NO_SIZE = "Sin diámetro", ANY_SIZE = "No aplica", NO_SYSTEM = "Sin sistema";
 // raw: lo que entrega el visor. ifc: { shape, box, cls, code, typeName, systems, names } leído del archivo, si se pudo.
 function measureNet(raw, ifc = {}, edits = { kinds: {}, nets: {} }) {
+  // Trimble muestra la clase del tipo como un grupo de propiedades: «IfcPipeFittingType».
+  const typed = (raw.properties || []).find(s => /^IFC\w+TYPE$/.test(nameKey(s.name))), typedAs = typed && nameKey(typed.name).slice(0, -4);
+  if (!ifc.cls && typedAs && !/^IFC(BUILDINGELEMENTPROXY|DISTRIBUTIONELEMENT|MEMBER|PLATE|FURNITURE)/.test(typedAs)) ifc = { ...ifc, cls: typedAs };
   const own = plain(raw.cls) || "SIN CLASE", cls = /^IFC(FLOW|DISTRIBUTION|ENERGYCONVERSION|BUILDINGELEMENTPROXY|ELECTRICDISTRIBUTION)/.test(own) && ifc.cls ? ifc.cls : own;
   const type = typeName(raw.product), typeKey = `${own}|${type}`, category = textOf(raw, "category"), text = words(`${raw.product?.name || ""} ${raw.product?.objectType || ""} ${ifc.typeName || ""} ${category}`);
   let kind = kindOf(cls, text, ifc.code);
-  const system = [textOf(raw, "system"), textOf(raw, "systemClass"), ...(ifc.systems || []).flatMap(s => [s.type, s.name]), textOf(raw, "systemName")].filter(s => !blank(s)), model = plain(raw.model).replace(/\.\w+$/, "");
-  let net = netOf(kind, { system: words(system.join(" ")), text, cls, model });
+  const system = [textOf(raw, "system"), textOf(raw, "systemClass"), ...[...(ifc.systems || []), ...(raw.systems || [])].flatMap(s => [s.type, s.name]), textOf(raw, "systemName")].filter(s => !blank(s)), model = plain(raw.model).replace(/\.\w+$/, "");
+  const material = words([...(ifc.names || []), textOf(raw, "material"), ...layersOf(raw)].join(" ")), seen3 = geometryOf(raw);
+  if (kind === "bandeja" && seen3.shape?.od && !TRAY.test(text)) kind = "conduit";
+  let net = netOf(kind, { system: words(system.join(" ")), text, cls, model, material });
   // En redes eléctricas y de datos, un tubo o un «ducto» es canalización.
   if (/^(tuberia|ducto)$/.test(kind) && /^(elec|tel)$/.test(NET[net.net].disc) && !/^IFCDUCT/.test(cls)) kind = "conduit";
-  if (EK[edits.kinds[typeKey]]) { kind = edits.kinds[typeKey]; net = netOf(kind, { system: words(system.join(" ")), text, cls, model }); }
+  if (EK[edits.kinds[typeKey]]) { kind = edits.kinds[typeKey]; net = netOf(kind, { system: words(system.join(" ")), text, cls, model, material }); }
   const systemName_ = system.length ? cleanName(system[0]).replace(/[\s_-]+\d+$/, "") : NO_SYSTEM, netKey = `${model}|${systemName_}|${net.net}`;
-  if (NET[edits.nets[netKey]]) net = { net: edits.nets[netKey], netSource: "Asignada por ti" };
   const k = EK[kind], e = { ...raw, properties: undefined, cls, type, typeKey, kind, ...net, netKey, system: systemName_, disc: NET[net.net].disc, name: raw.product?.name || type };
-  if (k.out) return { ...e, sizeName: ANY_SIZE, form: "", material: NO_MATERIAL };
+  if (k.out) return { ...e, sizeName: ANY_SIZE, form: "", material: NO_MATERIAL, family: "No aplica" };
 
-  const found = [...(ifc.names || []), textOf(raw, "material")].filter(n => !blank(n)).map(cleanName), guess = MATERIALS.find(([, re]) => re.test(words(`${text} ${words(system.join(" "))}`)));
+  const found = [...(ifc.names || []), textOf(raw, "material"), ...layersOf(raw)].filter(n => !blank(n)).map(cleanName), guess = MATERIALS.find(([, re]) => re.test(words(`${text} ${words(system.join(" "))}`)));
   e.material = [...new Set(found)].join(" + ") || (guess && !/^(equipo|salida)$/.test(kind) ? guess[0] : NO_MATERIAL); e.materialSource = found.length ? "Modelo" : e.material !== NO_MATERIAL ? "Nombre" : "";
+  Object.assign(e, familyOf(words(`${raw.product?.name || ""} ${raw.product?.objectType || ""} ${ifc.typeName || ""}`), e.materialSource === "Modelo" ? e.material : "", e.disc, kind));
   const b = raw.box, box = ifc.box || b && { min: ["x", "y", "z"].map(q => b.min[q]), max: ["x", "y", "z"].map(q => b.max[q]) }, dims = box && box.max.map((v, i) => v - box.min[i]);
-  e.box3 = box;
-  let shape = k.line ? ifc.shape : undefined;
+  e.box3 = seen3.body || box;
+  // En coordenadas reales el visor redondea sus cajas a varios centímetros: entonces no sirven para el diámetro.
+  const rough = !ifc.box && box && Math.max(...box.min.map(Math.abs)) > FAR;
+  e.body = seen3.body || (box && !rough ? bodyOfBox(box) : undefined);
+  let shape = k.line ? seen3.shape || ifc.shape : undefined;
   // Sin la forma, la caja sirve si el tramo va paralelo a los ejes: dos lados iguales y uno largo.
-  if (!shape && k.line && dims) { const [x, y, z] = [...dims].sort((p, q) => p - q); if (x > 0 && y <= 1.12 * x && z > y) shape = { length: z, od: y, options: [z], boxed: true, up: dims[2] === z ? 1 : 0 }; }
+  if (!shape && k.line && dims && !rough) { const [x, y, z] = [...dims].sort((p, q) => p - q); if (x > 0 && y <= 1.12 * x && z > y) shape = { length: z, od: y, options: [z], boxed: true, up: dims[2] === z ? 1 : 0 }; }
+  if (shape?.a) Object.assign(e, { a: shape.a, b: shape.b, od: shape.od });
   const [sizes, source] = sizesOf(raw, kind, shape, `${text} ${words(e.material)}`);
-  e.sizes = sizes; e.sizeSource = source; e.guessed = /^(Estimado|Diámetro exterior)/.test(source);
+  e.sizes = sizes; e.sizeSource = source; e.guessed = /^(Estimado|Diámetro exterior de la forma)/.test(source);
   e.size = sizes.length ? Math.max(...sizes.map(s => s.d || Math.max(s.w, s.h))) : undefined;
   e.sizeName = sizes.length ? sizes.slice(0, 4).sort((p, q) => (q.d || q.w) - (p.d || p.w)).map(partName).join(" x ") : k.sized ? NO_SIZE : ANY_SIZE;
   e.form = kind === "accesorio" ? formOf(text, ifc.code, given(raw, "angle")?.value) : "";
@@ -346,12 +390,13 @@ function missingNet(e) {
   if (NET[e.net].vague) out.push(e.disc === "otra" ? "disciplina" : "red");
   if (k.sized && !e.sizes.length) out.push("diámetro");
   if (k.line && !(e.length > 0)) out.push("longitud");
-  if ((k.line || k.sized) && e.kind !== "aislamiento" && e.material === NO_MATERIAL) out.push("material");
+  if ((k.line || k.sized) && e.kind !== "aislamiento" && e.material === NO_MATERIAL && e.family === NO_MATERIAL) out.push("material");
   if (e.floor === NO_FLOOR) out.push("piso");
   return out;
 }
 
-function alertsNet(elements, split = []) {
+const middle = e => e.body?.c || e.box3.min.map((q, k) => (q + e.box3.max[k]) / 2);
+function alertsNet(elements, split = [], implied = [], joined = []) {
   const out = [], add = (level, title, help, list) => { if (list.length) out.push({ level, title, help, elements: list, count: list.length }); }, lacks = w => elements.filter(e => missingNet(e).includes(w));
   add("alta", "Por clasificar", "No se reconoció qué son. Asígnales un grupo en «Explorar».", lacks("grupo"));
   add("alta", "Sin disciplina", "Ni el sistema, ni el nombre, ni el modelo dicen a qué red pertenecen. Asígnalas en «Redes reconocidas».", lacks("disciplina"));
@@ -364,9 +409,20 @@ function alertsNet(elements, split = []) {
     const tubes = own.filter(e => /^(tuberia|ducto)$/.test(e.kind));
     if (tubes.length > 5 && !own.some(e => e.kind === "accesorio")) add("alta", `${DISC[disc].name}: hay tubería, pero ningún accesorio`, "Codos, tees y uniones no están modelados o no se exportaron. Hay que presupuestarlos aparte.", tubes);
   }
+  const twins = [...Map.groupBy(elements.filter(e => e.kind === "equipo" && (e.body || e.box3)), e => e.typeKey).values()].flatMap(l => l.filter(e => l.some(o => o.modelId !== e.modelId && Math.hypot(...middle(e).map((q, k) => q - middle(o)[k])) < 0.5)));
+  add("alta", "Equipos repetidos en dos modelos", "El mismo equipo está en el mismo sitio en dos modelos, por ejemplo un calentador en gas y en agua. Se cuenta en cada uno: presupuéstalo una sola vez.", twins);
+  add("alta", "Cambios de diámetro sin reducción modelada", "Los tubos conectados tienen diámetros distintos y no hay buje. Están en «Lo que falta por modelar», sin sumarse a lo modelado.", [...new Set(implied.filter(x => /reducción/i.test(x.what)).flatMap(x => x.elements))]);
+  add("media", "El diámetro del accesorio no coincide con sus tubos", "Se respetó el que declara el accesorio.", elements.filter(e => e.clash));
+  add("media", "Reducciones con una sola boca conocida", "Aparecen como «2\" x ?»: solo se encontró un tubo conectado.", elements.filter(e => e.half));
+  add("media", "El material no corresponde al tipo", "El nombre del tipo dice una cosa y el material otra. En la materialidad mandó el nombre.", elements.filter(e => e.madeOf));
+  add("media", "Accesorios de otro material que sus tubos", "Su nombre dice una materialidad y todos sus tubos otra. En la materialidad mandaron los tubos.", elements.filter(e => e.familyWas));
+  // Pendiente mínima de los desagües horizontales: 1/4", 1/8" y 1/16" por pie según el diámetro (Código Internacional de Plomería 2018, base de la NTC 1500).
+  const slope = e => Math.abs(e.b[2] - e.a[2]) / Math.max(1e-6, Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]));
+  add("media", "Desagües con menos pendiente que la mínima", "Referencia: 2 % hasta 2 1/2\", 1 % de 3\" a 6\" y 0,5 % desde 8\". Tramos de más de 50 cm. Puede ser que se modelaron planos.", elements.filter(e => e.kind === "tuberia" && /^(residual|lluvia|desague)$/.test(e.net) && e.a && e.size && e.length > 0.5 && slope(e) < 1 && slope(e) < (e.size < 70 ? 0.0208 : e.size < 180 ? 0.0104 : 0.0052) * 0.9));
+  add("baja", "Pisos unidos", "Tenían nombres distintos en cada modelo, el mismo número y la misma altura.", joined);
   add("media", "Diámetro estimado por la forma", "El modelo no dice el diámetro nominal. Se dedujo del diámetro exterior; compruébalo.", elements.filter(e => e.guessed));
   add("media", "Red sin precisar", "Se reconoce la disciplina, pero no si es, por ejemplo, agua fría o caliente. Precísala en «Redes reconocidas».", lacks("red"));
-  add("media", "Accesorios y válvulas sin diámetro", "Se cuentan por unidades, sin diámetro.", lacks("diámetro").filter(e => !EK[e.kind].line));
+  add("media", "Accesorios y válvulas sin diámetro", "No declaran diámetro y no se encontró ningún tubo conectado.", lacks("diámetro").filter(e => !EK[e.kind].line));
   add("media", "Sin material", "Ni el modelo ni el nombre dicen el material.", lacks("material"));
   add("media", "Longitudes estimadas", "No hay dato ni forma: se usó la diagonal de la caja que ocupa el tramo.", elements.filter(e => e.check === "estimada"));
   add("media", "Sin piso", "El modelo no los relaciona con ningún nivel.", lacks("piso"));

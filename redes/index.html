@@ -53,6 +53,7 @@ h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix 
 <fieldset><legend>Modelos de redes por cuantificar</legend><div id="models"></div></fieldset>
 <div class="options">
   <label>Qué calcular <select id="scope"><option value="visible">Solo lo visible en la vista actual</option><option value="all">Los modelos elegidos completos</option></select></label>
+  <label class="tick"><input type="checkbox" id="join" checked> Unir pisos con el mismo número y la misma altura</label>
 </div>
 <button class="b main" id="read" disabled>Calcular cantidades</button><button class="b" id="reload">Actualizar lista de modelos</button>
 <div id="result" hidden>
@@ -63,7 +64,7 @@ h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix 
 
   <h2>Colores en el modelo</h2>
   <div class="options">
-    <label>Colorear por <select id="paintby"><option value="disc">Disciplina</option><option value="net">Red (agua fría, residual…)</option><option value="size">Diámetro o sección</option><option value="kind">Elemento</option><option value="material">Material</option><option value="floor">Piso</option></select></label>
+    <label>Colorear por <select id="paintby"><option value="disc">Disciplina</option><option value="net">Red (agua fría, residual…)</option><option value="size">Diámetro o sección</option><option value="kind">Elemento</option><option value="family">Materialidad</option><option value="floor">Piso</option></select></label>
     <label class="tick"><input type="checkbox" id="dim" checked> Atenuar lo que no es de estas redes</label>
   </div>
   <button class="b main" id="paint">Colorear el modelo</button><button class="b" id="reveal">Quitar colores</button>
@@ -83,10 +84,10 @@ h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix 
 
   <h2>Explorar elemento por elemento</h2>
   <p><label>Organizar por <select id="view">
-    <option value="disc">Disciplina › red › elemento › diámetro › tipo › piso</option>
-    <option value="floor">Piso › disciplina › red › elemento › diámetro</option>
+    <option value="disc">Disciplina › red › materialidad › diámetro principal › elemento › medida › piso</option>
+    <option value="floor">Piso › disciplina › red › materialidad › diámetro principal › elemento</option>
     <option value="size">Elemento › diámetro › red › piso</option>
-    <option value="material">Material › elemento › diámetro › piso</option>
+    <option value="family">Materialidad › diámetro principal › elemento › red › piso</option>
     <option value="type">Elemento › tipo › diámetro › piso</option>
     <option value="system">Disciplina › sistema del modelo › elemento › diámetro</option>
   </select></label></p>
@@ -97,29 +98,35 @@ h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix 
   </table></div>
   <p>La lámina es el perímetro del ducto por su longitud, sin accesorios ni desperdicio.</p>
 
+  <h2>Lo que falta por modelar</h2>
+  <p>Deducido de cómo se conectan los tubos. No se suma a ninguna de las tablas anteriores. Pulsa una fila para ver dónde ocurre.</p>
+  <div class="scroll"><table class="left"><thead><tr><th scope="col">Elemento y medida</th><th scope="col">Materialidad</th><th scope="col">Red</th><th scope="col" class="n">Und</th><th scope="col">Por qué</th></tr></thead><tbody id="irows"></tbody></table></div>
+  <details><summary>Largo comercial de los tubos, en metros</summary><p>Con esto se calculan los empalmes. 6 m para PVC presión y sanitaria, y 3 m para conduit (que trae campana) salen de los manuales de Pavco Colombia. Los demás son supuestos: corrígelos según tu proveedor. Con 0 no se calculan.</p><div class="options" id="lengths"></div></details>
+
   <h2>Redes reconocidas</h2>
   <p>Cómo entendió el panel cada sistema de cada modelo. Si alguno está mal, elige la red correcta y se recordará en este navegador para este proyecto.</p>
   <div class="scroll"><table class="left"><thead><tr><th scope="col">Sistema en el modelo</th><th scope="col">Modelo</th><th scope="col" class="n">Longitud m</th><th scope="col" class="n">Und</th><th scope="col">Se reconoció por</th><th scope="col">Red</th></tr></thead><tbody id="nrows"></tbody></table></div>
 
   <h2>Información faltante y alertas</h2>
   <div id="alerts"></div>
-  <p>Solo se cuenta lo modelado. No incluye desperdicio, ni uniones por largo comercial, ni soportes o cableado que no estén en el modelo.</p>
+  <p>Las cantidades son solo lo modelado: sin desperdicio, soportes ni cableado que no estén en el modelo. Bujes y empalmes faltantes van aparte, en «Lo que falta por modelar».</p>
   <button class="b" id="diagnostic">Copiar diagnóstico</button>
 </div>
 <p id="version"></p>
-<div id="bar" role="region" aria-label="Elementos marcados" hidden><div id="picked" hidden><span id="pickname"></span><button class="b" id="pickone">Aislar este elemento</button><button class="b" id="picktype">Aislar su tipo</button></div><span id="bartext"></span><button class="b main" id="alone">Aislar</button><button class="b main" id="back">Volver a la vista anterior</button><button class="b" id="unmark">Quitar marca</button></div>
+<div id="bar" role="region" aria-label="Elementos marcados" hidden><div id="picked" hidden><span id="pickname"></span><button class="b" id="pickone">Aislar este elemento</button><button class="b" id="picktype">Aislar su tipo</button><button class="b" id="picknet">Aislar su red conectada</button></div><span id="bartext"></span><button class="b main" id="alone">Aislar</button><button class="b main" id="back">Volver a la vista anterior</button><button class="b" id="unmark">Quitar marca</button></div>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <!-- Lectura de propiedades y del IFC, compartida con los paneles de estructura y arquitectura -->
 <script src="../calculo.js?v=20"></script>
 <script src="../geometria.js?v=20"></script>
 <script src="../arquitectura/lector.js?v=9"></script>
-<script src="redes.js?v=1"></script>
-<script src="lector-redes.js?v=1"></script>
+<script src="redes.js?v=2"></script>
+<script src="conexiones.js?v=2"></script>
+<script src="lector-redes.js?v=2"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "1";
+const VERSION = "2";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -128,10 +135,11 @@ const attempt = async fn => { try { return await fn(); } catch { return undefine
 const fmt = (n, d = 2) => n === undefined ? "" : n.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
 
 let ws, project, raws = [], elements = [], portions = [], info = new Map(), levels = [], split_ = [], alien = 0, systemCount = 0;
+let linked = { stats: {}, joints: [], groups: [] }, implied = [], joined = [];
 let selected = new Map(), open = new Set(), skipped = {}, turn = 0, origin = "";
 const load = (id, empty) => { try { return JSON.parse(localStorage.getItem(id)) || empty; } catch { return empty; } }, save = (id, value) => { try { localStorage.setItem(id, JSON.stringify(value)); } catch { /* dura la sesión */ } };
-const KINDS_STORE = "redes.tipos", COLORS_STORE = "redes.colores", netStore = () => `redes.sistemas.${project?.id || ""}`;
-let edits = { kinds: load(KINDS_STORE, {}), nets: {} }, colors = load(COLORS_STORE, {});
+const KINDS_STORE = "redes.tipos", COLORS_STORE = "redes.colores", LENGTHS_STORE = "redes.largos", netStore = () => `redes.sistemas.${project?.id || ""}`;
+let edits = { kinds: load(KINDS_STORE, {}), nets: {} }, colors = load(COLORS_STORE, {}), lengths = load(LENGTHS_STORE, {});
 
 // GitHub Pages deja la página 10 minutos en caché: si hay una versión nueva, se recarga con otra dirección.
 async function checkVersion() {
@@ -174,6 +182,18 @@ async function batches(ids, n, label, fn) {
 
 const HIERARCHY = [2, 1, 3];              // contención espacial, jerarquía espacial, contención
 
+// Los sistemas de Revit (agua fría, residual…) vienen en el modelo que ya está en el visor. No hace falta el archivo.
+async function readSystems(modelId, list, name) {
+  const of = new Map();
+  for (let i = 0; i < list.length; i += 20) {
+    say(`Leyendo los sistemas de ${name}: ${i} de ${list.length}…`);
+    await Promise.all(list.slice(i, i + 20).map(async s => { for (const child of await attempt(() => ws.viewer.getHierarchyChildren(modelId, [s.id], 6, true)) || []) { const at = of.get(child.id), own = { name: s.product?.name || "", type: s.product?.objectType || "" }; at ? at.push(own) : of.set(child.id, [own]); } }));
+    if (i >= 40 && !of.size) break;   // Trimble no los relaciona en este modelo
+  }
+  systemSeen.push(`${name}: ${list.length} sistemas, ${of.size} elementos relacionados`);
+  return of;
+}
+let systemSeen = [], storeyData = [], refused = "";
 async function readModel(model, visible) {
   const all = await ws.viewer.getObjects(), mine = all.filter(o => o.modelId === model.versionId || o.modelId === model.id);
   if (!mine.length) throw new Error(`Trimble no entregó los objetos de ${model.name}. Comprueba que esté visible en el visor.`);
@@ -182,10 +202,12 @@ async function readModel(model, visible) {
   const found = await batches(ids, 200, `Leyendo ${model.name}`, part => ws.viewer.getObjectProperties(modelId, part));
   const floors = new Map(), storeys = found.filter(o => plain(o.class) === "IFCBUILDINGSTOREY" && isFloor(o.product?.name));
   for (const type of HIERARCHY) for (const s of storeys) for (const child of await attempt(() => ws.viewer.getHierarchyChildren(modelId, [s.id], type, true)) || []) if (!floors.has(child.id)) floors.set(child.id, s.product.name);
+  const systems = await readSystems(modelId, found.filter(o => /^IFC(SYSTEM|DISTRIBUTIONSYSTEM|DISTRIBUTIONCIRCUIT|ELECTRICALCIRCUIT)$/.test(plain(o.class))), model.name);
+  storeyData.push(...storeys.slice(0, 30).map(o => ({ modelo: model.name, piso: o.product.name, propiedades: (o.properties || []).flatMap(g => (g.properties || []).map(p => `${g.name}.${p.name}=${p.value} [${p.type}]`)).slice(0, 12) })));
   const shown = visible && idsOf(visible, model), physical = found.filter(o => { const c = plain(o.class); if (!NOT_PHYSICAL.test(c) && !/PORT$/.test(c)) return true; skipped[c] = (skipped[c] || 0) + 1; return false; });
   const boxes = new Map((await batches(physical.map(o => o.id), 200, "Midiendo elementos", part => attempt(() => ws.viewer.getObjectBoundingBoxes(modelId, part)))).map(b => [b.id, b.boundingBox]));
   // Lo oculto no se cuenta, pero sus muros sí cierran espacios.
-  const list = physical.map(o => ({ modelId, model: model.name, id: o.id, key: `${modelId}|${o.id}`, cls: o.class, product: o.product, properties: o.properties, box: boxes.get(o.id), hidden: !!visible && !shown?.has(o.id), floor: [floors.get(o.id), find(o.properties, "level", { text: true })?.value].find(isFloor) }));
+  const list = physical.map(o => ({ modelId, model: model.name, id: o.id, key: `${modelId}|${o.id}`, cls: o.class, product: o.product, properties: o.properties, systems: systems.get(o.id), box: boxes.get(o.id), hidden: !!visible && !shown?.has(o.id), floor: [floors.get(o.id), find(o.properties, "level", { text: true })?.value].find(isFloor) }));
   const lost = list.filter(o => !o.floor);
   for (let i = 0; i < lost.length; i += 20) {
     say(`Buscando el piso: ${i} de ${lost.length}…`);
@@ -197,6 +219,10 @@ async function readModel(model, visible) {
 }
 let tokenWaiters = [];
 async function getToken() {
+  if (refused) throw new Error(refused);   // se pide una sola vez por cálculo, no por cada modelo
+  try { return await askToken(); } catch (e) { refused = e.message; throw e; }
+}
+async function askToken() {
   const asked = new Promise((done, fail) => { tokenWaiters.push(done); setTimeout(() => fail(new Error("no se autorizó el acceso")), 60000); });
   asked.catch(() => {});
   let value = await ws.extension.requestPermission("accesstoken");
@@ -268,17 +294,25 @@ async function addFile({ name, bytes }) {
 }
 
 function compute() {
-  const all = raws.filter(r => !info.get(r.key)?.container && plain(r.cls) !== "IFCELEMENTASSEMBLY").map(r => measureNet(r, info.get(r.key), edits)), own = all.filter(e => !EK[e.kind].out && !e.hidden);
+  const all = raws.filter(r => !info.get(r.key)?.container && plain(r.cls) !== "IFCELEMENTASSEMBLY").map(r => measureNet(r, info.get(r.key), edits)), nets = all.filter(e => !EK[e.kind].out), own = nets.filter(e => !e.hidden);
   alien = all.filter(e => EK[e.kind].out && !e.hidden).length;
+  // Lo oculto no se cuenta, pero ayuda a saber con qué está conectado lo visible.
+  linked = connectNets(nets); refineByConnections(nets, linked.groups, edits);
+  for (const e of own) e.mainName = e.sizes?.length ? partName(e.sizes.reduce((a, b) => extentOf(b) > extentOf(a) ? b : a)) : e.sizeName;
+  const alias = $("join").checked ? floorAliases(own) : new Map(), renamed = (modelId, floor) => alias.get(`${modelId}|${floor}`) || floor;
   elements = own; portions = []; split_ = [];
   for (const [modelId, mine] of Map.groupBy(own, e => e.modelId)) {
     const used = usedLevels(levels.filter(l => l.modelId === modelId), mine);
-    for (const e of mine) { const parts = EK[e.kind].line ? floorsOf(e, used) : [{ floor: e.floor, f: 1 }]; if (parts.length > 1) split_.push(e); for (const p of parts) portions.push({ e, ...p }); }
+    for (const e of mine) { const parts = EK[e.kind].line ? floorsOf(e, used) : [{ floor: e.floor, f: 1 }]; if (parts.length > 1) split_.push(e); for (const p of parts) portions.push({ e, ...p, floor: renamed(modelId, p.floor) }); }
   }
-  if (info.size) geoSay(`Se leyó el IFC de ${elements.filter(e => info.has(e.key)).length} de ${elements.length} elementos. ${systemCount ? `Trae ${systemCount} sistemas.` : "No trae sistemas: la red sale del nombre del elemento y del modelo."}${alien ? ` Elementos que no son de redes y no se cuentan: ${alien}.` : ""}`);
+  joined = own.filter(e => renamed(e.modelId, e.floor) !== e.floor);
+  for (const e of own) e.floor = renamed(e.modelId, e.floor);
+  implied = impliedBy(own, linked.joints.filter(j => !j[0].hidden), lengths);
+  const x = linked.stats;
+  if (raws.length) geoSay(`${x.deducidos ? `${fmt(x.deducidos, 0)} accesorios y válvulas tomaron el diámetro de sus tubos. ` : ""}${x.extremos ? `Extremos de tubería conectados a una pieza: ${fmt(100 * x.conectados / x.extremos, 0)} %. ` : ""}${info.size ? `Se leyó el IFC de ${fmt(elements.filter(e => info.has(e.key)).length, 0)} de ${fmt(elements.length, 0)} elementos. ` : ""}${systemCount || elements.some(e => e.system !== NO_SYSTEM) ? "" : "Sin sistemas: la red sale del nombre, el material, el modelo y las conexiones. "}${alien ? `Elementos que no son de redes y no se cuentan: ${alien}.` : ""}`);
   selected.clear(); render();
 }
-const warnings = () => alertsNet(elements, split_);
+const warnings = () => alertsNet(elements, split_, implied, joined);
 
 async function read() {
   const picks = [...$("models").querySelectorAll("input:checked")].map(b => b.model);
@@ -286,7 +320,7 @@ async function read() {
   $("read").disabled = true;
   try {
     if (seenBefore) await restore();   // «solo lo visible» es la vista de la persona, no la aislada
-    skipped = {}; info = new Map(); levels = []; systemCount = 0; marked = []; $("geo").textContent = "";
+    skipped = {}; systemSeen = []; storeyData = []; refused = ""; info = new Map(); levels = []; systemCount = 0; marked = []; $("geo").textContent = "";
     const only = $("scope").value === "visible", visible = only ? await visibleObjects() : undefined;
     if (only && !visible?.size) throw new Error("Trimble no informó qué está visible. Enciende las redes en el visor o elige «Los modelos elegidos completos».");
     const next = [];
@@ -300,7 +334,7 @@ async function read() {
     say("Calculando…");
     for (const k in chosen) delete chosen[k];
     compute();
-    if (failed.length) { $("pick").hidden = false; geoSay(`Sin leer el IFC de ${failed.map(f => f.m.name).join(", ")} (${failed[0].why}): esas cantidades salen solo de las propiedades que muestra Trimble, sin repartir los tramos verticales por piso. Puedes elegir aquí el archivo IFC desde tu computador; se lee en tu navegador y no se envía a ningún lado.`, true); }
+    if (failed.length) { $("pick").hidden = false; geoSay(`${$("geo").textContent} Sin leer el IFC de ${failed.map(f => f.m.name).join(", ")} (${failed[0].why}): las cantidades salen de las propiedades que muestra Trimble, que ya traen forma y diámetro. Solo queda pendiente repartir por piso los tramos verticales; para eso puedes elegir aquí el archivo IFC desde tu computador; se lee en tu navegador y no se envía a ningún lado.`, true); }
     // Con una sola disciplina, distinguir por disciplina no dice nada.
     $("paintby").value = new Set(elements.map(e => e.disc)).size > 1 ? "disc" : "net";
     renderLegend();
@@ -313,19 +347,19 @@ async function read() {
 const describe = e => `${e.form ? `${e.form} · ` : ""}${shortType(e)}${e.material === NO_MATERIAL || words(shortType(e)).includes(words(e.material)) ? "" : ` · ${e.material}`}`;
 // «Tipos de tubería:PVC Sanitaria» → «PVC Sanitaria».
 const shortType = e => cleanName(e.type.replace(/^(pipe types?|tipos? de tuber[ií]as?|round duct|rectangular duct|oval duct|conducto (redondo|rectangular|ovalado)|conduits? (with|without) fittings|cable tray (with|without) fittings|tubos? (con|sin) uniones|bandejas? de cables (con|sin) uniones|flex (pipe|duct) (round|rectangular)?)\s*:\s*/i, "") || e.type);
-const BY = { disc: p => DISC[p.e.disc].name, net: p => NET[p.e.net].name, kind: p => EK[p.e.kind].name, form: p => p.e.form || "No aplica", size: p => p.e.sizeName, material: p => p.e.material, floor: p => p.floor, type: p => shortType(p.e), desc: p => describe(p.e), system: p => p.e.system, model: p => p.e.model };
-const VIEWS = { disc: ["disc", "net", "kind", "size", "type", "floor"], floor: ["floor", "disc", "net", "kind", "size", "type"], size: ["kind", "size", "net", "floor", "type"], material: ["material", "kind", "size", "floor", "type"], type: ["kind", "type", "size", "floor"], system: ["disc", "system", "kind", "size", "type"] };
+const BY = { disc: p => DISC[p.e.disc].name, net: p => NET[p.e.net].name, kind: p => EK[p.e.kind].name, form: p => p.e.form || "No aplica", size: p => p.e.sizeName, family: p => p.e.family, main: p => p.e.mainName, floor: p => p.floor, type: p => shortType(p.e), desc: p => describe(p.e), system: p => p.e.system, model: p => p.e.model };
+const VIEWS = { disc: ["disc", "net", "family", "main", "kind", "form", "size", "type", "floor"], floor: ["floor", "disc", "net", "family", "main", "kind", "form", "size", "type"], size: ["kind", "size", "net", "floor", "type"], family: ["family", "main", "kind", "form", "size", "net", "floor", "type"], type: ["kind", "type", "size", "floor"], system: ["disc", "system", "kind", "size", "type"] };
 const DISC_ORDER = Object.values(DISC).map(d => d.name), KIND_ORDER = Object.values(EK).map(k => k.name), LAST = ["No aplica", NO_SIZE, NO_MATERIAL, NO_SYSTEM];
 let sizeRank = new Map(), byLevel = () => 0;
 const text_ = (a, b) => LAST.indexOf(a) - LAST.indexOf(b) || a.localeCompare(b, "es", { numeric: true });
-const orderOf = by => by === "floor" ? byLevel : by === "disc" ? (a, b) => DISC_ORDER.indexOf(a) - DISC_ORDER.indexOf(b) : by === "kind" ? (a, b) => KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b) : by === "size" ? (a, b) => (sizeRank.get(a) ?? 1e9) - (sizeRank.get(b) ?? 1e9) || text_(a, b) : text_;
+const orderOf = by => by === "floor" ? byLevel : by === "disc" ? (a, b) => DISC_ORDER.indexOf(a) - DISC_ORDER.indexOf(b) : by === "kind" ? (a, b) => KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b) : by === "size" || by === "main" ? (a, b) => (sizeRank.get(a) ?? 1e9) - (sizeRank.get(b) ?? 1e9) || text_(a, b) : text_;
 function split(list, by) { const order = orderOf(by); return [...Map.groupBy(list, BY[by])].sort((a, b) => order(a[0], b[0])); }
 
-const FILTERS = { disc: "Disciplina", net: "Red", kind: "Elemento", size: "Diámetro o sección", form: "Tipo de accesorio", material: "Material", floor: "Piso", system: "Sistema del modelo", model: "Modelo" }, chosen = {};
+const FILTERS = { disc: "Disciplina", net: "Red", kind: "Elemento", size: "Diámetro o sección", form: "Tipo de accesorio", family: "Materialidad", floor: "Piso", system: "Sistema del modelo", model: "Modelo" }, chosen = {};
 const STATES = { "": "Todo", missing: "Con información faltante", grupo: "Por clasificar", disciplina: "Sin disciplina", red: "Red sin precisar", "diámetro": "Sin diámetro", material: "Sin material", piso: "Sin piso" };
 const passes = (p, skip) => Object.keys(FILTERS).every(by => by === skip || !chosen[by] || BY[by](p) === chosen[by])
   && (!chosen.state || (chosen.state === "missing" ? missingNet(p.e).length : missingNet(p.e).includes(chosen.state)))
-  && (!chosen.text || words(`${p.e.name} ${p.e.type} ${p.e.material} ${p.e.system}`).includes(words(chosen.text)));
+  && (!chosen.text || words(`${p.e.name} ${p.e.type} ${p.e.material} ${p.e.family} ${p.e.system}`).includes(words(chosen.text)));
 const current = () => portions.filter(p => passes(p));
 
 function renderFilters() {
@@ -382,8 +416,9 @@ async function paint() {
 const cells = t => [(t.approx && t.length ? "≈ " : "") + (t.length ? fmt(t.length) : ""), fmt(t.count, 0), t.area ? fmt(t.area) : ""].map(x => el("td", {}, x));
 function rowsFor(list, path, level, depth = level) {
   const view = VIEWS[$("view").value], by = view[level];
-  // Un nivel que no distingue nada en esta rama se salta.
-  if (by === "size" && list.every(p => p.e.sizeName === ANY_SIZE)) return rowsFor(list, path, level + 1, depth);
+  // Un nivel que no aplica en esta rama, o que repite el anterior, se salta.
+  if (by && list.every(p => BY[by](p) === ANY_SIZE)) return rowsFor(list, path, level + 1, depth);
+  if (by === "size" && view.includes("main") && list.every(p => p.e.sizeName === p.e.mainName)) return rowsFor(list, path, level + 1, depth);
   const nodes = by ? split(list, by) : [...Map.groupBy(list, p => p.e)].map(([e, own]) => [`${e.name}${e.form ? ` · ${e.form}` : ""}${missingNet(e).length ? ` · falta ${missingNet(e).join(", ")}` : ""}`, own]);
   return nodes.slice(0, by ? Infinity : MOST).flatMap(([name, own]) => {
     const id = JSON.stringify([...path, by ? name : own[0].e.key]), isOpen = open.has(id), pick = el("button", { type: "button", title: SEE }, name);
@@ -417,12 +452,12 @@ function renderRows(focus) {
 }
 
 // ---- Tablas por disciplina ----
-const AXES = { desc: "Tipo y material", net: "Red", size: "Diámetro o sección", floor: "Piso", material: "Material", form: "Tipo de accesorio", system: "Sistema del modelo" };
+const AXES = { desc: "Tipo y material", net: "Red", size: "Diámetro o sección", main: "Diámetro principal", floor: "Piso", family: "Materialidad", form: "Tipo de accesorio", system: "Sistema del modelo" };
 let tab = "", tables = [];
 for (const [id, first] of [["prow", "net"], ["pcol", "size"]]) $(id).replaceChildren(...Object.entries(AXES).map(([value, text]) => el("option", { value, selected: value === first }, text)), ...(id === "pcol" ? [el("option", { value: "" }, "Solo el total")] : []));
 // Una tabla por elemento. Filas y columnas a elección, como una tabla dinámica.
 function pivotOf(own, kind, rowBy, colBy) {
-  const unit = EK[kind].unit, plainForm = kind !== "accesorio", useless = by => (by === "form" && plainForm) || (by === "size" && own.every(p => p.e.sizeName === ANY_SIZE)), r = useless(rowBy) ? "desc" : rowBy, c = colBy === r || useless(colBy) ? "" : colBy;
+  const unit = EK[kind].unit, plainForm = kind !== "accesorio", useless = by => (by === "form" && plainForm) || ((by === "size" || by === "main") && own.every(p => p.e.sizeName === ANY_SIZE)), r = useless(rowBy) ? "desc" : rowBy, c = colBy === r || useless(colBy) ? "" : colBy;
   const cols = c ? split(own, c).map(([n]) => n) : [], row = (name, list) => { const parts = Map.groupBy(list, c ? BY[c] : () => ""); return { name, list, cells: cols.map(n => parts.get(n) || []), total: measureOf(list, unit), area: EK[kind].sheet ? measureOf(list, "m2") : undefined }; };
   // En accesorios, la red sola no dice qué hay que comprar: se abre por forma.
   const rows = r === "net" && kind === "accesorio" ? split(own, "net").flatMap(([n, l]) => split(l, "form").map(([f, x]) => row(`${n} · ${f}`, x))) : r === "net" && unit === "und" ? split(own, "net").flatMap(([n, l]) => split(l, "desc").map(([f, x]) => row(`${n} · ${f}`, x))) : split(own, r).map(([n, l]) => row(n, l));
@@ -451,13 +486,22 @@ function renderNets() {
     return el("tr", {}, el("td", {}, el("div", { className: "name" }, pick)), el("td", {}, e.model), el("td", { className: "n" }, t.length ? fmt(t.length) : ""), el("td", { className: "n" }, fmt(t.count, 0)), el("td", {}, e.netSource || "No se reconoció"), el("td", {}, s));
   }));
 }
+const impliedNow = () => implied.filter(x => passes({ e: x.e, f: 1, floor: x.floor }));
+function impliedGroups(list) { return [...Map.groupBy(list, x => JSON.stringify([x.what, x.sizeName, x.e.family, NET[x.e.net].name, x.why]))].map(([id, own]) => ({ id, own, x: own[0], n: own.reduce((t, x) => t + x.n, 0) })).sort((a, b) => b.x.what.localeCompare(a.x.what) * -1 || text_(a.x.e.family, b.x.e.family) || a.x.size - b.x.size); }
+function renderImplied() {
+  const groups = impliedGroups(impliedNow());
+  $("irows").replaceChildren(...groups.map(({ id, own, x, n }) => { const pick = el("button", { type: "button", title: SEE }, `${x.what} ${x.sizeName}`); pick.onclick = () => guarded(() => choose(`falta:${id}`, own.flatMap(y => y.elements))); return el("tr", {}, el("td", {}, el("div", { className: "name" }, pick)), el("td", {}, x.e.family), el("td", {}, NET[x.e.net].name), el("td", { className: "n" }, fmt(n, 0)), el("td", { style: "white-space:normal" }, x.why)); }));
+  if (!groups.length) $("irows").append(el("tr", {}, el("td", { colSpan: 5 }, "No se dedujo nada faltante con estos filtros.")));
+  const used = [...new Set(elements.filter(e => JOINED.test(e.kind) && e.kind !== "ducto").map(e => e.family))].sort(text_);
+  $("lengths").replaceChildren(...used.map(f => { const i = el("input", { type: "number", min: 0, max: 50, step: 0.05, value: lengths[f] ?? COMMERCIAL[f] ?? 0 }); i.onchange = () => { const v = Number(i.value); if (!(v >= 0.5 && v <= 50) && v !== 0) { i.value = lengths[f] ?? COMMERCIAL[f] ?? 0; return say("El largo comercial debe estar entre 0,5 y 50 m, o ser 0.", true); } lengths[f] = v; save(LENGTHS_STORE, lengths); implied = impliedBy(elements, linked.joints.filter(j => !j[0].hidden), lengths); renderImplied(); say(`Empalmes de ${f} calculados con tubos de ${fmt(v)} m.`); }; return el("label", {}, f, i); }));
+}
 function renderCards() {
   $("cards").replaceChildren(...split(current(), "disc").map(([name, own]) => { const t = totalsNet(own), n = k => new Set(own.filter(p => p.e.kind === k).map(p => p.e)).size, c = el("div", {}, name, el("b", {}, `${fmt(t.length || 0)} m`), `${fmt(n("accesorio"), 0)} accesorios, ${fmt(t.points - n("accesorio"), 0)} equipos, aparatos y otros`); c.style.borderColor = $("paintby").value === "disc" && palette.get(name) || DISC[own[0].e.disc].color; return c; }));
 }
 
 function render(focus) {
-  sizeRank = new Map(elements.filter(e => e.size).map(e => [e.sizeName, e.size])); byLevel = floorOrderNet(elements, levels);
-  renderFilters(); renderLegend(); renderCards(); renderPivots(); renderRows(); renderBar(); if (!focus) renderNets();
+  sizeRank = new Map(elements.filter(e => e.size).flatMap(e => [[e.sizeName, e.size], [e.mainName, e.size]])); byLevel = floorOrderNet(elements, levels.map(l => ({ ...l, name: elements.find(e => e.modelId === l.modelId && e.floor === `Piso ${floorNumber(l.name)}`)?.floor || l.name })));
+  renderFilters(); renderLegend(); renderCards(); renderPivots(); renderRows(); renderBar(); renderImplied(); if (!focus) renderNets();
   $("alerts").replaceChildren(...warnings().map(x => { const see = el("button", { type: "button" }, SEE); see.onclick = () => guarded(() => choose(`alerta:${x.title}`, x.elements)); return el("div", { className: `alert ${x.level}` }, el("strong", {}, `${x.title}: ${x.count}. `), `${x.help} `, see); }));
   if (focus) $(`f-${focus}`)?.focus();
 }
@@ -472,7 +516,7 @@ const show = (target, visible) => ws.viewer.setObjectState(target, { visible });
 function renderBar() {
   const [one] = picked;
   $("bar").hidden = !marked.length && !seenBefore && !one; $("picked").hidden = !one; $("bartext").hidden = $("unmark").hidden = !marked.length && !seenBefore;
-  if (one) { $("pickname").textContent = picked.length > 1 ? `Elegiste ${picked.length} elementos.` : `Elegiste ${one.name}. ${EK[one.kind].name}, ${NET[one.net].name}, ${one.sizeName === ANY_SIZE ? "" : `${one.sizeName}, `}${one.floor}.`; $("pickone").textContent = picked.length > 1 ? "Aislar estos elementos" : "Aislar este elemento"; }
+  if (one) { $("pickname").textContent = picked.length > 1 ? `Elegiste ${picked.length} elementos.` : `Elegiste ${one.name}. ${EK[one.kind].name}, ${NET[one.net].name}, ${one.sizeName === ANY_SIZE ? "" : `${one.sizeName}, `}${one.floor}.`; $("picknet").hidden = picked.length > 1 || !one.group; $("pickone").textContent = picked.length > 1 ? "Aislar estos elementos" : "Aislar este elemento"; }
   $("bartext").textContent = `${seenBefore ? "Vista aislada" : "En el modelo"}: ${many(marked)}.`;
   $("alone").hidden = !!seenBefore || !marked.length; $("back").hidden = !seenBefore;
 }
@@ -492,16 +536,30 @@ function onPicked(arg) {
   if (own.length && own.length === marked.length && own.every(e => marked.includes(e))) return;   // es lo que marcó el panel
   picked = own; renderBar();
 }
-// Se usa el aislar de Trimble: apagar todo y encender lo elegido lo deja oculto dentro de su piso o su modelo apagado.
+// Primero se usa el aislar de Trimble. Si no responde o deja oculto lo elegido, se apaga uno por uno lo demás,
+// sin tocar pisos ni edificios: apagar un contenedor esconde también lo que tiene adentro.
+let isolation = "";
 async function isolate3D(own) {   // 4 y 3: piezas de un conjunto
-  const list = [];
+  const keep = new Map();
   for (const [modelId, mine] of Map.groupBy(own, e => e.modelId)) {
     const ids = mine.map(e => e.id), all = new Set(ids);
     for (const type of [4, 3]) for (const part of await attempt(() => ws.viewer.getHierarchyChildren(modelId, ids, type, true)) || []) all.add(part.id);
-    list.push({ modelId, entityIds: [...all] });
+    keep.set(modelId, all);
   }
-  const done = await ws.viewer.isolateEntities(list), seen = done !== false && await visibleObjects();
-  if (done === false || (seen?.size && !own.some(e => seen.get(e.modelId)?.has(e.id)))) { await restore(); throw new Error("Trimble no pudo aislar estos elementos. La vista quedó como estaba."); }
+  const lit = async () => { const seen = await visibleObjects(); return seen?.size ? own.filter(e => seen.get(e.modelId)?.has(e.id)).length : undefined; };
+  let answer; try { answer = await ws.viewer.isolateEntities([...keep].map(([modelId, ids]) => ({ modelId, entityIds: [...ids] }))); } catch (e) { answer = e.message || "error"; }
+  let left = await lit();
+  if (left === 0) { await new Promise(done => setTimeout(done, 500)); left = await lit(); }   // el visor puede tardar en aplicarlo
+  isolation = `aislar de Trimble: respuesta ${answer}, visibles ${left ?? "sin dato"} de ${own.length}`;
+  if ((answer === true || answer === undefined) && left !== 0) return;
+  await show({ modelObjectIds: [...seenBefore].map(([modelId, ids]) => ({ modelId, objectRuntimeIds: [...ids], recursive: false })) }, true);
+  const parts = Map.groupBy(raws.filter(r => !info.get(r.key)?.container && !/ASSEMBLY/.test(plain(r.cls))), r => r.modelId);
+  for (const [modelId, ids] of seenBefore) {
+    // En un modelo sin nada elegido se apaga todo; en los demás, solo los elementos.
+    const off = keep.has(modelId) ? (parts.get(modelId) || []).map(r => r.id).filter(id => ids.has(id) && !keep.get(modelId).has(id)) : [...ids];
+    for (let i = 0; i < off.length; i += 20000) await show({ modelObjectIds: [{ modelId, objectRuntimeIds: off.slice(i, i + 20000), recursive: false }] }, false);
+  }
+  isolation += `; apagando lo demás: visibles ${await lit() ?? "sin dato"}`;
 }
 // Con la vista ya aislada, elegir otra fila aísla la nueva.
 async function mark(own, now, isolate) {
@@ -558,25 +616,27 @@ async function buildExcel() {
 
   // Una hoja por disciplina: red, elemento, tipo, material y diámetro, piso a piso.
   for (const [d, a] of split(list, "disc")) {
-    const s = sheet(d.replace(/[\\/*?:[\]]/g, " ").slice(0, 31), [["Red", 32], ["Elemento", 24], ["Tipo de accesorio", 18], ["Tipo", 44], ["Material", 26], ["Diámetro o sección", 20], ["Und", 7], ...floors.map(f => [f, 12, N]), ["Total", 14, N]], DISC[a[0].e.disc].color);
+    const s = sheet(d.replace(/[\\/*?:[\]]/g, " ").slice(0, 31), [["Red", 32], ["Elemento", 24], ["Tipo de accesorio", 18], ["Tipo", 44], ["Materialidad", 26], ["Diámetro o sección", 20], ["Und", 7], ...floors.map(f => [f, 12, N]), ["Total", 14, N]], DISC[a[0].e.disc].color);
     for (const [k, b] of split(a, "kind")) {
       const start = s.rowCount + 1, unit = EK[b[0].e.kind].unit;
-      for (const [n, c] of split(b, "net")) for (const [f, g] of split(c, "form")) for (const [t, h] of split(g, "type")) for (const [m, i] of split(h, "material")) for (const [z, j] of split(i, "size")) line(s, [n, k, f, t, m, z], r => `${range("A")},"${d}",${range("B")},$A${r},${range("C")},$B${r},${range("D")},$C${r},${range("E")},$D${r},${range("F")},$E${r},${range("G")},$F${r}`, unit, j, 8);
+      for (const [n, c] of split(b, "net")) for (const [f, g] of split(c, "form")) for (const [t, h] of split(g, "type")) for (const [m, i] of split(h, "family")) for (const [z, j] of split(i, "size")) line(s, [n, k, f, t, m, z], r => `${range("A")},"${d}",${range("B")},$A${r},${range("C")},$B${r},${range("D")},$C${r},${range("E")},$D${r},${range("W")},$E${r},${range("G")},$F${r}`, unit, j, 8);
       const end = s.rowCount; strong(s.addRow([`Total ${k}`, "", "", "", "", "", unit, ...[...floors, ""].map((_, i) => { const c = s.getColumn(8 + i).letter; return { formula: `SUM(${c}${start}:${c}${end})`, result: s.getRows(start, end - start + 1).reduce((t, x) => t + (x.getCell(8 + i).value?.result || 0), 0) }; })]));
     }
   }
-  const byNet = sheet("Longitud por diámetro", [["Disciplina", 32], ["Red", 34], ["Elemento", 24], ["Diámetro o sección", 22], ["Material", 26], ["Longitud m", 14, N], ["Lámina m²", 13, N]]);
-  for (const [d, a] of split(list.filter(p => EK[p.e.kind].line), "disc")) for (const [n, b] of split(a, "net")) for (const [k, c] of split(b, "kind")) for (const [z, g] of split(c, "size")) for (const [m, h] of split(g, "material")) { const r = byNet.rowCount + 1, w = `${range("A")},$A${r},${range("B")},$B${r},${range("C")},$C${r},${range("G")},$D${r},${range("F")},$E${r}`; byNet.addRow([d, n, k, z, m, sums(w, "m", h), EK[h[0].e.kind].sheet ? sums(w, "m2", h) : null]); }
+  const byNet = sheet("Longitud por diámetro", [["Disciplina", 32], ["Red", 34], ["Elemento", 24], ["Diámetro o sección", 22], ["Materialidad", 26], ["Longitud m", 14, N], ["Lámina m²", 13, N]]);
+  for (const [d, a] of split(list.filter(p => EK[p.e.kind].line), "disc")) for (const [n, b] of split(a, "net")) for (const [k, c] of split(b, "kind")) for (const [z, g] of split(c, "size")) for (const [m, h] of split(g, "family")) { const r = byNet.rowCount + 1, w = `${range("A")},$A${r},${range("B")},$B${r},${range("C")},$C${r},${range("G")},$D${r},${range("W")},$E${r}`; byNet.addRow([d, n, k, z, m, sums(w, "m", h), EK[h[0].e.kind].sheet ? sums(w, "m2", h) : null]); }
   byNet.autoFilter = { from: "A1", to: "E1" };
 
+  const absent = sheet("Falta por modelar", [["Disciplina", 30], ["Red", 32], ["Materialidad", 26], ["Elemento que falta", 30], ["Medida", 18], ["Por qué", 60], ...floors.map(f => [f, 12, N]), ["Total", 14, N]]);
+  for (const { own, x } of impliedGroups(impliedNow())) { const n = absent.rowCount + 1, values = floors.map(f => own.filter(y => y.floor === f).reduce((t, y) => t + y.n, 0)); absent.addRow([DISC[x.e.disc].name, NET[x.e.net].name, x.e.family, x.what, x.sizeName, x.why, ...values.map(v => v || null), { formula: `SUM(${absent.getColumn(7).letter}${n}:${absent.getColumn(6 + floors.length).letter}${n})`, result: values.reduce((t, v) => t + v, 0) }]); }
   const CHECK = { igual: "Verificada con la forma", difiere: "No cuadra con la forma", calculada: "Calculada con la forma", dato: "Solo dato del modelo", estimada: "Estimada" };
-  const detail = sheet("Detalle", [["Disciplina", 28], ["Red", 30], ["Elemento", 22], ["Tipo de accesorio", 17], ["Tipo", 40], ["Material", 24], ["Diámetro o sección", 18], ["Piso", 18], ["Sistema del modelo", 28], ["Nombre", 40], ["Parte del elemento", 11, "0.0%"], ["Und", 7, "#,##0"], ["Longitud m", 12, "#,##0.000"], ["Lámina m²", 12, N], ["De dónde sale el diámetro", 26], ["Verificación de la longitud", 24], ["Origen del material", 14], ["Se reconoció por", 20], ["Falta", 24], ["Clase IFC", 24], ["Modelo", 28], ["GUID", 26]]);
-  for (const p of list) { const { e, f } = p; detail.addRow([BY.disc(p), BY.net(p), BY.kind(p), BY.form(p), shortType(e), e.material, e.sizeName, p.floor, e.system, e.name, f, p.first ? 1 : 0, EK[e.kind].line ? (e.length || 0) * f : null, e.area ? e.area * f : null, e.sizeSource, CHECK[e.check] || "", e.materialSource || "Falta", e.netSource, missingNet(e).join(", "), e.cls, e.model, e.ifcId]); }
-  detail.autoFilter = { from: "A1", to: "V1" };
+  const detail = sheet("Detalle", [["Disciplina", 28], ["Red", 30], ["Elemento", 22], ["Tipo de accesorio", 17], ["Tipo", 40], ["Material", 24], ["Diámetro o sección", 18], ["Piso", 18], ["Sistema del modelo", 28], ["Nombre", 40], ["Parte del elemento", 11, "0.0%"], ["Und", 7, "#,##0"], ["Longitud m", 12, "#,##0.000"], ["Lámina m²", 12, N], ["De dónde sale el diámetro", 26], ["Verificación de la longitud", 24], ["Origen del material", 14], ["Se reconoció por", 20], ["Falta", 24], ["Clase IFC", 24], ["Modelo", 28], ["GUID", 26], ["Materialidad", 26], ["Origen de la materialidad", 28], ["Red conectada n.º", 12, "0"]]);
+  for (const p of list) { const { e, f } = p; detail.addRow([BY.disc(p), BY.net(p), BY.kind(p), BY.form(p), shortType(e), e.material, e.sizeName, p.floor, e.system, e.name, f, p.first ? 1 : 0, EK[e.kind].line ? (e.length || 0) * f : null, e.area ? e.area * f : null, e.sizeSource, CHECK[e.check] || "", e.materialSource || "Falta", e.netSource, missingNet(e).join(", "), e.cls, e.model, e.ifcId, e.family, e.familySource || "", e.group || null]); }
+  detail.autoFilter = { from: "A1", to: "Y1" };
   const warn = sheet("Alertas", [["Prioridad", 11], ["Alerta", 44], ["Explicación", 70], ["Elemento", 40], ["Piso", 20], ["GUID", 26]]);
   for (const x of warnings()) for (const e of x.elements) warn.addRow([x.level, x.title, x.help, e.name, e.floor, e.ifcId]);
   const filters = Object.entries({ ...FILTERS, state: "Información", text: "Buscar" }).filter(([k]) => chosen[k]).map(([k, t]) => `${t}: ${k === "state" ? STATES[chosen[k]] : chosen[k]}`);
-  warn.addRow(["nota", "Criterios", "Solo lo modelado. Sin desperdicio ni uniones por largo comercial. Los tramos verticales se reparten entre los pisos que cruzan y se cuentan como unidad en el primero. La lámina es perímetro por longitud, sin accesorios."]);
+  warn.addRow(["nota", "Criterios", "Solo lo modelado, sin desperdicio. Lo deducido (bujes y empalmes) va aparte en «Falta por modelar» y no se suma. Los accesorios sin diámetro toman el de los tubos que tocan (15 mm de holgura). Los tramos verticales se reparten entre los pisos que cruzan y se cuentan como unidad en el primero. La lámina es perímetro por longitud, sin accesorios."]);
   warn.addRow(["nota", "Origen", `Proyecto ${project?.name || ""}. ${origin} ${filters.length ? `Filtros: ${filters.join("; ")}.` : "Sin filtros."} Generado el ${new Date().toLocaleString("es-CO")}, versión ${VERSION}.`]);
   return book.xlsx.writeBuffer();
 }
@@ -600,6 +660,7 @@ for (const id of ["prow", "pcol"]) $(id).onchange = renderPivots;
 $("pcopy").onclick = () => guarded(() => { const n = (v, d) => v ? v.toFixed(d ? 3 : 0).replace(".", ",") : ""; return copyText(tables.flatMap(t => [[t.title], [t.head, ...t.cols, `Total, ${t.unit}`], ...[...t.rows, t.sum].map(r => [r.name, ...r.cells.map(l => n(l.length ? measureOf(l, t.unit) : 0, t.digits)), n(r.total, t.digits)]), []]).map(r => r.join("\t")).join("\n"), "Tablas copiadas. Pégalas en Excel."); });
 $("pickone").onclick = () => guarded(() => isolated(`elegido:${picked[0].key}`, picked));
 $("picktype").onclick = () => guarded(() => { const types = new Set(picked.map(e => e.typeKey)); return isolated(`tipo:${[...types]}`, elements.filter(e => types.has(e.typeKey))); });
+$("picknet").onclick = () => guarded(() => { const [one] = picked; return isolated(`red:${one.group}`, elements.filter(e => e.group === one.group)); });
 $("alone").onclick = () => guarded(async () => { await mark(marked, ++turn, true); $("back").focus(); });
 $("back").onclick = () => guarded(async () => { turn++; say(await restore()); $("alone").focus(); });
 // Clic derecho, o la tecla de menú, en cualquier nombre de las tablas: aislar. Si la fila ya estaba marcada con otras, van todas.
@@ -616,12 +677,13 @@ $("file").onchange = ev => guarded(async () => {
   ev.target.value = "";
   if (files.length) { compute(); $("pick").hidden = true; if (painted) await paint(); say(`Calculado con ${files.map(f => f.name).join(", ")}.`); }
 });
+$("join").onchange = () => guarded(async () => { if (raws.length) { compute(); if (painted) await paint(); } });
 $("excel").onclick = () => guarded(async () => {
   download(new Blob([await buildExcel()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `Redes ${(project?.name || "proyecto").replace(/[\\/:*?"<>|]/g, " ")} ${new Date().toLocaleDateString("sv")}.xlsx`);
   say("Excel listo, con los filtros que tengas puestos. Si no se descargó, usa «Copiar estas tablas».");
 });
 $("diagnostic").onclick = () => guarded(() => copyText(JSON.stringify({
-  version: VERSION, origen: origin, geometria: $("geo").textContent, elementos: elements.length, ajenos: alien, omitidos: skipped, niveles: levels.map(l => `${l.name}: ${fmt(l.z)}`),
+  version: VERSION, origen: origin, geometria: $("geo").textContent, elementos: elements.length, ajenos: alien, omitidos: skipped, conexiones: linked.stats, aislar: isolation || "sin usar", sistemasVisor: systemSeen, datosDePisos: storeyData.slice(0, 40), pisosUnidos: joined.length, materialidad: Object.fromEntries(split(portions, "family").map(([f, o]) => [f, `${fmt(totalsNet(o).length || 0)} m, ${totalsNet(o).points} und`])), falta: impliedGroups(implied).map(g => `${g.x.what} ${g.x.sizeName} | ${g.x.e.family} | ${NET[g.x.e.net].name}: ${g.n}`).slice(0, 80), accesorios: [...Map.groupBy(elements.filter(e => e.kind === "accesorio"), e => `${e.form} ${e.sizeName} | ${e.family} | ${e.sizeSource || "sin fuente"}`)].map(([k, l]) => `${k}: ${l.length}`).slice(0, 150), niveles: levels.map(l => `${l.name}: ${fmt(l.z)}`),
   resumen: split(portions, "disc").flatMap(([d, a]) => split(a, "net").flatMap(([n, b]) => split(b, "kind").map(([k, c]) => { const t = totalsNet(c); return `${d} | ${n} | ${k}: ${t.count} und, ${fmt(t.length || 0)} m`; }))),
   sistemas: [...Map.groupBy(elements, e => e.netKey)].map(([k, l]) => `${k} (${l[0].netSource}): ${l.length}`).slice(0, 150),
   tipos: [...Map.groupBy(elements, e => `${e.kind}${e.form ? ` ${e.form}` : ""} | ${e.cls} | ${e.type} | ${e.sizeName} (${e.sizeSource}) | ${e.material} | ${e.net}`)].map(([k, l]) => `${k}: ${l.length}, ${fmt(l.reduce((t, e) => t + (e.length || 0), 0))} m`).slice(0, 300),
