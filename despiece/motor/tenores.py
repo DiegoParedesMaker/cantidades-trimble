@@ -93,7 +93,7 @@ def de_despiece(v):
         return 'columna' if v.get('clase') == 'Columna' else 'vigacim' if v.get('nivel', '').startswith('CIM') else 'vigueta' if n.startswith('VT') else 'viga'
     if lector == 'vigas':
         return 'viga' if v.get('aerea') else 'vigacim'
-    return dict(zapatas='zapata', columnas='columna', pilas='pila', cimentacion='vigacim', muros='muro').get(lector)
+    return dict(zapatas='zapata', columnas='columna', pilas='pila', cimentacion='vigacim', muros='muro', pantallas='muro').get(lector)
 
 
 def _estimado(v, t):

@@ -350,7 +350,7 @@ def cruzar(vs, plantas, al):
     if rotulo:
         al.append(('-', 'Vigas', 'REVISAR', 'Coherencia', f'Rótulo repetido en la planta: {"; ".join(rotulo)}. Por sección y cantidad coinciden con el despiece; confirmar el nombre con el diseñador.'))
     niveles, secc, cant, sin, usadas = {k[0] for k in vig}, {}, [], [], set()
-    otro = set()
+    otro, tipo = set(), {}
     for v in vigas:
         niv = 'CIM' if v['nivel'].startswith('CIM') else v['nivel']
         if niv not in niveles:
@@ -364,7 +364,9 @@ def cruzar(vs, plantas, al):
             otro.add((v['hoja'], v['base'].split('-')[0], k[1].split('-')[0]))
         usadas.add(k)
         n, medidas = vig[k]
-        if n != v['son']:
+        if n != v['son'] and 'TIPO' in v['nivel'] and v['son'] % n == 0:
+            tipo.setdefault(v['son'] // n, []).append(v['nombre'])      # el despiece ya suma los pisos iguales y la planta muestra uno
+        elif n != v['son']:
             cant.append(f'{v["nombre"]} (despiece {v["son"]}, planta {n})')
         if medidas and v.get('seccion') and not any(abs(a - v['seccion'][0]) < .006 and abs(b - v['seccion'][1]) < .006 for a, b in medidas):
             a, b = min(medidas)
@@ -373,6 +375,10 @@ def cruzar(vs, plantas, al):
         al.append((h, 'Vigas de cimentación', 'MEDIA', 'Coherencia', f'El despiece las nombra {a}-n y la planta {b}-n. Se cruzaron por número.'))
     for (h, a, b), ns in secc.items():
         al.append((h, ', '.join(ns), 'ALTA', 'Coherencia', f'El despiece usa sección {a} y la planta rotula {b}. Cambian los estribos; confirmar con el diseñador antes de figurar.'))
+    if tipo:
+        k = max(tipo, key=lambda k: len(tipo[k]))
+        al.append(('-', 'Vigas', 'REVISAR', 'Coherencia', f'El despiece de {", ".join(tipo.pop(k))} trae {k} veces las vigas de la planta tipo: se entiende que ya suma {k} pisos iguales. No marcar el plano como repetido.'))
+        cant += [f'{n} (el despiece alcanza para {j} pisos iguales y las demás vigas, para {k})' for j, ns in tipo.items() for n in ns]
     if cant:
         al.append(('-', 'Vigas', 'ALTA', 'Coherencia', f'Cantidad distinta entre despiece y planta: {"; ".join(cant)}. Se cuantifica lo que dice el despiece.'))
     if sin:

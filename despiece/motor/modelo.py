@@ -143,12 +143,20 @@ def como_losas(filas):
     return list(g.values())
 
 
+def nombre_piso(p):
+    return {0: 'cimentación', 99: 'terraza'}.get(p, str(p))
+
+
 def muros(vs, muros_ifc, al):
     """Compara por piso los muros del plano (tipo, cantidad, longitud, espesor) con los del modelo. -> filas."""
+    def pisos_de(nivel):
+        n = _norma(nivel)
+        return _pisos(nivel) or ({0} if 'CIMENT' in n else {99} if re.search('TERRAZA|CUBIERTA', n) else set())      # claves de pantallas._clave
+
     plano = [v for v in vs if v.get('largos')]
     filas = []
     for p in sorted({p for v in plano for p in v['largos']}):
-        libres = [m for m in muros_ifc if p in _pisos(m['nivel'])]
+        libres = [m for m in muros_ifc if p in pisos_de(m['nivel'])]
         if not libres:
             continue
         # el modelo recorta el muro donde lo cruza otro: puede medir hasta dos espesores menos
@@ -157,12 +165,17 @@ def muros(vs, muros_ifc, al):
             cabe = sorted((m for m in libres if L - 2 * esp - .03 <= m['largo'] <= L + .06), key=lambda m: (abs(m['espesor'] - esp) > .005, abs(m['largo'] - L)))[:v['veces']]
             libres = [m for m in libres if not any(m is c for c in cabe)]
             filas.append(dict(piso=p, muro=v['nombre'], veces=v['veces'], largo=L, espesor=esp, modelo=len(cabe), otro=sum(abs(m['espesor'] - esp) > .005 for m in cabe),
-                              espesor_modelo=', '.join(sorted({f'{m["espesor"]:.2f}' for m in cabe})), neta=sum(m['neta'] for m in cabe)))
+                              espesor_modelo=', '.join(sorted({f'{m["espesor"]:.2f}' for m in cabe})), neta=sum(m['neta'] for m in cabe),
+                              alto=cabe[0]['alto'] if cabe else None, filas=v.get('filas', {}).get(p)))
     for n in dict.fromkeys(f['muro'] for f in filas):
         faltan = [f for f in filas if f['muro'] == n and f['modelo'] < f['veces']]
         esp = [f for f in filas if f['muro'] == n and f['otro']]
         if faltan:
-            al.append(('Modelo', n, 'MEDIA', 'Modelo', f'El plano tiene {faltan[0]["veces"]} muros de {faltan[0]["largo"]:.2f} m y el modelo menos en los pisos {", ".join(str(f["piso"]) for f in faltan)} (encontrados {min(f["modelo"] for f in faltan)}). Puede estar partido o medir distinto en el modelo.'))
+            al.append(('Modelo', n, 'MEDIA', 'Modelo', f'El plano tiene {faltan[0]["veces"]} muros de {faltan[0]["largo"]:.2f} m y el modelo menos en los pisos {", ".join(nombre_piso(f["piso"]) for f in faltan)} (encontrados {min(f["modelo"] for f in faltan)}). Puede estar partido o medir distinto en el modelo.'))
         if esp:
-            al.append(('Modelo', n, 'MEDIA', 'Modelo', f'Espesor distinto en los pisos {", ".join(str(f["piso"]) for f in esp)}: el plano dice {esp[0]["espesor"]:.2f} m y el modelo {esp[0]["espesor_modelo"]} m.'))
+            al.append(('Modelo', n, 'MEDIA', 'Modelo', f'Espesor distinto en los pisos {", ".join(nombre_piso(f["piso"]) for f in esp)}: el plano dice {esp[0]["espesor"]:.2f} m y el modelo {esp[0]["espesor_modelo"]} m.'))
+        bajas = [f for f in filas if f['muro'] == n and f['alto'] and f['filas'] and abs(f['filas'][0] - f['alto'] / f['filas'][1]) > 1.5]
+        if bajas:
+            f = bajas[0]
+            al.append(('Modelo', n, 'MEDIA', 'Modelo', f'Las filas horizontales no corresponden a la altura del modelo en {", ".join(nombre_piso(f["piso"]) for f in bajas)}: el plano dibuja {f["filas"][0]} cada {f["filas"][1]:.2f} m y en {f["alto"]:.2f} m caben {f["alto"] / f["filas"][1]:.0f}. Se usan las del plano.'))
     return filas

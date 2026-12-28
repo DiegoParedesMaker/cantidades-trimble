@@ -11,7 +11,7 @@ RECUB = .02          # .11 en muros de .15: 2 cm por cara, igual que los estribo
 GANCHO_H = .10       # gancho de las horizontales de 1/4" en las cartillas DL-NET revisadas
 VERTICAL = re.compile(r'(\d+)\s*cps?\s*(\d+)\s*#(\d+)\s*L\s*=\s*(\d+(?:[.,]\d+)?)$')
 TRANSV = re.compile(r'(\d+)(?:x(\d+))?\s*(Ganchos|Estribos)\s*#(\d+)\s*a\s*(\d+[.,]\d+)$')
-PISOS = re.compile(r'PISO\s+(\d+)(?:\s*A\s*(?:PISO\s*)?(\d+))?$')
+PISOS = re.compile(r'PISOS?\s+(\d+)(?:\s*(-|AL?|Y|,)\s*(?:PISO\s*)?(\d+))?$')
 
 
 def _f(s):
@@ -109,7 +109,7 @@ def _muro(tit, T, esp, dibujo, patas, contornos, escala, ptm, hoja, al):
     for t in T:
         m = PISOS.match(t['texto'])
         if m and esp and t['y'] - esp[0]['y'] > 40:
-            secc.append(dict(x=t['x'], y=t['y'], pisos=range(int(m[1]), int(m[2] or m[1]) + 1), rot=t['texto'], items=[]))
+            secc.append(dict(x=t['x'], y=t['y'], pisos=[int(m[1]), int(m[3])] if m[2] in ('Y', ',') else range(int(m[1]), int(m[3] or m[1]) + 1), rot=t['texto'], items=[]))
     cubiertos = Counter(p for s in secc for p in s['pisos'])
     malos = [p for p in niveles if cubiertos[p] != 1]
     if malos:

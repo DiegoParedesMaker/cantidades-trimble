@@ -16,9 +16,10 @@ import losas_base
 import mamposteria
 import modelo
 import muros
+import pantallas
 import tenores
 import vigas as mv
-from lector import NUM, abrir, interpretar
+from lector import NUM, abrir, interpretar, notacion
 
 FORMA = {('E', None): 'Estribo rectangular', ('G', None): 'Gancho suplementario', ('C', None): 'Estribo circular (diámetro x traslapo)', ('S', None): 'Espiral (medida = diámetro)', ('R', 0): 'Recta',
          ('R', 1): 'L (una escuadra)', ('R', 2): 'C (dos escuadras)',
@@ -104,6 +105,8 @@ def tipo_de_plano(ruta):
     for _, _, T in abrir(ruta):
         if muros.es_muros(T):
             return ['muros'], sum(bool(muros.VERTICAL.match(t['texto']) or muros.TRANSV.match(t['texto'])) for t in T), raros
+        if pantallas.es_pantallas(T):
+            return ['pantallas'], sum(bool(pantallas.ROTULO.search(t['texto'])) for t in T), raros
         for nombre, m in (('cajas', cajas.es_cajas), ('zapatas', cajas.es_zapatas), ('columnas', columnas.es_columnas), ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf)):
             if m(T):
                 return [nombre], sum(bool(re.search(r'\d\s*E?\s*#\d', t['texto'])) for t in T), raros
@@ -122,7 +125,7 @@ def tipo_de_plano(ruta):
     return [n for n, si in (('vigas', viga and ('R', False) in formas), ('malla', malla), ('losa', ('R', True) in formas)) if si], leidos, raros
 
 
-LECTORES = {'cajas': cajas.leer_plano, 'zapatas': cajas.leer_zapatas, 'vigas': mv.leer_plano, 'muros': muros.leer_plano, 'columnas': columnas.leer_plano,
+LECTORES = {'cajas': cajas.leer_plano, 'zapatas': cajas.leer_zapatas, 'vigas': mv.leer_plano, 'muros': muros.leer_plano, 'pantallas': pantallas.leer_plano, 'columnas': columnas.leer_plano,
             'pilas': cimentacion.leer_pilas, 'cimentacion': cimentacion.leer_vf}
 
 
@@ -131,7 +134,7 @@ TRAZAS = []      # errores completos de la ultima corrida, para el diagnostico
 
 def leer(planos, al, con_modelo=False):
     """planos: [{"nombre", "ruta", "veces"}] -> elementos, losas, estado de lectura por plano. Un plano malo no detiene los demas."""
-    vs, losas, estado, en_planta, vigas_planta, plantas, esps = [], [], [], Counter(), {}, [], []
+    vs, losas, estado, en_planta, vigas_planta, plantas, esps, piezas = [], [], [], Counter(), {}, [], [], []
     for p in planos:
         nombre = re.sub(r'(?i)\.pdf$', '', p['nombre']).lstrip('=+-@ ')
         cod = re.findall(r'(?:^|[-_ ])(E-?\d+[A-Z]?)(?=[-_ ]|$)', nombre)
@@ -172,6 +175,9 @@ def leer(planos, al, con_modelo=False):
                     continue                                    # se calcula con el área del modelo
                 if tipo in LECTORES:
                     nuevos = LECTORES[tipo](p['ruta'], h, al, **({'mixto': True} if tipo == 'vigas' and len(tipos) > 1 else {}))
+                    if tipo == 'pantallas':                     # alzado y secciones pueden venir en hojas distintas
+                        piezas += nuevos
+                        continue
                     for v in nuevos:
                         v['veces'], v['lector'] = p['veces'] * v.get('son', 1), tipo
                     vs += nuevos
@@ -183,6 +189,9 @@ def leer(planos, al, con_modelo=False):
             TRAZAS.append(traceback.format_exc())
             al.append((h, nombre, 'ALTA', 'Lectura', f'No se pudo leer el archivo: {e}'))
         estado.append(dict(plano=h, nombre=nombre, tipo=', '.join(tipos), leidos=leidos, raros=len(raros), veces=p['veces']))
+    for v in pantallas.armar(piezas, al) if piezas else ():
+        v['veces'], v['lector'] = v['son'], 'pantallas'
+        vs.append(v)
     _cruzar(vs, en_planta, vigas_planta, al)
     repetidos = [k for k, n in Counter(e['plano'] for e in estado).items() if n > 1]
     if repetidos and plantas:
@@ -441,6 +450,8 @@ SUPUESTOS = [
     'Zapatas: barras = (lado - 15 cm) / separación + 1 por sentido, con la L del cuadro. Repeticiones según las medidas rotuladas en la planta.',
     'Muros: recubrimiento 2 cm; estribos y ganchos por piso multiplicados por los pisos de cada sección; horizontales por capa dibujada, acortadas en los bordes como muestra el dibujo.',
     'Muros: los ganchos por estribo de borde se cuentan en el dibujo. Los rótulos que se contradicen quedan en Alertas.',
+    'Muros con alzado y secciones por rango de pisos: "PISO 8-PISO 10" son tres pisos (8, 9 y 10). El alzado da las filas de cada piso y la sección, las piezas de cada fila.',
+    'Muros: "U + gancho" se cuantifica como una U del largo del muro y un gancho de cierre en cada fila; es una interpretación del rótulo, por confirmar con el diseñador.',
     'Mallas con modelo IFC: el plano da la malla y las capas; el modelo, el área neta de cada placa. Paneles = área x capas / área útil del panel, sin desperdicio adicional de corte. Peso nominal del alambre.',
     'Mallas sin modelo: área del rectángulo de la losa medida en el dibujo, paneles de 2,35 x 6,00 m con 11,6 m2 útiles. Es una estimación hasta tener la modulación.',
     'Espirales: piezas de 12 m con traslapo de 48 db y mínimo 0,30 m (NSR-10 C.7.10.4.5); en DL-NET van por vueltas y diámetro.',
@@ -594,12 +605,13 @@ def hojas_modelo(wb, mod):
         for c in (4, 6, 7, 8, 9):
             w.cell(r, c).number_format = '#,##0.00'
     if mod['cruce']:
-        w, f0 = hoja(wb, 'Muros plano-modelo', ['Piso', 'Muro', 'Cantidad en plano', 'Cantidad en modelo', 'Longitud en plano (m)', 'Espesor en plano (m)', 'Espesor en modelo (m)', 'Área neta en modelo (m2, una cara)', 'Estado'],
-                     [[f['piso'], f['muro'], f['veces'], f['modelo'], f['largo'], f['espesor'], f['espesor_modelo'], f['neta'],
-                       'REVISAR CANTIDAD' if f['modelo'] < f['veces'] else 'REVISAR ESPESOR' if f['otro'] else 'Igual'] for f in mod['cruce']], [8, 12, 11, 11, 13, 13, 13, 16, 20],
+        w, f0 = hoja(wb, 'Muros plano-modelo', ['Piso', 'Muro', 'Cantidad en plano', 'Cantidad en modelo', 'Longitud en plano (m)', 'Espesor en plano (m)', 'Espesor en modelo (m)', 'Área neta en modelo (m2, una cara)', 'Altura libre en modelo (m)', 'Filas horizontales del plano', 'Separación (m)', 'Filas que caben en esa altura', 'Estado'],
+                     [[f['piso'] if 0 < f['piso'] < 99 else modelo.nombre_piso(f['piso']), f['muro'], f['veces'], f['modelo'], f['largo'], f['espesor'], f['espesor_modelo'], f['neta'], f['alto'], *(f['filas'] or (None, None)), f['alto'] and f['filas'] and round(f['alto'] / f['filas'][1], 1),
+                       'REVISAR CANTIDAD' if f['modelo'] < f['veces'] else 'REVISAR ESPESOR' if f['otro'] else 'Igual'] for f in mod['cruce']], [12, 12, 11, 11, 13, 13, 13, 16, 12, 13, 12, 13, 20],
                      'Se emparejan por longitud: el modelo puede medir hasta dos espesores menos, porque recorta el muro en los cruces.')
         for r in range(f0, w.max_row + 1):
-            w.cell(r, 8).number_format = '#,##0.00'
+            for c in (8, 9, 11):
+                w.cell(r, c).number_format = '#,##0.00'
 
 
 def diagnostico(planos, modelos=(), separacion=None):
@@ -617,7 +629,7 @@ def diagnostico(planos, modelos=(), separacion=None):
             for _, pag, T in abrir(p['ruta']):
                 lineas_pag = [[round(l[k], 1) for k in ('x0', 'top', 'x1', 'bottom')] for l in pag.lines]
                 pruebas = {}
-                for n, f in (('muros', muros.es_muros), ('cajas', cajas.es_cajas), ('zapatas', cajas.es_zapatas), ('columnas', columnas.es_columnas),
+                for n, f in (('muros', muros.es_muros), ('pantallas', pantallas.es_pantallas), ('cajas', cajas.es_cajas), ('zapatas', cajas.es_zapatas), ('columnas', columnas.es_columnas),
                              ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf), ('malla', losas_base.capas),
                              ('localizacion', columnas.localizadas), ('zapatas_planta', cajas.zapatas_en_planta), ('columnas_planta', cajas.columnas_en_planta), ('vigas_planta', cajas.vigas_en_planta)):
                     try:
@@ -628,6 +640,7 @@ def diagnostico(planos, modelos=(), separacion=None):
                     ancho=pag.width, alto=pag.height, giro=pag.rotation, imagenes=len(pag.images), curvas=len(pag.curves), rectangulos=len(pag.rects),
                     fuentes=Counter(c['fontname'] for c in pag.chars).most_common(10), grosores=Counter(round(l['linewidth'], 2) for l in pag.lines).most_common(12),
                     reconocedores=pruebas, leidos=sum(bool(interpretar(t)) for t in T), sin_leer=sorted({t['texto'] for t in T if interpretar(t) is None}),
+                    notaciones=Counter(b['variante'] for t in T if (b := notacion(t['texto']))).most_common(),
                     textos=[[t['texto'], round(t['x'], 1), round(t['y'], 1), round(t['tam'], 1), int(t['h'])] for t in T],
                     total_lineas=len(lineas_pag), lineas=[l for l in lineas_pag if l[2] - l[0] > 5 or l[3] - l[1] > 5][:8000]))
         except Exception:

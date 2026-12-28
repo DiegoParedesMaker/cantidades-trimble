@@ -14,7 +14,7 @@ async function preparar() {
   const py = await loadPyodide();
   await py.loadPackage(PAQUETES.map(p => WHL + p));
   py.FS.mkdirTree("/motor");
-  for (const f of ["lector", "vigas", "columnas", "cimentacion", "muros", "losas_base", "cajas", "dli", "ifc", "modelo", "mamposteria", "tenores", "despiece"]) {
+  for (const f of ["lector", "vigas", "columnas", "cimentacion", "muros", "pantallas", "losas_base", "cajas", "dli", "ifc", "modelo", "mamposteria", "tenores", "despiece"]) {
     const r = await fetch(new URL(`motor/${f}.py${self.location.search}`, self.location));
     if (!r.ok) throw new Error(`no se pudo cargar ${f}.py`);
     py.FS.writeFile(`/motor/${f}.py`, await r.text());
