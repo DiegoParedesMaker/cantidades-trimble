@@ -20,7 +20,7 @@ ul{list-style:none;margin:0 0 8px;padding:0}#items{border:1px solid #e0e1e9;max-
 th,td{padding:5px 6px;text-align:left;border-bottom:1px solid #e0e1e9;vertical-align:top}thead th{background:#0063a3;color:#fff}.n{text-align:right;font-variant-numeric:tabular-nums}
 .alert{border-left:4px solid #6a6e79;padding:6px 8px;margin:0 0 6px;background:#f7f7fa;overflow-wrap:anywhere}.alert.ALTA{border-color:#ab1f26}.alert.MEDIA,.alert.REVISAR{border-color:#e49325}
 details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
-:focus-visible{outline:3px solid #fbad26;outline-offset:1px}#version{color:#585c65;font-size:11px}
+:focus-visible{outline:3px solid #fbad26;outline-offset:1px}.f{display:block;margin:0 0 6px}.f input[type=number]{width:70px;padding:3px;border:1px solid #6a6e79;border-radius:3px}#version{color:#585c65;font-size:11px}
 </style>
 </head>
 <body>
@@ -34,23 +34,41 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
   <button class="b" id="all">Marcar todos los PDF de esta carpeta</button>
 </div>
 <details id="local"><summary>Usar archivos de este computador</summary>
-  <label>Planos PDF, modelo .ifc o cartilla .dli <input type="file" id="file" accept=".pdf,.ifc,.dli" multiple></label></details>
+  <label>Planos PDF, modelo .ifc, cartilla .dli o Excel corregido <input type="file" id="file" accept=".pdf,.ifc,.dli,.xlsx" multiple></label></details>
 
 <h2>2. Revisa la selección</h2>
 <p>Indica cuántas veces se repite cada plano en el edificio, por ejemplo 5 si la losa es la misma del nivel 2 al 6. Si marcas cartillas <b>.dli</b>, sus vigas y muros se comparan con los planos.</p>
-<p>Para las mallas electrosoldadas marca también el modelo <b>.ifc</b> estructural del edificio, uno solo: el plano dice qué malla lleva cada placa y el modelo da su área.</p>
+<p>Para las mallas electrosoldadas marca también el modelo <b>.ifc</b> estructural del edificio, uno solo: el plano dice qué malla lleva cada placa y el modelo da su área. Con ese modelo también salen los tenores.</p>
+<p>Para las dovelas de los muros no estructurales marca además el modelo <b>.ifc</b> arquitectónico o de mampostería.</p>
+<details id="masonry"><summary>Separación máxima de dovelas</summary>
+  <p>Son las del plano de no estructurales. Cámbialas si tu proyecto pide otras.</p>
+  <label class="f">Muros de hasta 2,60 m de alto (m) <input type="number" id="s-normal" min="0.4" max="4" step="0.05" value="2"></label>
+  <label class="f">Muros de más de 2,60 m de alto (m) <input type="number" id="s-alto" min="0.4" max="4" step="0.05" value="1.5"></label>
+  <label class="f">Antepechos (m) <input type="number" id="s-antepecho" min="0.4" max="4" step="0.05" value="2.4"></label>
+  <label class="f"><input type="checkbox" id="s-todos"> Contar también los muros cuyo tipo no dice si son de mampostería, por ejemplo "Divisorios"</label>
+</details>
 <p id="basis"></p>
 <ul id="chosen"></ul>
-<button class="b main" id="run" disabled>Hacer despiece</button><button class="b" id="diag" aria-describedby="diagnote">Descargar diagnóstico</button>
+<button class="b main" id="run" disabled>Hacer despiece</button><button class="b" id="convert" disabled>Pasar Excel a DL-NET</button><button class="b" id="diag" aria-describedby="diagnote">Descargar diagnóstico</button>
+<p>¿Corregiste el Excel? Guárdalo, márcalo aquí y pulsa <b>Pasar Excel a DL-NET</b>: el archivo se arma con lo que diga la hoja Memorias.</p>
 <p id="diagnote">Si un plano no se reconoce o algo falla, el diagnóstico guarda en tu computador un archivo con los textos y trazos de los planos marcados y los errores. No se envía a ningún lado: compártelo solo con quien vaya a corregir la lectura.</p>
 
 <div id="result" hidden>
   <h2>3. Resultado</h2>
   <p>Resultado candidato: debe revisarlo un ingeniero antes de comprar o figurar acero. Si el Excel abre sin valores, pulsa <b>Habilitar edición</b>.</p>
-  <button class="b main" id="xlsx">Descargar Excel</button><button class="b main" id="dli">Descargar archivo DL-NET</button>
+  <button class="b main" id="xlsx">Descargar Excel</button><button class="b main" id="dli">Descargar archivo DL-NET</button><button class="b" id="ifc">Descargar dovelas en IFC</button>
+  <p id="needbase">Falta la cartilla base. Al pulsar <b>Descargar archivo DL-NET</b> escoge en tu computador cualquier <b>.dli</b> guardado con ese programa; no hay que repetir el despiece.</p>
+  <input type="file" id="basefile" accept=".dli" hidden>
   <p id="compare"></p>
   <p id="model"></p>
+  <p id="mason"></p>
   <div class="scroll"><table><thead><tr><th>Diámetro<th class="n">Peso (kg)</tr></thead><tbody id="kilos"></tbody></table></div>
+  <div id="rates">
+    <h2>Tenores</h2>
+    <p>Kilos de acero del despiece por m³ de concreto, con los mismos tipos de Cantidades de estructura. Solo valen si marcaste todos los planos con el despiece de ese tipo.</p>
+    <div class="scroll"><table><thead><tr><th>Elemento<th class="n">Acero (kg)<th class="n">Concreto (m³)<th class="n">Tenor (kg/m³)<th>De dónde sale el concreto</tr></thead><tbody id="ratelist"></tbody></table></div>
+    <p><button class="b" id="send">Usar estos tenores en Cantidades de estructura</button></p>
+  </div>
   <h2>Lectura por plano</h2>
   <div class="scroll"><table><thead><tr><th>Plano<th>Reconocido como<th class="n">Rótulos leídos<th class="n">Textos sin leer<th class="n">Veces</tr></thead><tbody id="reading"></tbody></table></div>
   <h2>Alertas</h2>
@@ -60,7 +78,7 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "5";
+const VERSION = "6";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { note("mensaje", text); $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -70,7 +88,7 @@ const note = (what, detail) => { log.push({ hora: new Date().toISOString(), what
 const noteError = e => note("error", { mensaje: e.message || String(e), traza: e.traza || String(e.stack || "").replace(/https?:\S+?(?=[:)\s]|$)/g, u => u.split("?")[0]) });
 const guarded = async fn => { try { await fn(); } catch (e) { noteError(e); say(e.message || String(e), true); } };
 const fmt = (n, d = 0) => n.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
-const isPdf = n => /\.pdf$/i.test(n), isDli = n => /\.dli$/i.test(n), isIfc = n => /\.ifc$/i.test(n);
+const isPdf = n => /\.pdf$/i.test(n), isDli = n => /\.dli$/i.test(n), isIfc = n => /\.ifc$/i.test(n), isXls = n => /\.xlsx$/i.test(n);
 const MAX_IFC = 150e6;      // el navegador se queda sin memoria con modelos más grandes
 
 let ws, project, base, path = [], items = [], chosen = new Map(), busy = false, out;
@@ -119,10 +137,10 @@ async function openFolder(folder) {
   const at = path.findIndex(f => f.id === folder.id);
   path = at < 0 ? [...path, folder] : path.slice(0, at + 1);
   items = list.map(i => ({ id: i.id, versionId: i.versionId, name: i.name || i.nm || "", folder: /^(FOLDER|DIR)/i.test(i.type || i.tp || "") }))
-    .filter(i => i.id && (i.folder || isPdf(i.name) || isDli(i.name) || isIfc(i.name)))
+    .filter(i => i.id && (i.folder || isPdf(i.name) || isDli(i.name) || isIfc(i.name) || isXls(i.name)))
     .sort((a, b) => b.folder - a.folder || a.name.localeCompare(b.name, "es", { numeric: true }));
   drawItems();
-  say(items.length ? "Marca los planos por despiezar." : "Esta carpeta no tiene planos PDF ni modelos IFC.");
+  say(items.length ? "Marca los planos por despiezar." : "Esta carpeta no tiene planos PDF, modelos IFC ni Excel.");
 }
 
 // "Planta N2 a N6" son 5 niveles; lo demás queda en 1 y lo ajusta la persona.
@@ -145,18 +163,21 @@ function drawItems() {
 function drawChosen() {
   const files = [...chosen.values()];
   $("chosen").replaceChildren(...files.map(f => el("li", {}, el("span", { textContent: f.name }),
-    isDli(f.name) ? "Cartilla para comparar" : isIfc(f.name) ? "Modelo: mide placas y muros" : el("label", {}, "Veces ", el("input", { type: "number", min: 1, max: 200, step: 1, value: f.times, onchange: e => { f.times = e.target.value = Math.min(200, Math.max(1, Math.round(+e.target.value) || 1)); } })),
+    isDli(f.name) ? "Cartilla para comparar" : isXls(f.name) ? "Excel para pasar a DL-NET" : isIfc(f.name) ? "Modelo: mide placas, muros y mampostería" : el("label", {}, "Veces ", el("input", { type: "number", min: 1, max: 200, step: 1, value: f.times, onchange: e => { f.times = e.target.value = Math.min(200, Math.max(1, Math.round(+e.target.value) || 1)); } })),
     el("button", { className: "link", textContent: "Quitar", ariaLabel: `Quitar ${f.name}`, onclick: () => { chosen.delete(f.id); drawItems(); drawChosen(); } }))));
   if (!files.length) $("chosen").append(el("li", {}, "Todavía no hay planos marcados."));
   $("diag").disabled = busy;
-  $("run").disabled = busy || !files.some(f => isPdf(f.name));
+  $("run").disabled = busy || !files.some(f => isPdf(f.name) || isIfc(f.name));
+  $("convert").disabled = busy || files.filter(f => isXls(f.name)).length !== 1;
 }
 
 // El .dli se arma sobre una cartilla real de DL-NET (trae la biblioteca de barras del proveedor, que no se puede publicar aquí).
 // La primera que se use queda guardada en este navegador para no pedirla cada vez.
 const basis = {
   get() { try { return JSON.parse(localStorage.getItem("despiece-base")); } catch { return null; } },
-  set(v) { try { v ? localStorage.setItem("despiece-base", JSON.stringify(v)) : localStorage.removeItem("despiece-base"); } catch { /* navegador sin almacenamiento: se pide cada vez */ } drawBasis(); }
+  set(v) { try { v ? localStorage.setItem("despiece-base", JSON.stringify(v)) : localStorage.removeItem("despiece-base"); } catch { /* navegador sin almacenamiento: se pide cada vez */ } drawBasis(); },
+  bytes() { const b = basis.get(); return b && Uint8Array.from(atob(b.data), c => c.charCodeAt(0)); },
+  keep(name, bytes) { basis.set({ name, data: btoa(Array.from(bytes, b => String.fromCharCode(b)).join("")) }); }
 };
 function drawBasis() {
   const b = basis.get();
@@ -193,6 +214,33 @@ function read(message) {
   });
 }
 
+function spacing() {
+  const value = { todos: $("s-todos").checked };
+  for (const k of ["normal", "alto", "antepecho"]) {
+    const input = $("s-" + k), n = input.valueAsNumber, ok = n >= +input.min && n <= +input.max;
+    input.setAttribute("aria-invalid", !ok);
+    if (!ok) { $("masonry").open = true; input.focus(); throw new Error("La separación de dovelas debe estar entre 0,40 y 4 m."); }
+    value[k] = n;
+  }
+  return value;
+}
+
+// El .dli se arma con la hoja Memorias, venga del último despiece o de un Excel corregido.
+async function convert(excel, name) {
+  busy = true; drawChosen();
+  try {
+    let base = basis.bytes();
+    const marked = [...chosen.values()].find(f => isDli(f.name));
+    if (!base && marked) base = await bytesOf(marked);
+    if (!base) throw new Error("Falta la cartilla base: marca también cualquier .dli guardado con DL-NET. Solo hace falta la primera vez.");
+    const { res, dli } = await read({ excel, cartillas: [base] });
+    if (res.errores.length) throw new Error(`No se generó el archivo DL-NET. Corrige ${name}: ${res.errores.slice(0, 5).join(" ")}${res.errores.length > 5 ? ` Hay ${res.errores.length - 5} filas más con error.` : ""}`);
+    if (!basis.get() && marked) basis.keep(marked.name, base);
+    save(dli, "application/octet-stream", "dli");
+    say(`Se guardó el archivo DL-NET: ${res.elementos} elementos y ${res.lineas} líneas.${res.avisos.length ? ` Revisa: ${res.avisos.slice(0, 5).join(" ")}${res.avisos.length > 5 ? ` Hay ${res.avisos.length - 5} avisos más.` : ""}` : ""}`, res.avisos.length > 0);
+  } finally { busy = false; drawChosen(); }
+}
+
 async function run() {
   busy = true; drawChosen(); $("result").hidden = true;
   try {
@@ -200,11 +248,11 @@ async function run() {
     for (const f of pdfs) { say(`Descargando ${planos.length + 1} de ${pdfs.length}: ${f.name}`); planos.push({ nombre: f.name, veces: f.times, bytes: await bytesOf(f) }); }
     for (const f of dlis) cartillas.push(await bytesOf(f));
     for (const f of files.filter(f => isIfc(f.name))) modelos.push(await modelBytes(f));
-    const saved = basis.get();
-    if (saved) cartillas.unshift(Uint8Array.from(atob(saved.data), c => c.charCodeAt(0)));
+    const saved = basis.bytes();
+    if (saved) cartillas.unshift(saved);
     say("Preparando el lector de planos. La primera vez puede tardar un minuto…");
-    out = await read({ planos, cartillas, modelos, titulo: `${project?.name || "Proyecto"} - despiece de refuerzo` });
-    if (!saved && dlis.length && out.res.dli) basis.set({ name: dlis[0].name, data: btoa(Array.from(cartillas[0], b => String.fromCharCode(b)).join("")) });
+    out = await read({ planos, cartillas, modelos, separacion: spacing(), titulo: `${project?.name || "Proyecto"} - despiece de refuerzo` });
+    if (!saved && dlis.length && out.res.dli) basis.keep(dlis[0].name, cartillas[0]);
     show(out.res);
   } finally { busy = false; drawChosen(); }
 }
@@ -236,7 +284,16 @@ async function diagnose() {
 
 function show(r) {
   const cell = (v, n) => el("td", { className: n ? "n" : "", textContent: v }), row = (...cells) => el("tr", {}, ...cells);
-  $("dli").hidden = !r.dli;
+  $("dli").hidden = !r.barras;
+  $("needbase").hidden = r.dli || !r.barras || !!basis.get();
+  $("ifc").hidden = !out.ifc;
+  const w = r.mamposteria;
+  $("mason").textContent = w ? `Mampostería: ${w.muros} tramos de muro (${fmt(w.largo)} m), ${w.dovelas} dovelas propuestas y ${fmt(w.kilos)} kg, incluidos en el total. La ubicación está en las hojas Mampostería y Dovelas del Excel, y en el IFC para verla sobre el modelo.` : "";
+  const t = r.tenores;
+  $("rates").hidden = !t;
+  if (t) $("ratelist").replaceChildren(...t.filas.map(f => row(cell(f.nombre), cell(f.kg ? fmt(f.kg) : "", 1), cell(f.m3 ? fmt(f.m3, 1) : "", 1), cell(f.kg && f.m3 ? fmt(f.kg / f.m3, 1) : "falta", 1), cell(f.fuente))),
+    ...(t.soft ? [row(cell("Elementos no estructurales"), cell(fmt(t.soft), 1), cell(""), cell(t.area ? `${fmt(t.soft / t.area, 1)} kg/m²` : "falta", 1), cell(t.area ? `Sobre ${fmt(t.area)} m² de placa aérea` : "Falta el área: marca el modelo IFC estructural"))] : []));
+  $("send").disabled = !project || !ratesOf(t).length;
   $("kilos").replaceChildren(...r.kilos.map(([d, k]) => row(cell(d), cell(fmt(k), 1))), row(cell("Total"), cell(fmt(r.kilos.reduce((s, [, k]) => s + k, 0)), 1)));
   $("reading").replaceChildren(...r.planos.map(p => row(cell(p.nombre), cell(p.tipo.split(", ").map(t => TIPOS[t]).filter(Boolean).join(" + ") || "NO CUANTIFICADO"), cell(p.leidos, 1), cell(p.raros, 1), cell(p.veces, 1))));
   const [same, all] = r.contraste;
@@ -252,13 +309,37 @@ function show(r) {
   say(`Listo: ${r.planos.length - lost} de ${r.planos.length} planos leídos${high ? ` y ${high} alertas altas por revisar` : ""}.`, lost > 0);
 }
 
+const ratesOf = t => (t?.filas || []).filter(f => f.kg && f.m3).map(f => [f.tipo, Math.round(f.kg / f.m3 * 10) / 10, f.nombre]);
+// Cantidades de estructura se publica en este mismo sitio y guarda aquí los tenores de cada proyecto.
+function sendRates() {
+  const key = `cantidades.tenores.${project.id}`, t = out.res.tenores;
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch { saved = {}; }
+  const byArea = saved.wallBy === "m2", list = ratesOf(t).filter(([k]) => k !== "muro" || !byArea), before = [];
+  saved.rates ||= {};
+  for (const [k, v, name] of list) { if (saved.rates[k] !== undefined && saved.rates[k] !== v) before.push(`${name} ${fmt(saved.rates[k], 1)}`); saved.rates[k] = v; }
+  if (t.soft && t.area) { const v = Math.round(t.soft / t.area * 10) / 10; if (saved.soft !== undefined && saved.soft !== v) before.push(`No estructurales ${fmt(saved.soft, 1)}`); saved.soft = v; }
+  try { localStorage.setItem(key, JSON.stringify(saved)); } catch { throw new Error("El navegador no dejó guardar los tenores. Escríbelos a mano en Cantidades de estructura."); }
+  say(`Los tenores quedaron en Cantidades de estructura para este proyecto: abre o recarga ese aplicativo.${before.length ? ` Reemplazaron estos valores: ${before.join(", ")}.` : ""}${byArea && ratesOf(t).some(([k]) => k === "muro") ? " El de muros no se pasó porque allá está en kg/m²." : ""}`);
+}
+
 const save = (bytes, type, ext, name = "Despiece") => {
   const url = URL.createObjectURL(new Blob([bytes], { type }));
   el("a", { href: url, download: `${name} ${(project?.name || "proyecto").replace(/[\\/:*?"<>|]/g, " ")} ${new Date().toLocaleDateString("sv")}.${ext}` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
 $("xlsx").onclick = () => save(out.xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx");
-$("dli").onclick = () => save(out.dli, "application/octet-stream", "dli");
+$("dli").onclick = () => guarded(async () => out.dli ? save(out.dli, "application/octet-stream", "dli") : basis.get() ? await convert(out.xlsx, "el Excel") : $("basefile").click());
+$("basefile").onchange = e => guarded(async () => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  chosen.set(`pc:${f.name}`, { id: `pc:${f.name}`, name: f.name, local: f }); drawChosen();
+  await convert(out.xlsx, "el Excel");
+  $("needbase").hidden = !!basis.get();
+});
+$("ifc").onclick = () => save(out.ifc, "application/x-step", "ifc", "Dovelas");
+$("convert").onclick = () => guarded(async () => { const f = [...chosen.values()].find(f => isXls(f.name)); say(`Descargando ${f.name}`); await convert(await bytesOf(f), f.name); });
+$("send").onclick = () => guarded(sendRates);
 $("run").onclick = () => guarded(run);
 $("diag").onclick = () => guarded(diagnose);
 $("all").onclick = () => { items.filter(i => isPdf(i.name)).forEach(i => toggle(i, true)); drawItems(); drawChosen(); };

@@ -14,7 +14,7 @@ async function preparar() {
   const py = await loadPyodide();
   await py.loadPackage(PAQUETES.map(p => WHL + p));
   py.FS.mkdirTree("/motor");
-  for (const f of ["lector", "vigas", "columnas", "cimentacion", "muros", "losas_base", "cajas", "dli", "ifc", "modelo", "despiece"]) {
+  for (const f of ["lector", "vigas", "columnas", "cimentacion", "muros", "losas_base", "cajas", "dli", "ifc", "modelo", "mamposteria", "tenores", "despiece"]) {
     const r = await fetch(new URL(`motor/${f}.py${self.location.search}`, self.location));
     if (!r.ok) throw new Error(`no se pudo cargar ${f}.py`);
     py.FS.writeFile(`/motor/${f}.py`, await r.text());
@@ -32,12 +32,19 @@ import despiece
   return py;
 }
 
-onmessage = async ({ data: { planos, cartillas = [], modelos = [], titulo, diagnostico } }) => {
+onmessage = async ({ data: { planos, cartillas = [], modelos = [], titulo, separacion, diagnostico, excel } }) => {
   try {
     const py = await (motor ??= preparar());
+    if (excel) {
+      postMessage({ aviso: "Pasando el Excel a DL-NET…" });
+      py.FS.writeFile("/tmp/e.xlsx", excel);
+      py.FS.writeFile("/tmp/base.dli", cartillas[0]);
+      const res = JSON.parse(py.runPython(`json.dumps(despiece.desde_excel("/tmp/e.xlsx", "/tmp/base.dli", "/tmp/e.dli"))`));
+      return postMessage({ res, dli: res.errores.length ? undefined : py.FS.readFile("/tmp/e.dli") });
+    }
     postMessage({ aviso: "Leyendo los planos…" });
     const limpiar = py => py.FS.readdir("/tmp").filter(f => /^\d+\.(pdf|ifc)$/.test(f)).forEach(f => py.FS.unlink("/tmp/" + f));
-    const datos = { titulo, planos: planos.map((p, i) => { py.FS.writeFile(`/tmp/${i}.pdf`, p.bytes); return { nombre: p.nombre, veces: p.veces, ruta: `/tmp/${i}.pdf` }; }) };
+    const datos = { titulo, separacion, planos: planos.map((p, i) => { py.FS.writeFile(`/tmp/${i}.pdf`, p.bytes); return { nombre: p.nombre, veces: p.veces, ruta: `/tmp/${i}.pdf` }; }) };
     datos.cartillas = cartillas.map((b, i) => { py.FS.writeFile(`/tmp/${i}.dli`, b); return `/tmp/${i}.dli`; });
     datos.modelos = modelos.map((b, i) => { py.FS.writeFile(`/tmp/${i}.ifc`, b); return `/tmp/${i}.ifc`; });
     py.globals.set("entrada", JSON.stringify(datos));
@@ -48,9 +55,10 @@ onmessage = async ({ data: { planos, cartillas = [], modelos = [], titulo, diagn
     }
     const res = JSON.parse(py.runPython(`
 e = json.loads(entrada)
-json.dumps(despiece.generar(e["planos"], "/tmp/s.xlsx", e["titulo"], e["cartillas"], "/tmp/s.dli", e["modelos"]))`));
+if os.path.exists("/tmp/s.ifc"): os.remove("/tmp/s.ifc")
+json.dumps(despiece.generar(e["planos"], "/tmp/s.xlsx", e["titulo"], e["cartillas"], "/tmp/s.dli", e["modelos"], e.get("separacion"), "/tmp/s.ifc"))`));
     limpiar(py);
-    postMessage({ res, xlsx: py.FS.readFile("/tmp/s.xlsx"), dli: res.dli ? py.FS.readFile("/tmp/s.dli") : undefined });
+    postMessage({ res, xlsx: py.FS.readFile("/tmp/s.xlsx"), dli: res.dli ? py.FS.readFile("/tmp/s.dli") : undefined, ifc: res.mamposteria ? py.FS.readFile("/tmp/s.ifc") : undefined });
   } catch (e) {
     if (!(await Promise.resolve(motor).catch(() => null))) motor = undefined;   // si falló la carga, el próximo intento empieza de nuevo
     const traza = String(e.message || e).trim();

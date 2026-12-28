@@ -194,6 +194,38 @@ def _cuerpo(M, e):
     return [s for r in (M[M[e][6]][2] if M[e][6] else ()) if M[r][1] == 'Body' for i in M[r][3] for s in _solidos(M, i, m)]
 
 
+def _vol(M, i):
+    """-> (volumen de un ítem en unidades del modelo, si es exacto)"""
+    t, a = M.tipo(i), M[i]
+    if t == 'IFCMAPPEDITEM':
+        if M[a[1]][3] not in (None, 1.):
+            raise NoMedible('bloque escalado')
+        q = [_vol(M, r) for r in M[M[a[0]][1]][3]]
+        return sum(v for v, _ in q), all(e for _, e in q)
+    if t in ('IFCBOOLEANRESULT', 'IFCBOOLEANCLIPPINGRESULT') and a[0] == '.DIFFERENCE.':
+        return _vol(M, a[1])[0], False
+    if t == 'IFCEXTRUDEDAREASOLID':
+        c, hs = _perfil(M, a[0])
+        area = lambda q: abs(sum(p[0] * r[1] - r[0] * p[1] for p, r in zip(q, q[1:] + q[:1]))) / 2
+        return (area(c) - sum(map(area, hs))) * a[3] * abs(_unit(M[a[2]][0])[2]), True
+    if t == 'IFCFACETEDBREP':
+        v = 0.
+        for f in M[a[0]][0]:
+            for b in M[f][0]:
+                ps = [M[p][0] for p in M[M[b][0]][0]]
+                ps = ps if M[b][1] == '.T.' else ps[::-1]
+                v += sum(_dot(ps[0], _cruz(p, q)) for p, q in zip(ps[1:], ps[2:]))
+        return abs(v) / 6, True
+    raise NoMedible(f'sólido {t}')
+
+
+def volumen(M, e):
+    q = [_vol(M, i) for r in M[M[e][6]][2] if M[r][1] == 'Body' for i in M[r][3]]
+    if not q:
+        raise NoMedible('elemento sin sólido')
+    return sum(v for v, _ in q), all(x for _, x in q)
+
+
 def _tramos(contornos, y):
     """Intervalos interiores (par-impar) de un juego de contornos en la recta y."""
     xs = sorted(p[0] + (y - p[1]) * (q[0] - p[0]) / (q[1] - p[1]) for c in contornos for p, q in zip(c, c[1:] + c[:1]) if (p[1] <= y) != (q[1] <= y))

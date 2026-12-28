@@ -3,7 +3,7 @@ import re
 import traceback
 from collections import Counter, defaultdict
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -13,12 +13,14 @@ import columnas
 import dli
 import ifc
 import losas_base
+import mamposteria
 import modelo
 import muros
+import tenores
 import vigas as mv
 from lector import NUM, abrir, interpretar
 
-FORMA = {('E', None): 'Estribo rectangular', ('G', None): 'Gancho suplementario', ('C', None): 'Estribo circular (diámetro x traslapo)', ('S', None): 'Espiral (longitud total)', ('R', 0): 'Recta',
+FORMA = {('E', None): 'Estribo rectangular', ('G', None): 'Gancho suplementario', ('C', None): 'Estribo circular (diámetro x traslapo)', ('S', None): 'Espiral (medida = diámetro)', ('R', 0): 'Recta',
          ('R', 1): 'L (una escuadra)', ('R', 2): 'C (dos escuadras)',
          ('R', None): 'Sin confirmar', ('M', None): 'Panel de malla (cantidad en paneles, peso por panel)'}
 
@@ -171,7 +173,7 @@ def leer(planos, al, con_modelo=False):
                 if tipo in LECTORES:
                     nuevos = LECTORES[tipo](p['ruta'], h, al, **({'mixto': True} if tipo == 'vigas' and len(tipos) > 1 else {}))
                     for v in nuevos:
-                        v['veces'] = p['veces'] * v.get('son', 1)
+                        v['veces'], v['lector'] = p['veces'] * v.get('son', 1), tipo
                     vs += nuevos
                 elif tipo not in ('localizacion', 'planta'):
                     barras = (losas_base.leer if tipo == 'malla' else leer_losa)(p['ruta'], h, elem, al)
@@ -211,42 +213,180 @@ def lineas(barras):
     """Una línea DL-NET por figura distinta, con las cantidades sumadas."""
     c = Counter()
     for b in barras:
-        if 'corte' in b and b['tipo'] != 'S':      # la espiral se digita en DL-NET
-            c[dli.linea(dict(b, cant=0))[1:]] += b['cant']
+        n, resto = (b['cant'], dli.linea(dict(b, cant=0))[1:]) if isinstance(b, dict) else re.match(r'(\d+)(.*)', b).groups()
+        c[resto] += int(n)
     return [f'{n}{x}' for x, n in c.items()]
 
 
-def leer_modelo(rutas, al):
-    """Losas y muros medidos en el primer IFC; un modelo malo no detiene los planos. -> dict o None"""
-    if len(rutas) > 1:
-        al.append(('Modelo', '-', 'ALTA', 'Modelo', 'Se marcaron varios modelos IFC y solo se usó el primero; haz el despiece de un edificio a la vez.'))
-    for r in rutas[:1]:
+def leer_modelo(rutas, al, sep=None):
+    """-> (losas y muros del modelo estructural o None, mampostería del modelo arquitectónico o None). Un modelo malo no detiene los planos."""
+    est, arq, todos = None, None, []
+    for r in rutas:
         try:
-            losas, muros_ifc, fallas = ifc.medir(ifc.Modelo.abrir(r))
+            todos.append(ifc.Modelo.abrir(r))
+        except Exception as e:
+            TRAZAS.append(traceback.format_exc())
+            al.append(('Modelo', '-', 'ALTA', 'Modelo', f'No se pudo leer un modelo IFC: {e}. No se usa.'))
+    for M in todos:
+        con_mamp = mamposteria.tiene(M)
+        if con_mamp and not arq:
+            arq = M
+        elif con_mamp:
+            al.append(('Modelo', '-', 'ALTA', 'Modelo', 'Se marcaron varios modelos con mampostería y solo se usó el primero; haz el despiece de un edificio a la vez.'))
+        if con_mamp and not M.ids('IFCBEAM'):
+            continue                                    # arquitectónico: sus losas son acabados
+        if est:
+            al.append(('Modelo', '-', 'ALTA', 'Modelo', 'Se marcaron varios modelos estructurales y solo se usó el primero; haz el despiece de un edificio a la vez.'))
+        est = est or M
+    mod = mamp = None
+    if est:
+        try:
+            losas, muros_ifc, fallas = ifc.medir(est)
+            for f in fallas:
+                al.append(('Modelo', f['nivel'], 'ALTA', 'Modelo', f'No se pudo medir "{f["tipo"]}" ({f["motivo"]}).'))
+            if losas or muros_ifc:
+                mod = dict(losas=losas, muros=muros_ifc, modelo=est)
+            else:
+                al.append(('Modelo', '-', 'ALTA', 'Modelo', 'El modelo IFC no tiene losas ni muros medibles. No se usa.'))
         except Exception as e:
             TRAZAS.append(traceback.format_exc())
             al.append(('Modelo', '-', 'ALTA', 'Modelo', f'No se pudo leer el modelo IFC: {e}. No se usa.'))
-            return None
-        for f in fallas:
-            al.append(('Modelo', f['nivel'], 'ALTA', 'Modelo', f'No se pudo medir "{f["tipo"]}" ({f["motivo"]}).'))
-        if not losas and not muros_ifc:
-            al.append(('Modelo', '-', 'ALTA', 'Modelo', 'El modelo IFC no tiene losas ni muros medibles. No se usa.'))
-            return None
-        return dict(losas=losas, muros=muros_ifc)
+    if arq:
+        try:
+            tramos, elementos = mamposteria.analizar(arq, [M for M in todos if M is not arq], {**mamposteria.SEPARACION, **(sep or {})}, al)
+            if elementos:
+                mamp = dict(tramos=tramos, elementos=elementos, modelo=arq)
+        except Exception as e:
+            TRAZAS.append(traceback.format_exc())
+            al.append(('Modelo', '-', 'ALTA', 'Mampostería', f'No se pudieron ubicar las dovelas: {e}.'))
+    return mod, mamp
 
 
-def generar(planos, salida, titulo, cartillas=(), dli_salida=None, modelos=()):
+CAB = ['Plano', 'Elemento', 'Rótulo leído', 'Forma', 'Diámetro', 'Cantidad', 'Separación (m)', 'Medidas estribo o gancho (m)', 'Tramo recto medido (m)', 'No. ganchos',
+       'Longitud por gancho (m)', 'Longitud de corte (m)', 'Veces que se repite', 'Peso (kg/m)', 'Peso total (kg)', 'Línea DL-NET']
+OPUESTAS = 'Z (escuadras opuestas)'
+
+
+def _numero(f, col, minimo=0.):
+    v = f.get(col)
+    try:
+        v = float(str(v).replace(',', '.')) if isinstance(v, str) else float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f'"{col}" no tiene un número (dice "{f.get(col)}")') from None
+    if not minimo < v < 1e6:
+        raise ValueError(f'"{col}" = {v:g} no es válido')
+    return v
+
+
+def _barra(f):
+    """Fila de Memorias -> barras del despiece. Manda lo escrito en las columnas; "Línea DL-NET" solo se usa si no hay forma."""
+    cant = _numero(f, 'Cantidad')
+    if abs(cant - round(cant)) > 1e-6:
+        raise ValueError(f'"Cantidad" = {cant:g} no es un número entero')
+    forma, texto = str(f.get('Forma') or '').strip(), str(f.get('Línea DL-NET') or '').strip()
+    clave = ('R', 2) if forma == OPUESTAS else next((k for k, v in FORMA.items() if v == forma or k[0] == 'S' and forma.startswith('Espiral')), None)
+    if not clave:
+        if not forma and re.match(r'\d+\s', texto):
+            dli.interpretar(texto)
+            return [re.sub(r'^\d+', str(round(cant)), texto)]
+        raise ValueError(f'forma desconocida: "{forma}"')
+    d = str(f.get('Diámetro') or '').strip()
+    num = next((n for n, (t, _) in NUM.items() if t == d), None)
+    if not num or clave[0] != 'M' and num not in dli.DIAM:
+        raise ValueError(f'diámetro desconocido: "{d}"')
+    b = dict(tipo=clave[0], cant=round(cant), num=num)
+    if clave[0] == 'R':
+        g = clave[1] or 0
+        b.update(L=_numero(f, 'Longitud de corte (m)'), ganchos=g, sobra=g and g * _numero(f, 'Longitud por gancho (m)'), opuestos=forma == OPUESTAS)
+        if b['sobra'] >= b['L']:
+            raise ValueError('las escuadras miden más que la barra')
+        largo = b['L']
+    else:
+        ms = [float(x.replace(',', '.')) for x in re.findall(r'\d*[.,]?\d+', str(f.get('Medidas estribo o gancho (m)') or ''))]
+        if len(ms) != (1 if clave[0] in 'GS' else 2) or min(ms) <= 0:
+            raise ValueError(f'medidas ilegibles: "{f.get("Medidas estribo o gancho (m)")}"')
+        b.update(a=ms[0], b=ms[-1])
+        if clave[0] == 'S':
+            return [dict(b, cant=b['cant'] * p['cant'], corte=p['corte']) for p in dli.piezas_espiral(num, _numero(f, 'Longitud de corte (m)'))]
+        if clave[0] == 'M':
+            return [b]
+        b['g'] = _numero(f, 'Longitud por gancho (m)')
+        if clave[0] == 'G' and (m := re.search(r'F(\d+/\d+)\s*$', texto)):
+            b['f'] = m[1]
+        largo = {'E': 2 * sum(ms), 'G': ms[0], 'C': 3.1416 * ms[0] + ms[-1]}[clave[0]] + 2 * b['g']
+        b['calculado'] = largo
+    if largo >= dli.MAXIMO:
+        raise ValueError(f'mide {largo:.2f} m y DL-NET solo acepta piezas de menos de {dli.MAXIMO} m')
+    return [b]
+
+
+def desde_excel(ruta, base, salida):
+    """Arma el .dli con la hoja Memorias tal como quedó corregida. -> dict(elementos, lineas, errores, avisos)"""
+    try:
+        wb = load_workbook(ruta, data_only=True, read_only=True)
+    except Exception as e:
+        raise ValueError(f'no se pudo abrir el Excel ({e})') from None
+    if 'Memorias' not in wb.sheetnames:
+        raise ValueError('el Excel no tiene la hoja "Memorias" que genera este aplicativo')
+    filas = wb['Memorias'].iter_rows(values_only=True)
+    cab = [str(c or '').strip() for c in next(filas, ())]
+    falta = [c for c in CAB if c not in cab and c not in ('Rótulo leído', 'Separación (m)', 'Tramo recto medido (m)', 'No. ganchos', 'Peso (kg/m)', 'Peso total (kg)', 'Línea DL-NET')]
+    if falta:
+        raise ValueError('a la hoja Memorias le faltan columnas: ' + ', '.join(falta))
+    grupos, errores, avisos = {}, [], []
+    for i, fila in enumerate(filas, 2):
+        f = dict(zip(cab, fila))
+        if all(f.get(c) in (None, '') for c in ('Elemento', 'Forma', 'Cantidad')):
+            continue
+        try:
+            nombre = str(f.get('Elemento') or '').strip()
+            if not nombre:
+                raise ValueError('falta el nombre del elemento')
+            veces = _numero(f, 'Veces que se repite')
+            if abs(veces - round(veces)) > 1e-6:
+                raise ValueError(f'"Veces que se repite" = {veces:g} no es un número entero')
+            bs = _barra(f)
+        except ValueError as e:
+            errores.append(f'Fila {i}: {e}.')
+            continue
+        c = f.get('Longitud de corte (m)')
+        if isinstance(bs[0], dict) and 'calculado' in bs[0] and isinstance(c, (int, float)) and abs(c - bs[0]['calculado']) > .06:
+            avisos.append(f'Fila {i}: la longitud de corte dice {c:.2f} m y las medidas dan {bs[0]["calculado"]:.2f} m. DL-NET usa las medidas.')
+        grupos.setdefault((str(f.get('Plano') or '').strip(), nombre, round(veces)), []).extend(bs)
+    if errores:
+        return dict(elementos=0, lineas=0, errores=errores, avisos=avisos)
+    if not grupos:
+        raise ValueError('la hoja Memorias no tiene filas')
+    planos = defaultdict(set)
+    for h, n, _ in grupos:
+        planos[n].add(h)
+    el, usados = [], Counter()
+    for (h, n, veces), bs in grupos.items():
+        n = (f'{h} {n}' if len(planos[n]) > 1 else n)[:30].strip()
+        usados[n] += 1
+        el.append((n if usados[n] == 1 else f'{n[:27]}-{usados[n]}', veces, lineas(bs)))
+    dli.escribir(salida, dli.con_elementos(dli.leer(base), el))
+    if dli.elementos(dli.leer(salida)) != el:
+        raise ValueError('el .dli generado no se lee igual al Excel')
+    return dict(elementos=len(el), lineas=sum(len(e[2]) for e in el), errores=[], avisos=avisos)
+
+
+def generar(planos, salida, titulo, cartillas=(), dli_salida=None, modelos=(), separacion=None, ifc_salida=None):
     """Escribe el Excel y, si hay cartillas, el .dli sobre la primera y el contraste con todas. -> resumen para la pantalla."""
     abrir.cache_clear()
     TRAZAS.clear()
     al, cont = [], []
-    mod = leer_modelo(modelos, al)
+    mod, mamp = leer_modelo(modelos, al, separacion)
     vs, losas, estado, esps = leer(planos, al, bool(mod))
     if mod:
         mod['mallas'] = modelo.mallas(esps, mod['losas'], al)
         mod['cruce'] = modelo.muros(vs, mod['muros'], al)
         losas += modelo.como_losas(mod['mallas'])
-    regs = None
+    if mamp:
+        vs += mamp['elementos']
+        if ifc_salida:
+            mamposteria.escribir_ifc(ifc_salida, mamp['tramos'], mamp['modelo'])
+    base = None
     for c in cartillas:
         try:
             r = dli.leer(c)
@@ -254,7 +394,7 @@ def generar(planos, salida, titulo, cartillas=(), dli_salida=None, modelos=()):
         except Exception as e:
             al.append(('Cartilla', '-', 'ALTA', 'Cartilla', f'No se pudo leer un .dli elegido: {e}. No se usa.'))
             continue
-        regs = regs or r
+        base = base or c
         suyos = [v for v in vs if v['nombre'] in nombres and 'id' not in v]
         if suyos:
             cont += contraste(suyos, c, al)
@@ -268,20 +408,19 @@ def generar(planos, salida, titulo, cartillas=(), dli_salida=None, modelos=()):
     for x in vs + losas:
         for b in x['barras']:
             kilos[b['num']] += (mv.peso(b) or 0) * x['veces']
+    ten = tenores.calcular([v for v in vs if v.get('lector')], losas, mod and mod['modelo'], mod, mamp, al)
     al = sorted(dict.fromkeys(al), key=lambda a: (ORDEN[a[2]], a[0], a[1]))
-    excel(salida, titulo, vs, losas, al, cont, estado, mod)
+    excel(salida, titulo, vs, losas, al, cont, estado, mod, mamp, ten)
 
-    if regs and (vs or losas):
-        el = [(v['id'], v['veces'], lineas(v['barras'])) for v in vs]
-        el += [(f'{l["hoja"]} {l["elemento"]}'[:30].strip(), l['veces'], lineas(l['barras'])) for l in losas]
-        el = [e for e in el if e[2]]
-        dli.escribir(dli_salida, dli.con_elementos(regs, el))
-        if dli.elementos(dli.leer(dli_salida)) != el:
-            raise ValueError('el .dli generado no se lee igual a lo calculado')
-    return dict(planos=estado, vigas=len(vs), losas=len(losas), dli=bool(regs and (vs or losas)),
+    hay = any(x['barras'] for x in vs + losas)
+    conv = desde_excel(salida, base, dli_salida) if base and hay else None       # el .dli sale del mismo Excel que recibe la persona
+    if conv and conv['errores']:
+        al += [('Excel', '-', 'ALTA', 'Cartilla', e + ' No se generó el archivo DL-NET.') for e in conv['errores'][:20]]
+    return dict(planos=estado, vigas=len(vs), losas=len(losas), dli=bool(conv and not conv['errores']), barras=hay,
                 kilos=[[NUM[n][0], k] for n, k in sorted(kilos.items())],
                 alertas=[list(a) for a in al], contraste=[sum(f[5] == f[6] for f in cont), len(cont)],
-                modelo=mod and dict(losas=len(mod['losas']), area=sum(l['neta'] for l in mod['losas']), muros=len(mod['muros']), paneles=sum(f['paneles'] for f in mod['mallas'])))
+                modelo=mod and dict(losas=len(mod['losas']), area=sum(l['neta'] for l in mod['losas']), muros=len(mod['muros']), paneles=sum(f['paneles'] for f in mod['mallas'])),
+                mamposteria=mamp and mamposteria.resumen(mamp['tramos']), tenores=ten)
 
 
 ORDEN = {'ALTA': 0, 'MEDIA': 1, 'REVISAR': 2, 'BAJA': 3}
@@ -304,10 +443,19 @@ SUPUESTOS = [
     'Muros: los ganchos por estribo de borde se cuentan en el dibujo. Los rótulos que se contradicen quedan en Alertas.',
     'Mallas con modelo IFC: el plano da la malla y las capas; el modelo, el área neta de cada placa. Paneles = área x capas / área útil del panel, sin desperdicio adicional de corte. Peso nominal del alambre.',
     'Mallas sin modelo: área del rectángulo de la losa medida en el dibujo, paneles de 2,35 x 6,00 m con 11,6 m2 útiles. Es una estimación hasta tener la modulación.',
-    'No se cuantifican escaleras, muros no estructurales ni detalles típicos.']
+    'Espirales: piezas de 12 m con traslapo de 48 db y mínimo 0,30 m (NSR-10 C.7.10.4.5); en DL-NET van por vueltas y diámetro.',
+    'Mampostería: el modelo da longitud, altura y vanos; las dovelas van a 10 cm de cada extremo y a no más de la separación escogida. En las esquinas se comparte una dovela.',
+    'Mampostería: dovela 1#3 (luz libre - 5 cm), anclajes epóxicos 1#4 L=0,50 arriba y 1#3 L=0,30 abajo; viga intermedia 2#3 con 1#2 cada 0,15 m en muros de más de 2,60 m; antepechos con 1#4, pelo de arranque y viga cinta. Salen de un plano de no estructurales de referencia, no de un cálculo.',
+    'Tenores: kg del despiece entre m3 de concreto del mismo tipo. El volumen se mide en el modelo; sin modelo se estima con la sección y el largo que cubren los estribos.',
+    'No se cuantifican escaleras, dinteles ni detalles típicos.']
 
 
-def excel(salida, titulo, vs, losas, al, cont, estado, mod=None):
+def _medida(*v):
+    """Hasta milímetros, sin perder nada de lo que va a DL-NET."""
+    return ' x '.join(f'{x:.3f}'[:-1] if f'{x:.3f}'.endswith('0') else f'{x:.3f}' for x in v)
+
+
+def excel(salida, titulo, vs, losas, al, cont, estado, mod=None, mamp=None, ten=None):
     wb = Workbook()
     res = wb.active
     res.title = 'Resumen'
@@ -315,18 +463,16 @@ def excel(salida, titulo, vs, losas, al, cont, estado, mod=None):
     for v in vs:
         for b in v['barras']:
             g = b.get('ganchos') if b['tipo'] == 'R' else None
-            medida = f'{b["a"]:.2f} x {b["b"]:.2f}' if b.get('b') else (f'{b["a"]:.2f}' if 'a' in b else None)
-            filas.append([v['hoja'], v['id'], b['texto'], 'Z (escuadras opuestas)' if g == 2 and b['opuestos'] else FORMA[b['tipo'], g], NUM[b['num']][0], b['cant'],
+            medida = _medida(b['a'], b['b']) if b.get('b') else _medida(b['a']) if 'a' in b else None
+            filas.append([v['hoja'], v['id'], b['texto'], OPUESTAS if g == 2 and b['opuestos'] else FORMA[b['tipo'], g], NUM[b['num']][0], b['cant'],
                           b['sep'] and b['sep'] / 100, medida, b.get('recto'), g if b['tipo'] == 'R' else 0 if b['tipo'] == 'S' else 2,
-                          b['sobra'] / g if g else b.get('g'), b.get('corte'), v['veces'], NUM[b['num']][1], None, dli.linea(b) if 'corte' in b and b['tipo'] != 'S' else None])
+                          b['sobra'] / g if g else b.get('g'), b.get('corte'), v['veces'], NUM[b['num']][1], None, dli.linea(b) if 'corte' in b else None])
     for l in losas:
         for b in l['barras']:
             malla = b['tipo'] == 'M'
             filas.append([l['hoja'], l['elemento'], b['texto'], FORMA['M', None] if malla else 'Recta', NUM[b['num']][0], b['cant'], b['sep'],
                           f'{b["a"]:.2f} x {b["b"]:.2f}' if malla else None, None, 0, None, b['corte'], l['veces'], NUM[b['num']][1], None, dli.linea(b)])
-    ws, f0 = hoja(wb, 'Memorias', ['Plano', 'Elemento', 'Rótulo leído', 'Forma', 'Diámetro', 'Cantidad', 'Separación (m)',
-                                   'Medidas estribo o gancho (m)', 'Tramo recto medido (m)', 'No. ganchos', 'Longitud por gancho (m)',
-                                   'Longitud de corte (m)', 'Veces que se repite', 'Peso (kg/m)', 'Peso total (kg)', 'Línea DL-NET'],
+    ws, f0 = hoja(wb, 'Memorias', CAB,
                   filas, [9, 26, 22, 34, 10, 10, 12, 18, 14, 10, 13, 13, 12, 10, 13, 36])
     ult = max(ws.max_row, f0)
     for r in range(f0, ws.max_row + 1):
@@ -342,6 +488,10 @@ def excel(salida, titulo, vs, losas, al, cont, estado, mod=None):
             w.cell(r, 9, f'=IF(H{r}=0,"Igual","DIFERENTE")')
     if mod:
         hojas_modelo(wb, mod)
+    if ten:
+        hoja_tenores(wb, ten)
+    if mamp:
+        hojas_mamposteria(wb, mamp['tramos'])
     w, f = hoja(wb, 'Alertas', ['Plano', 'Elemento', 'Nivel', 'Tipo', 'Qué se encontró'], al, [10, 28, 10, 13, 120])
     for r in w.iter_rows(min_row=f):
         r[4].alignment = Alignment(wrap_text=True, vertical='top')
@@ -371,6 +521,51 @@ def excel(salida, titulo, vs, losas, al, cont, estado, mod=None):
         res.cell(r, 2).number_format = '#,##0'
     res.column_dimensions['A'].width, res.column_dimensions['B'].width = 40, 16
     wb.save(salida)
+
+
+def hoja_tenores(wb, ten):
+    w, f0 = hoja(wb, 'Tenores', ['Elemento', 'Acero del despiece (kg)', 'Concreto (m3)', 'Tenor (kg/m3)', 'De dónde sale el concreto', 'Concreto estimado con el plano (m3)'],
+                 [[f['nombre'], f['kg'], f['m3'], None, f['fuente'], f['estimado']] for f in ten['filas']], [40, 18, 14, 14, 52, 20],
+                 'Dato base para presupuesto, con los tipos de Cantidades de estructura. Solo vale para un tipo si se marcaron todos los planos con su despiece. No incluye desperdicio; el concreto es el modelado, sin descontar cruces entre elementos.')
+    ult = f0 + len(ten['filas']) - 1
+    for r in range(f0, ult + 1):
+        w.cell(r, 4, f'=IF(AND(N(B{r})>0,N(C{r})>0),B{r}/C{r},"falta")')
+    # el total solo junta los tipos que tienen acero y concreto
+    r = ult + 2
+    if ten['filas']:
+        w.cell(r, 1, 'Total de los tipos con tenor')
+        for c in 'BC':
+            w[f'{c}{r}'] = f'=SUMIFS({c}{f0}:{c}{ult},B{f0}:B{ult},">0",C{f0}:C{ult},">0")'
+        w[f'D{r}'] = f'=IF(C{r}>0,B{r}/C{r},"falta")'
+    if ten['soft']:
+        w.cell(r + 1, 1, 'Elementos no estructurales (kg/m2 de placa aérea)')
+        w.cell(r + 1, 2, ten['soft'])
+        w.cell(r + 1, 3, ten['area'])
+        w.cell(r + 1, 4, f'=IF(N(C{r + 1})>0,B{r + 1}/C{r + 1},"falta")')
+        w.cell(r + 1, 5, 'Área neta de placas aéreas en m2, medida en el modelo estructural' if ten['area'] else 'Falta el área: marca el modelo IFC estructural')
+    if ten['area'] and ten['filas']:
+        w.cell(r + 2, 1, 'Acero estructural por m2 de placa aérea (kg/m2)')
+        w.cell(r + 2, 2, f'=SUM(B{f0}:B{ult})')
+        w.cell(r + 2, 3, ten['area'])
+        w.cell(r + 2, 4, f'=B{r + 2}/C{r + 2}')
+    for fila in w.iter_rows(min_row=f0):
+        for c in fila[1:4] + fila[5:6]:
+            c.number_format = '#,##0.0'
+    w.auto_filter.ref = None
+
+
+def hojas_mamposteria(wb, tramos):
+    ts = sorted(tramos, key=lambda t: (t['z'], t['clase'] != 'mamposteria', t['forma'], -t['largo']))
+    nombre = dict(muro='Muro completo', antepecho='Antepecho', dintel='Dintel', bordillo='Bordillo')
+    w, f0 = hoja(wb, 'Mampostería', ['Nivel', 'Tipo en el modelo', 'Tramo', 'Longitud (m)', 'Altura (m)', 'Espesor (m)', 'Separación máxima (m)', 'Dovelas', 'Compartidas en esquina', 'Peso (kg)', 'Grafil 4 mm (m)', 'Estado'],
+                 [[t['nivel'], t['tipo'], nombre[t['forma']], t['largo'], t['alto'], t['espesor'], t.get('sep'), len(t['dovelas']), t['compartidas'], t.get('kilos'), t.get('grafil'),
+                   'POR CONFIRMAR: no está en las cantidades' if t['clase'] != 'mamposteria' else 'Cuantificado' if t.get('barras') else 'Sin refuerzo calculado'] for t in ts], [14, 32, 16, 11, 10, 10, 12, 10, 12, 10, 12, 40],
+                 'MEDIDO en el modelo: longitud, altura y espesor, sin vanos y cortado en las columnas. PROPUESTO: dovelas y peso. El grafil de 4 mm se informa aquí y no está en Memorias ni en el archivo DL-NET.')
+    for r in range(f0, w.max_row + 1):
+        for c in (4, 5, 6, 7, 10, 11):
+            w.cell(r, c).number_format = '#,##0.00'
+    hoja(wb, 'Dovelas', ['Nivel', 'Tramo', 'Tipo en el modelo', 'Altura del muro (m)', 'X en el modelo (m)', 'Y en el modelo (m)', 'Barra'],
+         [[t['nivel'], nombre[t['forma']], t['tipo'], round(t['alto'], 2), round(x, 3), round(y, 3), '1#3' if t['forma'] == 'muro' else '1#4'] for t in ts if t['clase'] == 'mamposteria' for x, y in t['dovelas']], [14, 16, 32, 14, 18, 18, 8])
 
 
 def hojas_modelo(wb, mod):
@@ -437,10 +632,11 @@ def diagnostico(planos, modelos=()):
                     total_lineas=len(lineas_pag), lineas=[l for l in lineas_pag if l[2] - l[0] > 5 or l[3] - l[1] > 5][:8000]))
         except Exception:
             d['error'] = traceback.format_exc()
-    vs, losas, estado, _ = leer(planos, al)
-    ms = []
+    ms, con = [], False
     for r in modelos:
-        mod = leer_modelo([r], al)
-        ms.append(mod and dict(losas=mod['losas'], muros=[[m['nivel'], m['tipo'], *(round(m[k], 3) for k in ('espesor', 'largo', 'alto', 'neta'))] for m in mod['muros']]))
+        mod, mamp = leer_modelo([r], al)
+        con |= bool(mod)
+        ms.append(mamp and dict(mamposteria=[[t[k] if isinstance(t[k], str) else round(t[k], 3) for k in ('nivel', 'tipo', 'clase', 'forma', 'largo', 'alto', 'espesor')] for t in mamp['tramos']]) or mod and dict(losas=mod['losas'], muros=[[m['nivel'], m['tipo'], *(round(m[k], 3) for k in ('espesor', 'largo', 'alto', 'neta'))] for m in mod['muros']]))
+    vs, losas, estado, _ = leer(planos, al, con)
     return dict(planos=sal, modelos=ms, lectura=estado, alertas=al, trazas=TRAZAS,
-                elementos=[dict(hoja=v['hoja'], nombre=v['nombre'], veces=v['veces'], barras=[lineas([b])[0] if lineas([b]) else b['texto'] for b in v['barras']]) for v in vs])
+                elementos=[dict(hoja=v['hoja'], nombre=v['nombre'], veces=v['veces'], barras=[lineas([b])[0] if 'corte' in b else b['texto'] for b in v['barras']]) for v in vs])

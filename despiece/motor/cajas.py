@@ -4,6 +4,7 @@ import re
 from collections import Counter
 from itertools import combinations
 
+import dli
 from lector import abrir
 from vigas import DB, GANCHO_90, PT_M, _norma_dmo
 
@@ -188,9 +189,9 @@ def _columna(v, suyos, eje, al):
             if not d or not num:
                 al.append((h, n, 'ALTA', 'Lectura', f'"{t["texto"]}": espiral sin diámetro legible. No se cuantifica.'))
                 continue
-            b = dict(tipo='S', cant=1, num=num, sep=None, L=None, a=d, b=None, corte=largo)
+            piezas = [dict(p, tipo='S', num=num, sep=None, L=None, a=d, b=None) for p in dli.piezas_espiral(num, largo)]
             suma['E'] += cant
-            al.append((h, n, 'ALTA', 'Alcance', f'Espiral de {cant} vueltas y {largo:.2f} m por columna: está en el Excel y NO en el .dli. Falta agregar los traslapos entre tramos y digitarla en DL-NET.'))
+            al.append((h, n, 'MEDIA', 'Alcance', f'Espiral de {cant} vueltas y {largo:.2f} m por columna, repartida en {sum(p["cant"] for p in piezas)} piezas de hasta 12 m con traslapo de 48 db. Confirmar el despiece con el figurador.'))
             if abs(cant * 3.1416 * d - largo) > .02 * largo:
                 al.append((h, n, 'MEDIA', 'Coherencia', f'{cant} vueltas de {d:.2f} m de diámetro dan {cant * 3.1416 * d:.2f} m y el plano rotula {largo:.2f} m.'))
         else:
@@ -199,7 +200,8 @@ def _columna(v, suyos, eje, al):
                 al.append((h, n, 'ALTA', 'Lectura', f'"{t["texto"]}": no se pudo leer la figura. No se cuantifica.'))
                 continue
             suma[b['tipo']] += cant
-        v['barras'].append(dict(b, texto=t['texto']))
+            piezas = [b]
+        v['barras'] += [dict(b, texto=t['texto']) for b in piezas]
     if not suma['E']:
         al.append((h, n, 'ALTA', 'Lectura', 'No se leyó la cantidad de estribos. No se cuantifica el refuerzo transversal.'))
     elif total != suma['E']:
