@@ -6,13 +6,15 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+import cimentacion
+import columnas
 import dli
 import losas_base
 import muros
 import vigas as mv
 from lector import NUM, abrir, interpretar
 
-FORMA = {('E', None): 'Estribo rectangular', ('G', None): 'Gancho suplementario', ('R', 0): 'Recta',
+FORMA = {('E', None): 'Estribo rectangular', ('G', None): 'Gancho suplementario', ('C', None): 'Estribo circular (diámetro x traslapo)', ('R', 0): 'Recta',
          ('R', 1): 'L (una escuadra)', ('R', 2): 'C (dos escuadras)',
          ('R', None): 'Sin confirmar', ('M', None): 'Panel de malla (cantidad en paneles, peso por panel)'}
 
@@ -27,7 +29,7 @@ def leer_losa(ruta, hoja, elem, al):
                     continue      # detalle tipico de ducto; se avisa una sola vez abajo
                 al.append((hoja, elem, 'ALTA', 'Lectura', f'Rótulo sin cantidad legible: "{t["texto"]}" (x={t["x"]:.0f}, y={t["y"]:.0f}). No se cuantifica.'))
                 continue
-            barras += [dict(b, texto=t['texto'], corte=b['L']) for b in bs]
+            barras += [dict(b, texto=t['texto'], corte=b['L']) for b in bs if b['tipo'] == 'R' and b['sep']]
         if any(t['texto'] == '1#3' for t in T):
             al.append((hoja, elem, 'MEDIA', 'Alcance', 'El detalle de refuerzo en ductos (1#3 por lado) no se cuantifica: el plano no da el número de ductos.'))
     return barras
@@ -91,63 +93,93 @@ def hoja(wb, titulo, cab, filas, anchos, nota=None):
 
 
 def tipo_de_plano(ruta):
-    """-> ('vigas' | 'muros' | 'malla' | 'losa' | None, rotulos leidos, textos que parecen refuerzo y no se entienden)"""
-    leidos, raros, viga, tipos = 0, set(), False, set()
+    """-> (tipos de despiece que trae la hoja, rotulos leidos, textos que parecen refuerzo y no se entienden)"""
+    leidos, raros, viga, malla, formas = 0, set(), False, False, set()
     for _, _, T in abrir(ruta):
         if muros.es_muros(T):
-            return 'muros', sum(bool(muros.VERTICAL.match(t['texto']) or muros.TRANSV.match(t['texto'])) for t in T), raros
-        if c := losas_base.capas(T):
-            return 'malla', len(c), raros
-        viga |= any(t['texto'].startswith('V-F') for t in T)
+            return ['muros'], sum(bool(muros.VERTICAL.match(t['texto']) or muros.TRANSV.match(t['texto'])) for t in T), raros
+        for nombre, m in (('columnas', columnas.es_columnas), ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf)):
+            if m(T):
+                return [nombre], sum(bool(re.search(r'\d\s*E?\s*#\d', t['texto'])) for t in T), raros
+        capas = losas_base.capas(T)
+        malla |= bool(capas)
+        leidos += len(capas)
+        viga |= any(t['texto'].startswith('V-F') for t in T) or \
+            any(re.fullmatch(r'V-[`\w]+', t['texto']) for t in T) and any(t['texto'].startswith('Nivel') for t in T)
         for t in T:
             bs = interpretar(t)
             if bs is None:
                 raros.add(t['texto'])
             elif bs:
                 leidos += 1
-                tipos |= {(b['tipo'], bool(b['sep'])) for b in bs}
-    tipo = 'vigas' if viga and ('R', False) in tipos else 'losa' if ('R', True) in tipos else None
-    return tipo, leidos, raros
+                formas |= {(b['tipo'], bool(b['sep'])) for b in bs}
+    return [n for n, si in (('vigas', viga and ('R', False) in formas), ('malla', malla), ('losa', ('R', True) in formas)) if si], leidos, raros
+
+
+LECTORES = {'vigas': mv.leer_plano, 'muros': muros.leer_plano, 'columnas': columnas.leer_plano,
+            'pilas': cimentacion.leer_pilas, 'cimentacion': cimentacion.leer_vf}
 
 
 def leer(planos, al):
-    """planos: [{"nombre", "ruta", "veces"}] -> vigas, losas, estado de lectura por plano. Un plano malo no detiene los demas."""
-    vs, losas, estado = [], [], []
+    """planos: [{"nombre", "ruta", "veces"}] -> elementos, losas, estado de lectura por plano. Un plano malo no detiene los demas."""
+    vs, losas, estado, en_planta, vigas_planta = [], [], [], Counter(), {}
     for p in planos:
         nombre = re.sub(r'(?i)\.pdf$', '', p['nombre']).lstrip('=+-@ ')
         cod = re.findall(r'(?:^|[-_ ])(E\d+[A-Z]?)(?=[-_ ]|$)', nombre)
         h = cod[-1] if cod else nombre[:20]
-        tipo, leidos, raros = None, 0, ()
+        tipos, leidos, raros = [], 0, ()
         try:
             with open(p['ruta'], 'rb') as f:
                 if b'/Encrypt' in f.read():
                     raise ValueError('el PDF esta protegido; exportarlo sin clave')
-            tipo, leidos, raros = tipo_de_plano(p['ruta'])
+            tipos, leidos, raros = tipo_de_plano(p['ruta'])
+            for _, _, T in abrir(p['ruta']):
+                cols = columnas.localizadas(T)
+                en_planta += cols
+                if cols and not tipos:
+                    tipos, leidos = ['localizacion'], sum(cols.values())
+                for t in T:
+                    if (m := re.match(r'(V-(?!F)[`\w]+) \(\d+x\d+\)', t['texto'])):
+                        vigas_planta.setdefault(m[1].replace('`', ''), h)
+            elem = re.sub(r'\s+', ' ', nombre.split(h, 1)[-1]).strip(' -_') or nombre
             if not any(T for _, _, T in abrir(p['ruta'])):
                 al.append((h, nombre, 'ALTA', 'Lectura', 'El PDF no trae texto (parece escaneado o impreso como imagen). No se cuantifica.'))
-            elif tipo == 'vigas':
-                nuevas = mv.leer_plano(p['ruta'], h, al)
-                for v in nuevas:
-                    v['veces'] = p['veces']
-                vs += nuevas
-            elif tipo == 'muros':
-                nuevos = muros.leer_plano(p['ruta'], h, al)
-                for v in nuevos:
-                    v['veces'] = p['veces'] * v['son']
-                vs += nuevos
-            elif tipo:
-                elem = re.sub(r'\s+', ' ', nombre.split(h, 1)[-1]).strip(' -_') or nombre
-                barras = (losas_base.leer if tipo == 'malla' else leer_losa)(p['ruta'], h, elem, al)
-                losas.append(dict(hoja=h, elemento=elem, veces=p['veces'], barras=barras))
-            else:
+            elif not tipos:
                 ej = '; '.join(sorted(raros)[:15])
-                al.append((h, nombre, 'ALTA', 'Alcance', 'Plano NO cuantificado: el aplicativo lee despieces de vigas de fundación, muros, refuerzo adicional y mallas de losas.'
+                al.append((h, nombre, 'ALTA', 'Alcance', 'Plano NO cuantificado: el aplicativo lee pilas, vigas de fundación, columnas, vigas aéreas, muros, refuerzo adicional y mallas de losas.'
                            + (f' Textos de refuerzo sin leer ({len(raros)}): {ej}' if raros else '')))
+            for tipo in tipos:
+                if tipo in LECTORES:
+                    nuevos = LECTORES[tipo](p['ruta'], h, al, **({'mixto': True} if tipo == 'vigas' and len(tipos) > 1 else {}))
+                    for v in nuevos:
+                        v['veces'] = p['veces'] * v.get('son', 1)
+                    vs += nuevos
+                elif tipo != 'localizacion':
+                    barras = (losas_base.leer if tipo == 'malla' else leer_losa)(p['ruta'], h, elem, al)
+                    losas.append(dict(hoja=h, elemento=elem, veces=p['veces'], barras=barras))
         except Exception as e:
-            tipo = None
+            tipos = []
             al.append((h, nombre, 'ALTA', 'Lectura', f'No se pudo leer el archivo: {e}'))
-        estado.append(dict(plano=h, nombre=nombre, tipo=tipo, leidos=leidos, raros=len(raros), veces=p['veces']))
+        estado.append(dict(plano=h, nombre=nombre, tipo=', '.join(tipos), leidos=leidos, raros=len(raros), veces=p['veces']))
+    _cruzar(vs, en_planta, vigas_planta, al)
     return vs, losas, estado
+
+
+def _cruzar(vs, en_planta, vigas_planta, al):
+    """Lo que un plano define y otro ubica: numero de columnas por tipo y vigas de planta sin despiece."""
+    cols = {v['nombre']: v for v in vs if v['nombre'].startswith('COL ')}
+    for n, v in cols.items():
+        if en_planta[n]:
+            v['veces'] *= en_planta[n]
+        else:
+            al.append((v['hoja'], n, 'ALTA', 'Alcance', 'No se conoce cuántas columnas hay de este tipo: falta marcar el plano de localización. Se cuantifica UNA.'))
+    for n in en_planta if cols else ():
+        if n not in cols:
+            al.append(('-', n, 'ALTA', 'Alcance', f'Hay {en_planta[n]} columnas {n} en la localización y ningún plano marcado trae su despiece.'))
+    con = {v['nombre'].split(' ')[0].replace('`', '') for v in vs if v.get('aerea')}
+    falta = sorted(set(vigas_planta) - con)
+    if con and falta:
+        al.append((vigas_planta[falta[0]], ', '.join(falta), 'ALTA', 'Alcance', 'Estas vigas aparecen en planta y ningún plano marcado trae su despiece. No se cuantifican.'))
 
 
 def lineas(barras):
@@ -211,10 +243,14 @@ SUPUESTOS = [
     'Pesos por metro nominales: 1/4" 0,249; 3/8" 0,56; 1/2" 0,994; 5/8" 1,552; 3/4" 2,235; 7/8" 3,042; 1" 3,973 kg/m.',
     'Separación de estribos: NSR-10 C.15.13.4 (vigas de amarre de cimentación). Escuadras: C.7.1.2 (12 db). Confirmar en la publicación oficial.',
     'En el .dli las barras en L y en C llevan la longitud total del rótulo y la medida de cada escuadra, redondeada al centímetro.',
+    'Vigas aéreas: el sufijo (1), (2) o (3) del rótulo es recta, un gancho o dos. La L incluye los ganchos; se figuran con gancho estándar de 12 db. Estribos según la medida rotulada en cada tramo.',
+    'Columnas: cada juego de estribos se multiplica por los ganchos dibujados en la sección, y el despiece por las columnas de ese tipo en la planta de localización.',
+    'Pilas: longitud ESTIMADA con la profundidad aproximada del cuadro; estribo circular con 7,5 cm de recubrimiento, traslapo 0,40 m y ganchos 0,20 m como en las cartillas revisadas.',
+    'Vigas de fundación en planta: longitud entre ejes y esquema general, en tramos de 12 m.',
     'Muros: recubrimiento 2 cm; estribos y ganchos por piso multiplicados por los pisos de cada sección; horizontales por capa dibujada, acortadas en los bordes como muestra el dibujo.',
     'Muros: los ganchos por estribo de borde se cuentan en el dibujo. Los rótulos que se contradicen quedan en Alertas.',
     'Mallas: área del rectángulo de la losa medida en el dibujo, paneles de 2,35 x 6,00 m con 11,6 m2 útiles. Es una estimación hasta tener la modulación.',
-    'No se cuantifican pilas, columnas, vigas aéreas, escaleras ni detalles típicos.']
+    'No se cuantifican escaleras, muros no estructurales ni detalles típicos.']
 
 
 def excel(salida, titulo, vs, losas, al, cont, estado):

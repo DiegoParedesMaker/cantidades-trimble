@@ -9,6 +9,8 @@ PANEL = (2.35, 6.00)
 AREA_UTIL = 11.6                 # m2 por panel descontando traslapos; el mismo valor de las memorias manuales revisadas
 MALLA = re.compile(r'MALLA\s+[A-Z]*[- ]?0?(\d+)\s+(SUPERIOR|INFERIOR)$')
 
+COTA = re.compile(r'\d{1,2}\.\d\d')
+
 
 def capas(T):
     return [(int(m[1]), m[2]) for t in T if (m := MALLA.match(t['texto']))]
@@ -16,12 +18,20 @@ def capas(T):
 
 def _pt_por_metro(T):
     """Escala real del dibujo: distancia entre cotas vecinas iguales (7.20 | 7.20). No se fía de la escala rotulada."""
-    cotas = [t for t in T if t['h'] and re.fullmatch(r'\d{1,2}\.\d\d', t['texto']) and float(t['texto']) >= 1]
+    cotas = [t for t in T if t['h'] and COTA.fullmatch(t['texto']) and float(t['texto']) >= 1]
     r = Counter()
     for t in cotas:
         d = [s['x'] - t['x'] for s in cotas if s['texto'] == t['texto'] and abs(s['y'] - t['y']) < 1 and s['x'] - t['x'] > 5]
         if d:
             r[round(min(d) / float(t['texto']), 1)] += 1
+    if max(r.values(), default=0) < 2:       # un solo vano por planta: distancia entre los ejes que encierran la cota
+        r.clear()
+        ejes = [t for t in T if t['h'] and re.fullmatch(r'[A-Z]|\d{1,2}', t['texto'])]
+        for t in cotas:
+            for a in ejes:
+                for b in ejes:
+                    if a['x'] < b['x'] and abs(a['y'] - b['y']) < 1 and abs(a['x'] + b['x'] - 2 * t['x']) < 4 and 0 < t['y'] - a['y'] < 100:
+                        r[round((b['x'] - a['x']) / float(t['texto']), 1)] += 1
     v, n = r.most_common(1)[0] if r else (None, 0)
     return v if n > 1 else None
 
@@ -40,7 +50,8 @@ def leer(ruta, hoja, elem, al):
             continue
         x0, x1 = min(l['x0'] for l in diag), max(l['x1'] for l in diag)
         y0, y1 = min(l['top'] for l in diag), max(l['bottom'] for l in diag)
-        largas = [l['top'] for l in pag.lines if abs(l['top'] - l['bottom']) < .2 and l['x1'] - l['x0'] > .7 * (x1 - x0) and y0 - k < l['top'] < y1 + k]
+        largas = [l['top'] for l in pag.lines if abs(l['top'] - l['bottom']) < .2 and l['x1'] - l['x0'] > .7 * (x1 - x0) and y0 - k < l['top'] < y1 + k
+                  and not any(abs(t['y'] - l['top']) < 10 and COTA.fullmatch(t['texto']) for t in T)]      # no confundir la linea de cota con el borde
         if not largas:
             al.append((hoja, elem, 'ALTA', 'Alcance', 'Refuerzo base en malla: la losa no es rectangular y el aplicativo todavía no mide ese contorno. No se cuantifica.'))
             continue

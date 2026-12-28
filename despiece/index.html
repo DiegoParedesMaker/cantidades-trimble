@@ -57,7 +57,7 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "2";
+const VERSION = "3";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -118,6 +118,8 @@ async function openFolder(folder) {
 }
 
 // "Planta N2 a N6" son 5 niveles; lo demás queda en 1 y lo ajusta la persona.
+const TIPOS = { vigas: "Despiece de vigas", columnas: "Despiece de columnas", pilas: "Pilas", cimentacion: "Vigas de fundación", muros: "Despiece de muros",
+  losa: "Refuerzo de losa", malla: "Malla base de losa", localizacion: "Localización de columnas" };
 const guess = name => { const m = name.match(/N(\d+) a N(\d+)/i); return m && +m[2] > +m[1] ? m[2] - m[1] + 1 : 1; };
 function toggle(file, on) {
   if (on) chosen.set(file.id, chosen.get(file.id) || { ...file, times: guess(file.name) }); else chosen.delete(file.id);
@@ -193,7 +195,7 @@ function show(r) {
   const cell = (v, n) => el("td", { className: n ? "n" : "", textContent: v }), row = (...cells) => el("tr", {}, ...cells);
   $("dli").hidden = !r.dli;
   $("kilos").replaceChildren(...r.kilos.map(([d, k]) => row(cell(d), cell(fmt(k), 1))), row(cell("Total"), cell(fmt(r.kilos.reduce((s, [, k]) => s + k, 0)), 1)));
-  $("reading").replaceChildren(...r.planos.map(p => row(cell(p.nombre), cell({ vigas: "Despiece de vigas", muros: "Despiece de muros", losa: "Refuerzo de losa", malla: "Malla base de losa" }[p.tipo] || "NO CUANTIFICADO"), cell(p.leidos, 1), cell(p.raros, 1), cell(p.veces, 1))));
+  $("reading").replaceChildren(...r.planos.map(p => row(cell(p.nombre), cell(p.tipo.split(", ").map(t => TIPOS[t]).filter(Boolean).join(" + ") || "NO CUANTIFICADO"), cell(p.leidos, 1), cell(p.raros, 1), cell(p.veces, 1))));
   const [same, all] = r.contraste;
   $("compare").textContent = all ? `Comparación con las cartillas: ${same} de ${all} líneas coinciden. El detalle está en la hoja Contraste del Excel.` : "";
   const groups = Object.groupBy(r.alertas, a => a[2]), names = { ALTA: "Alta", MEDIA: "Media", REVISAR: "Por revisar con la norma", BAJA: "Baja" };

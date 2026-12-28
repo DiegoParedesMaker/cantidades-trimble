@@ -90,6 +90,8 @@ def linea(b):
     d = f'"{DIAM[b["num"]]}"'
     if b['tipo'] == 'E':
         return f'{b["cant"]}  E  {d}  {num(b["a"])}*{num(b["b"])}   G{num(b["g"])}   F0/45'
+    if b['tipo'] == 'C':      # estribo circular: diametro / traslapo
+        return f'{b["cant"]}  C  {d}  {num(b["a"])}/{num(b["b"])}   G{num(b["g"])}   F45/45'
     if b['tipo'] == 'G':
         return f'{b["cant"]}  G  {d}  {num(b["a"])}   G{num(b["g"])}/{num(b["g"])}   F{b.get("f", "0/0")}'
     # sin letra, DL-NET toma la medida como longitud total con ganchos incluidos: igual que la L del plano

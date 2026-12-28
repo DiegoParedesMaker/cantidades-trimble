@@ -13,7 +13,7 @@ N = r'(\d+(?:[.,]\d+)?)'
 PATRONES = [
     ('transversal', re.compile(rf'^(\d+)\s*([EG])\s*#(\d+)\s*(?:@|a)\s*{N}$')),
     ('losa', re.compile(rf'^(\d+)\s*#(\d+)\s*(?:@|a)\s*{N}\s*L\s*=\s*{N}$')),
-    ('longitudinal', re.compile(rf'^((?:\d+\s*#\d+)(?:\s*\+\s*\d+\s*#\d+)*)\s*L\s*=\s*{N}$')),
+    ('longitudinal', re.compile(rf'^((?:\d+\s*#\d+)(?:\s*\+\s*\d+\s*#\d+)*)\s*L\s*=\s*{N}\s*(?:\((\d)\))?$')),
 ]
 PARECE_REFUERZO = re.compile(r'#\s*\d|\bL\s*=\s*\d|\d\s*[EG]\s*#')
 
@@ -83,7 +83,8 @@ def interpretar(t):
             return [dict(tipo=m[2], cant=int(m[1]), num=int(m[3]), sep=_f(m[4]), L=None)]
         if tipo == 'losa':
             return [dict(tipo='R', cant=int(m[1]), num=int(m[2]), sep=_f(m[3]), L=_f(m[4]))]
-        return [dict(tipo='R', cant=int(a), num=int(b), sep=None, L=_f(m[2]))
+        # el sufijo (1), (2) o (3) de las vigas aereas es la forma: recta, un gancho, dos ganchos
+        return [dict(tipo='R', cant=int(a), num=int(b), sep=None, L=_f(m[2]), **({'forma': int(m[3]) - 1} if m[3] else {}))
                 for a, b in re.findall(r'(\d+)\s*#(\d+)', m[1])]
     return None if PARECE_REFUERZO.search(s) else []
 
