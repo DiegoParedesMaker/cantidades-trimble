@@ -15,7 +15,8 @@ PATRONES = [
     ('losa', re.compile(rf'^(\d+)\s*#(\d+)\s*(?:@|a)\s*{N}\s*L\s*=\s*{N}$')),
     ('longitudinal', re.compile(rf'^((?:\d+\s*#\d+)(?:\s*\+\s*\d+\s*#\d+)*)\s*L\s*=\s*{N}\s*(?:\((\d)\))?$')),
 ]
-PARECE_REFUERZO = re.compile(r'#\s*\d|\bL\s*=\s*\d|\d\s*[EG]\s*#')
+# "#12-34" es una direccion, no una barra
+PARECE_REFUERZO = re.compile(r'#\s*\d{1,2}(?![\dA-Z]|-\d\d\b)|\bL\s*=\s*\d|\d\s*[EG]\s*#')
 
 
 _octal = PSBaseParser._parse_string_1

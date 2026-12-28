@@ -1,11 +1,13 @@
 """Planos PDF -> memorias en Excel, alertas y cartilla .dli de DL-NET."""
 import re
+import traceback
 from collections import Counter, defaultdict
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+import cajas
 import cimentacion
 import columnas
 import dli
@@ -14,7 +16,7 @@ import muros
 import vigas as mv
 from lector import NUM, abrir, interpretar
 
-FORMA = {('E', None): 'Estribo rectangular', ('G', None): 'Gancho suplementario', ('C', None): 'Estribo circular (diámetro x traslapo)', ('R', 0): 'Recta',
+FORMA = {('E', None): 'Estribo rectangular', ('G', None): 'Gancho suplementario', ('C', None): 'Estribo circular (diámetro x traslapo)', ('S', None): 'Espiral (longitud total)', ('R', 0): 'Recta',
          ('R', 1): 'L (una escuadra)', ('R', 2): 'C (dos escuadras)',
          ('R', None): 'Sin confirmar', ('M', None): 'Panel de malla (cantidad en paneles, peso por panel)'}
 
@@ -98,7 +100,7 @@ def tipo_de_plano(ruta):
     for _, _, T in abrir(ruta):
         if muros.es_muros(T):
             return ['muros'], sum(bool(muros.VERTICAL.match(t['texto']) or muros.TRANSV.match(t['texto'])) for t in T), raros
-        for nombre, m in (('columnas', columnas.es_columnas), ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf)):
+        for nombre, m in (('cajas', cajas.es_cajas), ('zapatas', cajas.es_zapatas), ('columnas', columnas.es_columnas), ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf)):
             if m(T):
                 return [nombre], sum(bool(re.search(r'\d\s*E?\s*#\d', t['texto'])) for t in T), raros
         capas = losas_base.capas(T)
@@ -116,16 +118,19 @@ def tipo_de_plano(ruta):
     return [n for n, si in (('vigas', viga and ('R', False) in formas), ('malla', malla), ('losa', ('R', True) in formas)) if si], leidos, raros
 
 
-LECTORES = {'vigas': mv.leer_plano, 'muros': muros.leer_plano, 'columnas': columnas.leer_plano,
+LECTORES = {'cajas': cajas.leer_plano, 'zapatas': cajas.leer_zapatas, 'vigas': mv.leer_plano, 'muros': muros.leer_plano, 'columnas': columnas.leer_plano,
             'pilas': cimentacion.leer_pilas, 'cimentacion': cimentacion.leer_vf}
+
+
+TRAZAS = []      # errores completos de la ultima corrida, para el diagnostico
 
 
 def leer(planos, al):
     """planos: [{"nombre", "ruta", "veces"}] -> elementos, losas, estado de lectura por plano. Un plano malo no detiene los demas."""
-    vs, losas, estado, en_planta, vigas_planta = [], [], [], Counter(), {}
+    vs, losas, estado, en_planta, vigas_planta, plantas = [], [], [], Counter(), {}, []
     for p in planos:
         nombre = re.sub(r'(?i)\.pdf$', '', p['nombre']).lstrip('=+-@ ')
-        cod = re.findall(r'(?:^|[-_ ])(E\d+[A-Z]?)(?=[-_ ]|$)', nombre)
+        cod = re.findall(r'(?:^|[-_ ])(E-?\d+[A-Z]?)(?=[-_ ]|$)', nombre)
         h = cod[-1] if cod else nombre[:20]
         tipos, leidos, raros = [], 0, ()
         try:
@@ -138,6 +143,14 @@ def leer(planos, al):
                 en_planta += cols
                 if cols and not tipos:
                     tipos, leidos = ['localizacion'], sum(cols.values())
+                ubica = cajas.zapatas_en_planta(T), cajas.columnas_en_planta(T), cajas.vigas_en_planta(T)
+                if any(ubica) and 'cajas' not in tipos:
+                    plantas.append((h, *ubica))
+                    if not tipos:
+                        tipos, leidos = ['planta'], sum(ubica[0].values()) + sum(ubica[1].values()) + sum(n for n, _ in ubica[2].values())
+                    mallas = sorted({m[0] for t in T if (m := re.search(r'\d+(?:\.\d+)?mm\s*(?:-|c/)\s*\d?\.\d+', t['texto']))})
+                    if mallas:
+                        al.append((h, nombre, 'ALTA', 'Alcance', f'La placa lleva malla electrosoldada ({"; ".join(mallas)}) y no se cuantifica: falta medir el área de cada placa.'))
                 for t in T:
                     if (m := re.match(r'(V-(?!F)[`\w]+) \(\d+x\d+\)', t['texto'])):
                         vigas_planta.setdefault(m[1].replace('`', ''), h)
@@ -146,7 +159,7 @@ def leer(planos, al):
                 al.append((h, nombre, 'ALTA', 'Lectura', 'El PDF no trae texto (parece escaneado o impreso como imagen). No se cuantifica.'))
             elif not tipos:
                 ej = '; '.join(sorted(raros)[:15])
-                al.append((h, nombre, 'ALTA', 'Alcance', 'Plano NO cuantificado: el aplicativo lee pilas, vigas de fundación, columnas, vigas aéreas, muros, refuerzo adicional y mallas de losas.'
+                al.append((h, nombre, 'ALTA', 'Alcance', 'Plano NO cuantificado: no se reconoció ningún despiece. El aplicativo lee zapatas, pilas, vigas de fundación, columnas, vigas aéreas, muros, refuerzo adicional y mallas de losas.'
                            + (f' Textos de refuerzo sin leer ({len(raros)}): {ej}' if raros else '')))
             for tipo in tipos:
                 if tipo in LECTORES:
@@ -154,14 +167,20 @@ def leer(planos, al):
                     for v in nuevos:
                         v['veces'] = p['veces'] * v.get('son', 1)
                     vs += nuevos
-                elif tipo != 'localizacion':
+                elif tipo not in ('localizacion', 'planta'):
                     barras = (losas_base.leer if tipo == 'malla' else leer_losa)(p['ruta'], h, elem, al)
                     losas.append(dict(hoja=h, elemento=elem, veces=p['veces'], barras=barras))
         except Exception as e:
             tipos = []
+            TRAZAS.append(traceback.format_exc())
             al.append((h, nombre, 'ALTA', 'Lectura', f'No se pudo leer el archivo: {e}'))
         estado.append(dict(plano=h, nombre=nombre, tipo=', '.join(tipos), leidos=leidos, raros=len(raros), veces=p['veces']))
     _cruzar(vs, en_planta, vigas_planta, al)
+    repetidos = [k for k, n in Counter(e['plano'] for e in estado).items() if n > 1]
+    if repetidos and plantas:
+        al.append(('-', ', '.join(repetidos), 'ALTA', 'Alcance', 'Hay planos distintos con el mismo número: parecen de varios edificios. No se cruzaron las plantas con los despieces; haz el despiece de un edificio a la vez.'))
+    else:
+        cajas.cruzar(vs, plantas, al)
     return vs, losas, estado
 
 
@@ -186,7 +205,7 @@ def lineas(barras):
     """Una línea DL-NET por figura distinta, con las cantidades sumadas."""
     c = Counter()
     for b in barras:
-        if 'corte' in b:
+        if 'corte' in b and b['tipo'] != 'S':      # la espiral se digita en DL-NET
             c[dli.linea(dict(b, cant=0))[1:]] += b['cant']
     return [f'{n}{x}' for x, n in c.items()]
 
@@ -194,6 +213,7 @@ def lineas(barras):
 def generar(planos, salida, titulo, cartillas=(), dli_salida=None):
     """Escribe el Excel y, si hay cartillas, el .dli sobre la primera y el contraste con todas. -> resumen para la pantalla."""
     abrir.cache_clear()
+    TRAZAS.clear()
     al, cont = [], []
     vs, losas, estado = leer(planos, al)
     regs = None
@@ -247,6 +267,8 @@ SUPUESTOS = [
     'Columnas: cada juego de estribos se multiplica por los ganchos dibujados en la sección, y el despiece por las columnas de ese tipo en la planta de localización.',
     'Pilas: longitud ESTIMADA con la profundidad aproximada del cuadro; estribo circular con 7,5 cm de recubrimiento, traslapo 0,40 m y ganchos 0,20 m como en las cartillas revisadas.',
     'Vigas de fundación en planta: longitud entre ejes y esquema general, en tramos de 12 m.',
+    'Despieces en recuadros: estribos y ganchos salen del total rotulado ("SON n") y de la figura; los ganchos de las barras se deducen de la L y del tramo dibujado.',
+    'Zapatas: barras = (lado - 15 cm) / separación + 1 por sentido, con la L del cuadro. Repeticiones según las medidas rotuladas en la planta.',
     'Muros: recubrimiento 2 cm; estribos y ganchos por piso multiplicados por los pisos de cada sección; horizontales por capa dibujada, acortadas en los bordes como muestra el dibujo.',
     'Muros: los ganchos por estribo de borde se cuentan en el dibujo. Los rótulos que se contradicen quedan en Alertas.',
     'Mallas: área del rectángulo de la losa medida en el dibujo, paneles de 2,35 x 6,00 m con 11,6 m2 útiles. Es una estimación hasta tener la modulación.',
@@ -263,8 +285,8 @@ def excel(salida, titulo, vs, losas, al, cont, estado):
             g = b.get('ganchos') if b['tipo'] == 'R' else None
             medida = f'{b["a"]:.2f} x {b["b"]:.2f}' if b.get('b') else (f'{b["a"]:.2f}' if 'a' in b else None)
             filas.append([v['hoja'], v['id'], b['texto'], 'Z (escuadras opuestas)' if g == 2 and b['opuestos'] else FORMA[b['tipo'], g], NUM[b['num']][0], b['cant'],
-                          b['sep'] and b['sep'] / 100, medida, b.get('recto'), g if b['tipo'] == 'R' else 2,
-                          b['sobra'] / g if g else b.get('g'), b.get('corte'), v['veces'], NUM[b['num']][1], None, dli.linea(b) if 'corte' in b else None])
+                          b['sep'] and b['sep'] / 100, medida, b.get('recto'), g if b['tipo'] == 'R' else 0 if b['tipo'] == 'S' else 2,
+                          b['sobra'] / g if g else b.get('g'), b.get('corte'), v['veces'], NUM[b['num']][1], None, dli.linea(b) if 'corte' in b and b['tipo'] != 'S' else None])
     for l in losas:
         for b in l['barras']:
             malla = b['tipo'] == 'M'
@@ -315,3 +337,38 @@ def excel(salida, titulo, vs, losas, al, cont, estado):
         res.cell(r, 2).number_format = '#,##0'
     res.column_dimensions['A'].width, res.column_dimensions['B'].width = 40, 16
     wb.save(salida)
+
+
+def diagnostico(planos):
+    """Todo lo que hace falta para saber por que un plano no se lee, sin tener el PDF. No sale del navegador."""
+    abrir.cache_clear()
+    TRAZAS.clear()
+    al, sal = [], []
+    for p in planos:
+        d = dict(nombre=p['nombre'], veces=p['veces'])
+        sal.append(d)
+        try:
+            with open(p['ruta'], 'rb') as f:
+                b = f.read()
+            d.update(bytes=len(b), cabecera=b[:8].decode('latin1'), cifrado=b'/Encrypt' in b, paginas=[])
+            for _, pag, T in abrir(p['ruta']):
+                lineas_pag = [[round(l[k], 1) for k in ('x0', 'top', 'x1', 'bottom')] for l in pag.lines]
+                pruebas = {}
+                for n, f in (('muros', muros.es_muros), ('cajas', cajas.es_cajas), ('zapatas', cajas.es_zapatas), ('columnas', columnas.es_columnas),
+                             ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf), ('malla', losas_base.capas),
+                             ('localizacion', columnas.localizadas), ('zapatas_planta', cajas.zapatas_en_planta), ('columnas_planta', cajas.columnas_en_planta), ('vigas_planta', cajas.vigas_en_planta)):
+                    try:
+                        pruebas[n] = str(f(T))[:300]
+                    except Exception:
+                        pruebas[n] = traceback.format_exc()
+                d['paginas'].append(dict(
+                    ancho=pag.width, alto=pag.height, giro=pag.rotation, imagenes=len(pag.images), curvas=len(pag.curves), rectangulos=len(pag.rects),
+                    fuentes=Counter(c['fontname'] for c in pag.chars).most_common(10), grosores=Counter(round(l['linewidth'], 2) for l in pag.lines).most_common(12),
+                    reconocedores=pruebas, leidos=sum(bool(interpretar(t)) for t in T), sin_leer=sorted({t['texto'] for t in T if interpretar(t) is None}),
+                    textos=[[t['texto'], round(t['x'], 1), round(t['y'], 1), round(t['tam'], 1), int(t['h'])] for t in T],
+                    total_lineas=len(lineas_pag), lineas=[l for l in lineas_pag if l[2] - l[0] > 5 or l[3] - l[1] > 5][:8000]))
+        except Exception:
+            d['error'] = traceback.format_exc()
+    vs, losas, estado = leer(planos, al)
+    return dict(planos=sal, lectura=estado, alertas=al, trazas=TRAZAS,
+                elementos=[dict(hoja=v['hoja'], nombre=v['nombre'], veces=v['veces'], barras=[lineas([b])[0] if lineas([b]) else b['texto'] for b in v['barras']]) for v in vs])

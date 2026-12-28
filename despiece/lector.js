@@ -14,7 +14,7 @@ async function preparar() {
   const py = await loadPyodide();
   await py.loadPackage(PAQUETES.map(p => WHL + p));
   py.FS.mkdirTree("/motor");
-  for (const f of ["lector", "vigas", "columnas", "cimentacion", "muros", "losas_base", "dli", "despiece"]) {
+  for (const f of ["lector", "vigas", "columnas", "cimentacion", "muros", "losas_base", "cajas", "dli", "despiece"]) {
     const r = await fetch(new URL(`motor/${f}.py${self.location.search}`, self.location));
     if (!r.ok) throw new Error(`no se pudo cargar ${f}.py`);
     py.FS.writeFile(`/motor/${f}.py`, await r.text());
@@ -32,13 +32,18 @@ import despiece
   return py;
 }
 
-onmessage = async ({ data: { planos, cartillas, titulo } }) => {
+onmessage = async ({ data: { planos, cartillas = [], titulo, diagnostico } }) => {
   try {
     const py = await (motor ??= preparar());
     postMessage({ aviso: "Leyendo los planos…" });
     const datos = { titulo, planos: planos.map((p, i) => { py.FS.writeFile(`/tmp/${i}.pdf`, p.bytes); return { nombre: p.nombre, veces: p.veces, ruta: `/tmp/${i}.pdf` }; }) };
     datos.cartillas = cartillas.map((b, i) => { py.FS.writeFile(`/tmp/${i}.dli`, b); return `/tmp/${i}.dli`; });
     py.globals.set("entrada", JSON.stringify(datos));
+    if (diagnostico) {
+      const texto = py.runPython(`json.dumps(despiece.diagnostico(json.loads(entrada)["planos"]), default=str, ensure_ascii=False)`);
+      planos.forEach((_, i) => py.FS.unlink(`/tmp/${i}.pdf`));
+      return postMessage({ diagnostico: texto });
+    }
     const res = JSON.parse(py.runPython(`
 e = json.loads(entrada)
 json.dumps(despiece.generar(e["planos"], "/tmp/s.xlsx", e["titulo"], e["cartillas"], "/tmp/s.dli"))`));
@@ -46,6 +51,7 @@ json.dumps(despiece.generar(e["planos"], "/tmp/s.xlsx", e["titulo"], e["cartilla
     postMessage({ res, xlsx: py.FS.readFile("/tmp/s.xlsx"), dli: res.dli ? py.FS.readFile("/tmp/s.dli") : undefined });
   } catch (e) {
     if (!(await Promise.resolve(motor).catch(() => null))) motor = undefined;   // si falló la carga, el próximo intento empieza de nuevo
-    postMessage({ error: String(e.message || e).trim().split("\n").pop() });
+    const traza = String(e.message || e).trim();
+    postMessage({ error: traza.split("\n").pop(), traza });
   }
 };

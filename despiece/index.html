@@ -40,7 +40,8 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
 <p>Indica cuántas veces se repite cada plano en el edificio, por ejemplo 5 si la losa es la misma del nivel 2 al 6. Si marcas cartillas <b>.dli</b>, sus vigas y muros se comparan con los planos.</p>
 <p id="basis"></p>
 <ul id="chosen"></ul>
-<button class="b main" id="run" disabled>Hacer despiece</button>
+<button class="b main" id="run" disabled>Hacer despiece</button><button class="b" id="diag" aria-describedby="diagnote">Descargar diagnóstico</button>
+<p id="diagnote">Si un plano no se reconoce o algo falla, el diagnóstico guarda en tu computador un archivo con los textos y trazos de los planos marcados y los errores. No se envía a ningún lado: compártelo solo con quien vaya a corregir la lectura.</p>
 
 <div id="result" hidden>
   <h2>3. Resultado</h2>
@@ -57,11 +58,15 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "3";
+const VERSION = "4";
 const $ = id => document.getElementById(id);
-const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
+const say = (text, bad) => { note("mensaje", text); $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
-const guarded = async fn => { try { await fn(); } catch (e) { say(e.message || String(e), true); } };
+// Registro para el diagnóstico: solo mensajes propios y errores, sin el acceso a Trimble ni direcciones de descarga.
+const log = [];
+const note = (what, detail) => { log.push({ hora: new Date().toISOString(), what, detail }); if (log.length > 300) log.shift(); };
+const noteError = e => note("error", { mensaje: e.message || String(e), traza: e.traza || String(e.stack || "").replace(/https?:\S+?(?=[:)\s]|$)/g, u => u.split("?")[0]) });
+const guarded = async fn => { try { await fn(); } catch (e) { noteError(e); say(e.message || String(e), true); } };
 const fmt = (n, d = 0) => n.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
 const isPdf = n => /\.pdf$/i.test(n), isDli = n => /\.dli$/i.test(n);
 
@@ -119,6 +124,7 @@ async function openFolder(folder) {
 
 // "Planta N2 a N6" son 5 niveles; lo demás queda en 1 y lo ajusta la persona.
 const TIPOS = { vigas: "Despiece de vigas", columnas: "Despiece de columnas", pilas: "Pilas", cimentacion: "Vigas de fundación", muros: "Despiece de muros",
+  cajas: "Despiece de vigas o columnas en recuadros", zapatas: "Cuadro de zapatas", planta: "Planta: se cruza con los despieces",
   losa: "Refuerzo de losa", malla: "Malla base de losa", localizacion: "Localización de columnas" };
 const guess = name => { const m = name.match(/N(\d+) a N(\d+)/i); return m && +m[2] > +m[1] ? m[2] - m[1] + 1 : 1; };
 function toggle(file, on) {
@@ -139,6 +145,7 @@ function drawChosen() {
     isDli(f.name) ? "Cartilla para comparar" : el("label", {}, "Veces ", el("input", { type: "number", min: 1, max: 200, step: 1, value: f.times, onchange: e => { f.times = e.target.value = Math.min(200, Math.max(1, Math.round(+e.target.value) || 1)); } })),
     el("button", { className: "link", textContent: "Quitar", ariaLabel: `Quitar ${f.name}`, onclick: () => { chosen.delete(f.id); drawItems(); drawChosen(); } }))));
   if (!files.length) $("chosen").append(el("li", {}, "Todavía no hay planos marcados."));
+  $("diag").disabled = busy;
   $("run").disabled = busy || !files.some(f => isPdf(f.name));
 }
 
@@ -170,7 +177,7 @@ let worker;
 function read(message) {
   worker ??= new Worker(`lector.js?v=${VERSION}`, { type: "module" });
   return new Promise((done, fail) => {
-    worker.onmessage = ({ data }) => data.aviso ? say(data.aviso) : data.error ? fail(new Error(`No se pudo hacer el despiece: ${data.error}`)) : done(data);
+    worker.onmessage = ({ data }) => data.aviso ? say(data.aviso) : data.error ? fail(Object.assign(new Error(`No se pudieron procesar los planos: ${data.error}`), { traza: data.traza })) : done(data);
     worker.onerror = () => { worker.terminate(); worker = undefined; fail(new Error("No se pudo cargar el lector de planos. Revisa la conexión e intenta de nuevo.")); };
     worker.postMessage(message);
   });
@@ -191,6 +198,28 @@ async function run() {
   } finally { busy = false; drawChosen(); }
 }
 
+// Vuelve a leer los planos marcados y guarda todo lo que explica por qué no se reconocen. Sirve aunque falle una descarga o el lector.
+async function diagnose() {
+  busy = true; drawChosen();
+  const files = [...chosen.values()], planos = [], fallas = [];
+  let lectura = null;
+  try {
+    for (const f of files.filter(f => isPdf(f.name))) {
+      say(`Diagnóstico: descargando ${f.name}`);
+      try { planos.push({ nombre: f.name, veces: f.times, bytes: await bytesOf(f) }); } catch (e) { noteError(e); fallas.push({ nombre: f.name, error: e.message || String(e) }); }
+    }
+    if (planos.length) {
+      say("Diagnóstico: leyendo los planos…");
+      try { lectura = JSON.parse((await read({ planos, diagnostico: true })).diagnostico); } catch (e) { noteError(e); }
+    }
+  } finally { busy = false; drawChosen(); }
+  const datos = { aplicativo: "Despiece de refuerzo", version: VERSION, fecha: new Date().toISOString(), navegador: navigator.userAgent, idioma: navigator.language,
+    dentroDeTrimble: window.parent !== window, seleccion: files.map(f => ({ nombre: f.name, veces: f.times, origen: f.local ? "computador" : "Trimble" })),
+    baseDli: !!basis.get(), fallasDeDescarga: fallas, ultimoResultado: out ? out.res : null, registro: log, lectura };
+  save(JSON.stringify(datos), "application/json", "json", "Diagnostico");
+  say(planos.length && !lectura ? "Se guardó el diagnóstico, pero el lector falló: el error quedó en el archivo." : "Se guardó el diagnóstico en la carpeta de descargas de este computador.");
+}
+
 function show(r) {
   const cell = (v, n) => el("td", { className: n ? "n" : "", textContent: v }), row = (...cells) => el("tr", {}, ...cells);
   $("dli").hidden = !r.dli;
@@ -204,17 +233,18 @@ function show(r) {
   if (!r.alertas.length) $("alerts").append("Sin alertas.");
   $("result").hidden = false;
   const lost = r.planos.filter(p => !p.tipo).length, high = groups.ALTA?.length || 0;
-  say(`Listo: ${r.planos.length - lost} de ${r.planos.length} planos cuantificados${high ? ` y ${high} alertas altas por revisar` : ""}.`, lost > 0);
+  say(`Listo: ${r.planos.length - lost} de ${r.planos.length} planos leídos${high ? ` y ${high} alertas altas por revisar` : ""}.`, lost > 0);
 }
 
-const save = (bytes, type, ext) => {
+const save = (bytes, type, ext, name = "Despiece") => {
   const url = URL.createObjectURL(new Blob([bytes], { type }));
-  el("a", { href: url, download: `Despiece ${(project?.name || "proyecto").replace(/[\\/:*?"<>|]/g, " ")} ${new Date().toLocaleDateString("sv")}.${ext}` }).click();
+  el("a", { href: url, download: `${name} ${(project?.name || "proyecto").replace(/[\\/:*?"<>|]/g, " ")} ${new Date().toLocaleDateString("sv")}.${ext}` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
 $("xlsx").onclick = () => save(out.xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx");
 $("dli").onclick = () => save(out.dli, "application/octet-stream", "dli");
 $("run").onclick = () => guarded(run);
+$("diag").onclick = () => guarded(diagnose);
 $("all").onclick = () => { items.filter(i => isPdf(i.name)).forEach(i => toggle(i, true)); drawItems(); drawChosen(); };
 $("file").onchange = e => { for (const f of e.target.files) toggle({ id: `pc:${f.name}`, name: f.name, local: f }, true); e.target.value = ""; drawItems(); drawChosen(); };
 
