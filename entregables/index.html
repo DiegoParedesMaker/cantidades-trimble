@@ -97,7 +97,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
   <datalist id="files"></datalist>
   <div id="list"></div>
   <h2>4. Qué información hay en Trimble</h2>
-  <p>Todos los archivos tienen una clasificación, y un mismo archivo puede cubrir varias filas si trae, por ejemplo, plantas, fachadas y cuadros. La carpeta de Trimble da el estado, la disciplina y el tipo; el contenido confirma o afina. Si el maestro no tiene fila para un documento, propongo una en la hoja FILAS PROPUESTAS del Excel, para que decidas si se incluye. Lo demás queda así: el plano es esencial, el modelo es parte integral y el documento es complemento. Eso no cambia el avance. La confianza dice qué tan seguro es el dato.</p>
+  <p>Los PDF escaneados y las fotos de documentos también se leen, dentro de este navegador y sin enviarlos a ningún servidor; confirma sus números y fechas. Todos los archivos tienen una clasificación, y un mismo archivo puede cubrir varias filas si trae, por ejemplo, plantas, fachadas y cuadros. La carpeta de Trimble da el estado, la disciplina y el tipo; el contenido confirma o afina. Si el maestro no tiene fila para un documento, propongo una en la hoja FILAS PROPUESTAS del Excel, para que decidas si se incluye. Lo demás queda así: el plano es esencial, el modelo es parte integral y el documento es complemento. Eso no cambia el avance. La confianza dice qué tan seguro es el dato.</p>
   <p id="classes"></p>
   <div id="types"></div>
 </div>
@@ -106,7 +106,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script src="../acceso.js?v=2"></script>
 <script>
-const VERSION = "8";
+const VERSION = "9";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -232,7 +232,7 @@ addEventListener("unhandledrejection", e => note("Error: " + (e.reason?.message 
 
 // ---------- Contenido de los archivos ----------
 // Tamaño máximo en MB por formato: más grandes pueden dejar sin memoria al navegador.
-const LIMIT = { pdf: 120, dwg: 60, ifc: 200, docx: 60, xlsx: 40, xlsm: 40, xlsb: 40, pptx: 120, doc: 40, xls: 40 };
+const LIMIT = { pdf: 120, dwg: 60, ifc: 200, docx: 60, xlsx: 40, xlsm: 40, xlsb: 40, pptx: 120, doc: 40, xls: 40, jpg: 30, jpeg: 30, png: 30, webp: 30, bmp: 30 };
 const extOf = f => f.name.split(".").pop().toLowerCase();
 const reads = new Map();                                            // ruta: lo que dice el archivo
 let reader;                                                         // lectura en curso
@@ -253,7 +253,7 @@ function readOne(state, slot, file, bytes) {
   const turno = ++turn;
   return new Promise(done => {
     const end = (v, kill) => { clearTimeout(clock); if (kill) { w.terminate(); state.workers[slot] = undefined; } done(v); };
-    const clock = setTimeout(() => end({ error: "tardó más de dos minutos en abrir" }, true), 120000);
+    const clock = setTimeout(() => end({ error: "tardó más de tres minutos en abrir" }, true), 180000);
     w.onmessage = ({ data }) => { if (data?.turno === turno) end(data.lectura); };      // el lector de PDF también manda mensajes suyos
     w.onerror = () => end({ error: "el lector se detuvo al abrirlo" }, true);
     w.postMessage({ turno, nombre: file.name, bytes }, [bytes.buffer]);
@@ -539,7 +539,7 @@ function drawTypes() {
 }
 
 // De estos tipos solo se comparte que existen, no lo que dicen.
-const PRIVATE = /^(Documento legal|Pago|Contrato|Cotizaci|Acta|Comunicaci|Presupuesto|Correo)/;
+const PRIVATE = /^(Documento legal|Licencia|Servicios p|Pago|Contrato|Cotizaci|Acta|Comunicaci|Presupuesto|Correo)/;
 function diagnose() {
   const sizes = new Map(files.map(f => [f.ruta, f.size])), r = out?.res, by = new Map((r?.lecturas || []).map(l => [l.ruta, l]));
   const data = { aplicativo: "Entregables mínimos", version: VERSION, fecha: new Date().toISOString(), navegador: navigator.userAgent, estado: $("status").textContent, lectura: reader ? "en curso" : "terminada o detenida", excel: input?.name, propuesta: proposal,
@@ -548,7 +548,7 @@ function diagnose() {
     archivos: files.map(f => {
       const l = by.get(f.ruta), c = reads.get(f.ruta), hide = l && PRIVATE.test(l.tipo) || !l && c;
       return { ruta: f.ruta, bytes: sizes.get(f.ruta), clasificacion: l?.clasif || "Gestión del proyecto", confianza: l?.confianza || "Alta", base: l?.base, disciplina: l?.disc || "General", tipo: l?.tipo, tipo_por: l?.tipo_por, como: l?.como, disciplinas: l?.discs, espacios: l?.espacios, motivo: l?.motivo, cubre: l?.cubre.map(x => x[0] + ": " + x[1] + (x[2] && !hide ? " | " + x[2] : "")), sugiere: l?.sugiere.map(x => x[0] + ": " + x[1] + (x[2] && !hide ? " | " + x[2] : "")),
-        lectura: c && { error: c.error, clase: c.clase, paginas: c.paginas, sin_texto: c.vacias, textos: c.total, objetos: c.objetos, elementos: c.tipos, presentaciones: c.hojas, capas_usadas: c.uso && Object.fromEntries(Object.entries(c.uso).slice(0, 25)), externas: c.externas, ms: c.ms }, propuesta: l?.propuesta || undefined, ficha: hide ? undefined : l?.ficha, titulos: hide ? undefined : l?.titulos.map(t => t[0]), muestra: hide || l?.cubre.length ? undefined : c?.textos?.slice(0, 40).map(t => t[0]) };
+        lectura: c && { error: c.error, clase: c.clase, paginas: c.paginas, sin_texto: c.vacias, por_imagen: c.vistas, falla_imagen: c.fallo || undefined, textos: c.total, objetos: c.objetos, elementos: c.tipos, presentaciones: c.hojas, capas_usadas: c.uso && Object.fromEntries(Object.entries(c.uso).slice(0, 25)), externas: c.externas, ms: c.ms }, propuesta: l?.propuesta || undefined, ficha: hide ? undefined : l?.ficha, titulos: hide ? undefined : l?.titulos.map(t => t[0]), muestra: hide || l?.cubre.length ? undefined : c?.textos?.slice(0, 40).map(t => t[0]) };
     }), registro: log };
   download(new Blob([JSON.stringify(data)], { type: "application/json" }), `Diagnostico_Entregables_${($("code").value || "proyecto").replace(/[^\w-]/g, "")}.json`);
 }

@@ -1,6 +1,8 @@
 // Abre cada archivo dentro del navegador y saca lo que dice: textos con su tamaño y página, y objetos si es un modelo.
 const CDN = "https://cdn.jsdelivr.net/npm/";
 const LIBREDWG = CDN + "@mlightcad/libredwg-web@0.10.2/", PDFJS = CDN + "pdfjs-dist@6.5.438/build/", FFLATE = CDN + "fflate@0.8.4/esm/browser.js";      // LibreDWG es GPL-3.0
+const TESSERACT = CDN + "tesseract.js@7.0.0/dist/", NUCLEO = CDN + "tesseract.js-core@6.1.2", IDIOMA = CDN + "@tesseract.js-data/spa@1.0.0/4.0.0_best_int";      // Apache-2.0
+const MAX_VISTAS = 12, TIEMPO_VISTAS = 70000;                       // páginas escaneadas que se leen por archivo, y hasta cuándo
 const MAX_PAGINAS = 250, MAX_TEXTOS = 2500;
 
 const limpio = t => String(t || "").replace(/\s+/g, " ").trim();
@@ -48,12 +50,47 @@ function rotulos(v) {
   return [...salida.values()].slice(0, 80);
 }
 
+// Texto dentro de imágenes (OCR en español). Corre en el navegador: la imagen no sale a ningún servidor.
+let ocr;
+const lienzo = (w, h) => { const c = new OffscreenCanvas(Math.max(1, Math.round(w)), Math.max(1, Math.round(h))), x = c.getContext("2d", { willReadFrequently: true }); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); return [c, x]; };
+async function renglones(imagen) {
+  ocr ??= import(TESSERACT + "tesseract.esm.min.js").then(m => m.default.createWorker("spa", 1, { workerPath: TESSERACT + "worker.min.js", corePath: NUCLEO, langPath: IDIOMA, errorHandler: () => {} }));
+  const lee = async img => {
+    const { data } = await (await ocr).recognize(img, {}, { blocks: true, text: false });
+    const v = (data.blocks || []).flatMap(b => b.paragraphs.flatMap(p => p.lines)).map(l => ({ ...l, buenas: l.words.filter(w => w.confidence > 60 && /[\p{L}\d]{2}/u.test(w.text)) }));
+    // se guarda el renglón si casi todo se leyó bien; una foto sin letras da palabras sueltas de poca confianza
+    return v.filter(l => l.buenas.some(w => /\p{L}{3}/u.test(w.text)) && l.buenas.length >= l.words.length * 0.6).map(l => ({ t: limpio(l.text), h: (l.bbox.y1 - l.bbox.y0) / img.height * 800, n: l.buenas.length }));
+  };
+  const peso = v => v.reduce((s, l) => s + l.n, 0);
+  let mejor = await lee(imagen);
+  if (peso(mejor) < 15) for (const g of [1, 3]) {                   // casi nada: puede estar escaneada de lado
+    const [c, x] = lienzo(imagen.height, imagen.width);
+    x.translate(c.width / 2, c.height / 2); x.rotate(g * Math.PI / 2); x.drawImage(imagen, -imagen.width / 2, -imagen.height / 2);
+    const v = await lee(c);
+    if (peso(v) > peso(mejor) * 2 && peso(v) > 14) { mejor = v; break; }
+  }
+  return mejor;
+}
+async function imagen(bytes) {
+  const m = await createImageBitmap(new Blob([bytes])).catch(() => { throw new Error("el navegador no abre esta imagen"); });
+  const e = Math.min(3, 2600 / Math.max(m.width, m.height)), [c, x] = lienzo(m.width * e, m.height * e), b = new Bolsa();
+  x.drawImage(m, 0, 0, c.width, c.height); m.close();
+  for (const l of await renglones(c)) b.pon(l.t, l.h, 1);
+  return { clase: "imagen", vistas: 1, textos: b.lista(), total: b.total };
+}
+
 let pdfjs;
+class Lienzos {                                                     // pdf.js pide lienzos de pantalla; aquí no hay pantalla
+  create(w, h) { const canvas = new OffscreenCanvas(w, h); return { canvas, context: canvas.getContext("2d", { willReadFrequently: true }) }; }
+  reset(o, w, h) { o.canvas.width = w; o.canvas.height = h; }
+  destroy(o) { o.canvas.width = o.canvas.height = 0; o.canvas = o.context = null; }
+}
+class Filtros { addFilter() { return "none"; } addHCMFilter() { return "none"; } addAlphaFilter() { return "none"; } addLuminosityFilter() { return "none"; } addKnockoutFilter() { return "none"; } addHighlightHCMFilter() { return "none"; } addSelectionHCMFilter() { return "none"; } addSelectionFilter() { return "none"; } destroy() {} }
 async function pdf(bytes) {
   pdfjs ??= (async () => { globalThis.pdfjsWorker = await import(PDFJS + "pdf.worker.min.mjs"); return import(PDFJS + "pdf.min.mjs"); })();
-  const doc = await (await pdfjs).getDocument({ data: bytes, disableFontFace: true, useSystemFonts: false, verbosity: 0 }).promise;
-  const b = new Bolsa(), n = doc.numPages, sitio = [];
-  let vacias = 0, ancho = 0;
+  const doc = await (await pdfjs).getDocument({ data: bytes, disableFontFace: true, useSystemFonts: false, verbosity: 0, wasmUrl: PDFJS.replace("build/", "wasm/"), CanvasFactory: Lienzos, FilterFactory: Filtros }).promise;
+  const b = new Bolsa(), n = doc.numPages, sitio = [], porVer = [];
+  let vacias = 0, ancho = 0, vistas = 0, fallo = "";
   try {
     for (let p = 1; p <= Math.min(n, MAX_PAGINAS); p++) {
       const pag = await doc.getPage(p), antes = b.total;
@@ -76,11 +113,22 @@ async function pdf(bytes) {
       }
       cerrar();
       for (const a of await pag.getAnnotations().catch(() => [])) b.pon(a.contentsObj?.str, 0, p);   // AutoCAD guarda ahí las letras de línea (SHX)
-      if (b.total === antes) vacias++;
+      if (b.total - antes < 4) { porVer.push(p); if (b.total === antes) vacias++; }      // un sello digital no es el texto de la página
       pag.cleanup();
     }
+    const tope = Date.now() + TIEMPO_VISTAS;
+    for (const p of porVer) {
+      if (vistas >= MAX_VISTAS || Date.now() > tope) break;
+      try {
+        const pag = await doc.getPage(p), uno = pag.getViewport({ scale: 1 }), lado = Math.max(uno.width, uno.height), viewport = pag.getViewport({ scale: Math.min(2.8, (lado > 1000 ? 5000 : 2600) / lado) });
+        const [c, x] = lienzo(viewport.width, viewport.height);
+        await pag.render({ canvas: null, canvasContext: x, viewport }).promise;
+        for (const l of await renglones(c)) b.pon(l.t, l.h, p);
+        pag.cleanup(); vistas++;
+      } catch (e) { fallo = String(e?.message || e).slice(0, 160); if (!vistas) break; }
+    }
   } finally { await doc.loadingTask.destroy(); }
-  return { clase: "pdf", paginas: n, leidas: Math.min(n, MAX_PAGINAS), vacias, grande: ancho > 1000, rotulo: ancho > 1000 ? rotulos(sitio) : [], textos: b.lista(), total: b.total };
+  return { clase: "pdf", paginas: n, leidas: Math.min(n, MAX_PAGINAS), vacias, porVer: porVer.length, vistas, fallo, grande: ancho > 1000, rotulo: ancho > 1000 ? rotulos(sitio) : [], textos: b.lista(), total: b.total };
 }
 
 let cad;
@@ -216,6 +264,7 @@ async function oficina(bytes, ext) {
 export async function contenido(nombre, bytes) {
   const ext = nombre.split(".").pop().toLowerCase();
   if (ext === "pdf") return pdf(bytes);
+  if (/^(jpe?g|png|webp|bmp)$/.test(ext)) return imagen(bytes);
   if (ext === "dwg") return dwg(bytes);
   if (ext === "ifc") return ifc(bytes);
   if (/^(docx|xlsx|xlsm|pptx)$/.test(ext)) return oficina(bytes, ext);

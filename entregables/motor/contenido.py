@@ -1,7 +1,7 @@
 """Qué demuestra el contenido de un archivo: títulos de plano, rastros en sus textos u objetos de un modelo IFC."""
 import re
 from collections import Counter, defaultdict
-from catalogo import AJENAS, CALCULO, CLASES, COMPONENTES, CUADROS, DE_PISO, DIBUJADO, FILA_DOC, PIEZAS, PISO_SOLO, PISOS, PROPUESTAS, RASTROS, SUELTO, TEMAS, TIPO_CARPETA, TIPO_EXT, TIPOS, TITULO, VACIO
+from catalogo import AJENAS, CALCULO, CLASES, COMPONENTES, CONCEDE, CUADROS, DE_PISO, DIBUJADO, FILA_DOC, PIEZAS, PISO_SOLO, PISOS, PROPUESTAS, RASTROS, SUELTO, TEMAS, TIPO_CARPETA, TIPO_EXT, TIPOS, TITULO, TRAMITES, VACIO
 
 SIGUE = r"(?:\b(?:DE|DEL|Y|EN|PARA|LA|LAS|EL|LOS|CON|A)|^(?:PLANTAS?|PLANO|DETALLES?|DESPIECES?|CUADRO)(?: (?:REFUERZO|GENERAL|TIPICA))?)$"
 MIN_TEXTOS = 5                                                     # con menos, el archivo casi no trae letras: es un escaneo o un dibujo sin textos
@@ -104,8 +104,45 @@ def documento_es(a, norma):
     return es
 
 
-def propuesta(a):
+def comienzo(a, norma, largo=1500): return norma(" ".join(t[0] for t in (a["lectura"] or {}).get("textos", []) if t[2] == 1))[:largo]
+
+
+def tramites(a, norma):
+    """Permisos y disponibilidades: cubren su fila si el documento lo concede; si solo lo menciona o lo pide, se sugiere."""
+    if a["lee"] != "si" or "documento" not in a["clase"] or not a["tipo_info"].startswith(("Licencia", "Servicios", "Comunicación", "Documento")): return
+    texto = comienzo(a, norma)
+    for hoja, fila, pat in TRAMITES:
+        if m := re.search(pat, texto):
+            da = re.search(CONCEDE, texto) and (re.search(r"POR (?:MEDIO DE )?LA CUAL|RESUELVE|\bCERTIFICA", texto) or "SOLICITUD" not in texto) and not re.search(r"CONDICIONAD|\bNIEG", texto)
+            a["tramites"].setdefault(hoja, {})[fila] = ("" if da else "?") + f"El documento dice «{m[0].capitalize()[:80]}»" + ("" if da else ", pero no confirmo que lo conceda")
+    if a["tramites"] and not a["carpeta_disc"]: a["discs"] = set(a["tramites"])
+
+
+MES = r"(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)"
+DATOS = [
+    ("número", r"(?:resoluci[oó]n|licencia|radicaci[oó]n|certificado) (?:n\S{0,3}|no\.?) ?(\d[\w-]*)|n[uú]mero ?: ?([\w-]*\d[\w-]*)"),
+    ("fecha", r"(\d{1,2} de " + MES + r" del? \d{4})|(" + MES + r" (?:\w+ )?\(?\d{1,2}\)? del? \d{4})|fecha de (?:emisi[oó]n|expedici[oó]n) ?:? ?(\d{4}-\d\d-\d\d|\d\d[/-]\d\d[/-]\d{4})"),
+    ("entidad", r"(curadur[ií]a urbana(?: n\S{0,3} ?\d+)?|curador urbano n\S{0,3} ?\d+(?: de \w+)?|corporaci[oó]n aut[oó]noma(?: (?!resoluci|auto\b)[^\s,.]+){0,7}|secretar[ií]a (?:distrital|municipal)[^,.]{0,35}|alcald[ií]a[^,.]{0,30}|\b(?:epm|vanti|veolia|enel|codensa|afinia|triple a|essmar)\b)"),
+    ("modalidad", r"modalidad(?:\(es\))? de ([^.;]{4,60}?)(?= para| del?\b| el curador|[.;])"),
+    ("vigencia", r"vigencia (?=(?:de|por|hasta)\b)(?!de la|de los|de el)([^.;]{4,130})|(v[aá]lid[oa] (?:hasta|por)[^.;]{0,60})"),
+    ("matrícula inmobiliaria", r"matr[ií]cula(?:\(s\))? inmobiliaria(?:\(s\))?(?: n\S{0,3})? ?(\d[\w-]{4,})"),
+]
+def datos(a):
+    """Número, fecha, entidad, modalidad y vigencia de un trámite, como aparecen. No saca nombres ni cédulas."""
+    r = []
+    for campo, pat in DATOS:
+        for m in re.finditer(pat, " ".join(t[0] for t in a["lectura"]["textos"]), re.I):
+            v = next(x for x in m.groups() if x)
+            if campo == "fecha" and (re.search(r"(?:ley|leyes|decreto|acuerdo" + ("|resoluci[oó]n" if m.start() > 300 else "") + r")\b[^()]{0,40}$", m.string[max(0, m.start() - 45):m.start()], re.I) or re.match(r"\)? del (?:ministerio|congreso)", m.string[m.end():], re.I)): continue      # fecha de una norma citada
+            if campo == "vigencia" and not re.search(r"\d", v): continue
+            r.append(f"{campo} {v.strip()}")
+            break
+    return r
+
+
+def propuesta(a, norma):
     """Fila complementaria para lo que el maestro no pide."""
+    if a["lee"] == "si" and "documento" in a["clase"] and re.search(CONCEDE + r".{0,60}\bLICENCIA (?:DE CONSTRUCCION|URBANISTICA|DE URBANI)", comienzo(a, norma)): return PROPUESTAS[0][0]
     primeros = [a["texto"]] + [t[0] for t in a["titulos"] if t[3] and t[2] == 1][:8] + (a["textos"][:4] if "plano" not in a["clase"] else [])
     return next((n for n, pat, plano in PROPUESTAS if plano == (a["clase"] == {"plano"}) and any(re.search(pat, t) for t in primeros)), "")
 
@@ -117,7 +154,7 @@ def ficha(a):
     n = lambda k, uno, varios: f"{k} {uno if k == 1 else varios}"
     medidas = [n(l["paginas"], "página", "páginas")] if l.get("clase") in ("pdf", "pptx") else [n(len(l["hojas"]), "presentación", "presentaciones")] if l.get("clase") == "dwg" and l.get("hojas") else [n(len(l["hojas"]), "hoja", "hojas")] if l.get("hojas") else []
     if l.get("leidas", 0) < l.get("paginas", 0) and "leidas" in l: medidas.append(f"leí las primeras {l['leidas']}")
-    if l.get("vacias"): medidas.append(f"{n(l['vacias'], 'página', 'páginas')} sin texto (imagen)")
+    if l.get("porVer"): medidas.append(f"{n(l['porVer'], 'página escaneada o sin letras', 'páginas escaneadas o sin letras')}, leí {l.get('vistas', 0)} como imagen")
     if l.get("objetos"): medidas.append(f"{l['objetos']} objetos")
     if medidas: r.append("Tamaño: " + ", ".join(medidas))
     rot = [" · ".join(x for x in [" ".join(x["contiene"])[:110], x.get("plano") and f"plano {x['plano']}", x.get("version") and f"versión {x['version']}", re.search(r"\d.*\d", x.get("fecha") or "") and f"fecha {x['fecha']}"] if x) for x in l.get("rotulo", []) if a["norma"](" ".join(x["contiene"])) in {t[0] for t in a["rotulo"]}]
@@ -125,6 +162,10 @@ def ficha(a):
     if l.get("tablas"): r.append("Tablas: " + "; ".join(f"{t['titulo']} ({t['filas']} renglones, columnas {', '.join(t['cabeza'][:6])})" for t in l["tablas"][:8]))
     elif l.get("clase") == "xlsx" and l.get("hojas"): r.append("Hojas: " + ", ".join(l["hojas"][:12]))
     if a["es"]: r.append("Es: " + "; ".join(f"{k} ({v})" for k, v in a["es"].items()))
+    delicado = a["tipo_info"].startswith(("Licencia", "Servicios", "Documento legal"))      # trae nombres y cédulas: solo van los datos del trámite
+    if delicado or l.get("vistas") and "documento" in a["clase"]:
+        if d := datos(a): r.append("Datos del documento: " + "; ".join(d) + (". Leído de una imagen: confirma números y fechas" if l.get("vistas") else ""))
+    if delicado: return r
     if a["temas"]: r.append("Disciplinas que reúne: " + ", ".join(sorted(a["temas"])))
     if a["componentes"]: r.append("Trae: " + "; ".join(f"{c} ({len(v)})" for c, v in a["componentes"]))
     t = [t[1][:80] for t in sorted(a["titulos"], key=lambda t: not t[3]) if t not in a["rotulo"]][:10]
@@ -143,12 +184,12 @@ def preparar(leidos, norma):
     grupos = defaultdict(list)
     for a in leidos:
         l = a["lectura"] or {}
-        a |= {"titulos": [], "textos": [], "lee": "no", "memo": {}, "norma": norma, "rotulo": [], "es": {}, "temas": {}, "propuesta": "", "falla": l.get("error", "")}
+        a |= {"titulos": [], "textos": [], "lee": "no", "memo": {}, "norma": norma, "rotulo": [], "es": {}, "temas": {}, "tramites": {}, "propuesta": "", "falla": l.get("error", "")}
         if "clase" not in l: continue
         if l["clase"] == "ifc":
             a["lee"], a["tipos"], a["textos"] = "si", l.get("tipos", {}), [norma(t[0]) for t in l["textos"]]
             continue
-        doc = "plano" not in a["clase"] or l["clase"] in ("docx", "xlsx", "xlsm", "xlsb", "pptx", "doc", "xls") or l["clase"] == "pdf" and not l.get("grande") and not (a["clase"] == {"plano"} and l["paginas"] < 3)
+        doc = "plano" not in a["clase"] or l["clase"] in ("imagen", "docx", "xlsx", "xlsm", "xlsb", "pptx", "doc", "xls") or l["clase"] == "pdf" and not l.get("grande") and not (a["clase"] == {"plano"} and l["paginas"] < 3)
         if len(a["clase"]) > 1 and l["clase"] == "pdf": a["clase"] = {"documento"} if doc else {"plano"}      # el tamaño de la hoja dice si es plano o informe
         a["textos"] = list(dict.fromkeys(norma(t[0]) for t in l["textos"]))
         a["lee"] = "si" if len(a["textos"]) >= MIN_TEXTOS else "poco"
@@ -165,7 +206,7 @@ def preparar(leidos, norma):
         if "clase" in (a["lectura"] or {}):
             a["rotulo"] = del_rotulo(a["lectura"], norma)
             a["titulos"] = a["rotulo"] + [t for t in a["titulos"] if t[0] not in {r[0] for r in a["rotulo"]}]
-        a["es"], a["propuesta"] = documento_es(a, norma), propuesta(a)
+        a["es"], a["propuesta"] = documento_es(a, norma), propuesta(a, norma)
         a["componentes"] = componentes(a, norma)
         a["ajenas"] = {h for h, pat in AJENAS.items() if a["discs"] == {"ARQ"} and "plano" in a["clase"] and any(t[3] and re.search(pat, t[0]) for t in a["titulos"])}
 
@@ -221,7 +262,7 @@ def tipo(a, norma):
     """(qué tipo de información es, cómo se supo). Es para saber qué hay disponible; no juzga si está bien."""
     por = lambda t: next((n for n, pat in TIPOS if re.search(pat, t)), None)
     for n, ext in TIPO_EXT:
-        if re.fullmatch(ext, a["ext"]): return n, "formato"
+        if re.fullmatch(ext, a["ext"]) and not a.get("foto_doc"): return n, "formato"
     nombre, l = a["texto"], a.get("lectura") or {}
     carpetas = [norma(c) for c in a["ruta"].split("/")][::-1]
     if a["ext"] in ("dwg", "dxf", "dwf") or l.get("grande") or a["ext"] == "pdf" and l.get("paginas", 1) < 3 and any("PLANO" in c for c in carpetas):
@@ -247,8 +288,8 @@ def clasificar(a, cubre, sugiere, norma):
     por = [f"Disciplina {disc} por {'la carpeta' if a['carpeta_disc'] else 'el nombre o el contenido'}" if discs else "Sin carpeta de disciplina", f"estado por la carpeta {a['ruta'].split('/')[0] or 'raíz'}"]
     if cubre:
         por.append("entregable confirmado por el contenido" if leido else "entregable asignado por una persona" if any(i.get("manual") for i in cubre) else "entregable por el nombre")
-        return "Entregable", "Alta" if leido or any(i.get("manual") for i in cubre) else "Media", disc, "; ".join(por)
-    if a["propuesta"] and leido: return "Fila complementaria propuesta", "Alta", disc, "; ".join(por + [f"por el contenido: {a['propuesta']}"])
+        return "Entregable", "Alta" if leido and not (a["lectura"] or {}).get("vistas") or any(i.get("manual") for i in cubre) else "Media", disc, "; ".join(por)
+    if a["propuesta"] and leido: return "Fila complementaria propuesta", "Media" if (a["lectura"] or {}).get("vistas") else "Alta", disc, "; ".join(por + [f"por el contenido: {a['propuesta']}"])
     clase = next((c for c, tipos in CLASES.items() if tipo in tipos), None)
     if not clase and re.search(r"\bOBRA\b", ruta): clase = "Documento de obra"
     if not clase and "administrativo" in a["motivo"]: clase = "Administrativo"
@@ -258,5 +299,5 @@ def clasificar(a, cubre, sugiere, norma):
     else: dice = f"por {'la carpeta' if a['tipo_por'] in ('carpeta', 'descarte') else 'el ' + a['tipo_por'] if a['tipo_por'] != 'tamaño de la hoja' else 'el tamaño de la hoja'}"
     por.append(f"tipo {dice}" + ("; contenido leído" if leido else ""))
     if sugiere: por.append("hay una fila probable por confirmar")
-    confianza = "Baja" if not discs and not a["tipo_por"] == "formato" or a["tipo_por"] == "descarte" else "Alta" if leido or a["tipo_por"] == "formato" and a["carpeta_disc"] else "Media"
+    confianza = "Baja" if not discs and not a["tipo_por"] == "formato" or a["tipo_por"] == "descarte" else "Alta" if leido and not (a["lectura"] or {}).get("vistas") or a["tipo_por"] == "formato" and a["carpeta_disc"] else "Media"
     return clase or "Documento: complemento de diseño", confianza, disc, "; ".join(por)

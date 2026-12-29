@@ -146,11 +146,12 @@ def leer_archivo(a, espacios):
     nn, rutan = norma(re.sub(r"\.\w{2,4}$", "", nombre)), [norma(c) for c in carpetas]
     d = {"ruta": "/".join(carpetas), "nombre": nombre, "ext": nombre.rsplit(".", 1)[-1].lower(), "discs": set(), "motivo": "", "lectura": a.get("lectura")}
     zona = rutan[0] if rutan else ""
+    if d["ext"] in ("jpg", "jpeg", "png", "webp", "bmp") and len((a.get("lectura") or {}).get("textos", [])) >= 8: d["foto_doc"] = True      # foto de un documento, no de la obra
     d["estado"] = "Completado" if "PUBLICAD" in zona else None if "ARCHIVAD" in zona else "En curso"
     d["general"] = "GENERAL" in zona
     if d["estado"] is None:
         d["motivo"] = "Está en ARCHIVADA"
-    elif not re.search(MODELO + "|" + PLANO + "|" + DOCUMENTO, nombre, re.I):
+    elif not d.get("foto_doc") and not re.search(MODELO + "|" + PLANO + "|" + DOCUMENTO, nombre, re.I):
         d["motivo"] = "No es plano, modelo ni documento"
     elif re.search(IGNORAR, nn) or any(re.search(IGNORAR + r"|PROCESO BIM", c) for c in rutan):
         d["motivo"] = "Plantilla, contrato, acta o soporte administrativo"
@@ -166,7 +167,8 @@ def leer_archivo(a, espacios):
         if not propias and a.get("lectura"):                       # ni carpeta ni nombre: lo que diga la primera página
             dice = norma(" ".join(t[0] for t in a["lectura"].get("textos", [])[:40]))
             propias = {h for h, pat in (("EST", r"DISENO ESTRUCTURAL|PLANTA ESTRUCTURAL"), ("GEO", r"ESTUDIO DE SUELOS|GEOTECNI"), ("ELE", r"INSTALACIONES ELECTRICAS|RED ELECTRICA"), ("HSA", r"HIDROSANITARI"), ("SCI", r"RED CONTRA INCENDIO"), ("DET", r"DETECCION DE INCENDIO"),
-                                        ("ARQ", r"DISENO ARQUITECTONICO|PLANTA ARQUITECTONICA"), ("GAS", r"RED DE GAS"), ("SSH", r"SEGURIDAD HUMANA")) if re.search(pat, dice)}
+                                        ("ARQ", r"DISENO ARQUITECTONICO|PLANTA ARQUITECTONICA|LICENCIA DE CONSTRUCCION|LICENCIA URBANISTICA|CURADOR URBANO"), ("AMB", r"APROVECHAMIENTO FORESTAL|OCUPACION DE CAUCE|PERMISO DE VERTIMIENTO|AUTORIDAD AMBIENTAL"), ("EXT", r"DISPONIBILIDAD.{0,80}(?:ACUEDUCTO|ALCANTARILLADO)"), ("GAS", r"RED DE GAS"), ("SSH", r"SEGURIDAD HUMANA")) if re.search(pat, dice)}
+            if re.search(r"LICENCIA DE CONSTRUCCION|LICENCIA URBANISTICA", dice): propias = propias & {"EXT", "GAS", "AMB"} or {"ARQ"}
     if propias == {"SSH"}:                                          # redes guardadas en la carpeta de seguridad humana
         propias |= {h for h, pat in (("HSA", r"\bHSGI\b|SUMINISTRO|DESAG"), ("SCI", r"\bRCI\b|\bROC\b|ROCIADOR|CONTRA ?INCENDIO"), ("GAS", r"\bGAS\b")) if re.search(pat, nn)}
     if re.search(r"\bELE\b", nn) and re.search(r"\bTEL\b", nn) or "ELE" in propias and "CITOFON" in nn: propias |= {"ELE", "TEL"}
@@ -681,6 +683,10 @@ def regla_de(i):
 def cubre(i, a, edificios):
     """'si', 'duda' o None: si el archivo a cubre el entregable i."""
     if a["motivo"]: return None
+    if a["tramites"]:                                               # un permiso o una disponibilidad solo respalda su propia fila
+        dice = next((v for k, v in a["tramites"].get(i["hoja"], {}).items() if k in norma(i["nombre"])), None)
+        if dice: a["dice"][i["clave"]] = dice.lstrip("?")
+        return None if not dice else "duda" if dice[0] == "?" else "si"
     clase_doc = contenido.fila_doc(norma(i["nombre"])) if i["clase"] == "documento" else ""
     if clase_doc == "memoria" and a["temas"] and len(a["temas"]) + len(a["temas"].get("HSA", {})) > 1 or clase_doc == "memoria" and i["hoja"] in a["temas"] and "" not in a["temas"][i["hoja"]]:
         dice = next((v for k, v in a["temas"].get(i["hoja"], {}).items() if k in norma(i["nombre"])), None) if a["discs"] & MEP or i["hoja"] in a["discs"] else None      # una memoria puede reunir varias disciplinas
@@ -875,6 +881,7 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None):
     for a in leidos:                                                # el proyecto completo en un archivo: cubre la torre aunque el nombre solo mencione una zona
         if len(torres) == 1 and a["espacios"] and {"Plantas", "Fachadas", "Cortes y secciones"} <= {c for c, _ in a["componentes"]}: a["espacios"].add(torres[0])
     for a in leidos: a["tipo_info"], a["tipo_por"] = contenido.tipo(a, norma)
+    for a in leidos: contenido.tramites(a, norma)
     hubo_lectura = any(a["lectura"] for a in leidos)
     for i in items: i["piezas"] = [str(v) for f in range(i["fila"], i["fin"] + 1) if (v := wb[i["hoja"]].cell(f, i["cols"]["nombre"]).value)] if i["modelo"] else []
     por_nombre = {a["nombre"]: a for a in leidos if a["estado"]}      # si el archivo cambió de carpeta, se sigue por el nombre
@@ -987,8 +994,8 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None):
 
 def como(a, hubo):
     if not hubo or a["motivo"]: return None
-    if a["lee"] == "si": return "Contenido leído"
-    if a["lee"] == "poco": return "Abierto, casi sin textos: puede ser un escaneo. Se usa el nombre"
+    if a["lee"] == "si": return "Contenido leído" + (" de la imagen escaneada" if (a["lectura"] or {}).get("vistas") else "")
+    if a["lee"] == "poco": return "Abierto, casi sin textos legibles: puede ser una foto, un dibujo o un escaneo borroso. Se usa el nombre"
     return f"Solo por el nombre: {a['falla'] or 'no se leyó'}"
 
 
