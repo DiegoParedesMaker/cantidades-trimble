@@ -6,7 +6,7 @@ from openpyxl.formatting.rule import Rule
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter as letra
 from openpyxl.worksheet.datavalidation import DataValidation
-from catalogo import AJENAS, AJENOS, CARPETAS, COMPLEMENTOS, DE_URBANISMO, ESPACIOS, MENCIONES, MEP, OPCIONALES, RASGOS, REGLAS, ZONAS
+from catalogo import AJENAS, AJENOS, CARPETAS, COMPLEMENTOS, DE_URBANISMO, CONDICIONADAS, ESPACIOS, MENCIONES, MEP, OPCIONALES, PISOS, PROBABLES, RASGOS, REGLAS, ZONAS
 import contenido
 import coordinador
 import pesos as ponderacion
@@ -175,11 +175,13 @@ def leer_archivo(a, espacios, fuera=(), urbanismo=True):
     if propias == {"SSH"}:                                          # redes guardadas en la carpeta de seguridad humana
         propias |= {h for h, pat in (("HSA", r"\bHSGI\b|SUMINISTRO|DESAG"), ("SCI", r"\bRCI\b|\bROC\b|ROCIADOR|CONTRA ?INCENDIO"), ("GAS", r"\bGAS\b")) if re.search(pat, nn)}
     if re.search(r"\bELE\b", nn) and re.search(r"\bTEL\b", nn) or "ELE" in propias and "CITOFON" in nn: propias |= {"ELE", "TEL"}
+    if "ELE" in propias and re.search(r"\bE(?:L|LE) T(?:L|EL)\b", nn): propias.add("TEL")      # un solo archivo de cantidades para las dos redes
     d["licencia"] = any(re.search(r"CURADURIA|LICENCIA|LEGALES", c) for c in rutan) or bool(re.search(r"LICENCIA|CURADURIA", nn))
     if d["licencia"]: propias.add("ARQ")
     d["discs"] = propias
     if not d["motivo"] and not propias: d["motivo"] = "No se reconoce la disciplina por carpeta ni por nombre"
     en_planos, en_docs = any("PLANO" in c for c in rutan), any("DOCUMENTO" in c for c in rutan)
+    d["en_planos"], d["paginas"] = en_planos and not en_docs, (a.get("lectura") or {}).get("paginas", 0)
     if re.search(MODELO, nombre, re.I): d["clase"] = {"modelo"}
     elif d["ext"] in ("dwg", "dxf", "dwf"): d["clase"] = {"plano"}
     elif d["ext"] == "pdf": d["clase"] = {"documento"} if en_docs and not en_planos else {"plano"} if en_planos else {"plano", "documento"}
@@ -711,6 +713,10 @@ def regla_de(i):
     return next((f for hojas, pat, f in REGLAS if (hojas is None or i["hoja"] in hojas) and re.search(pat, n)), None)
 
 
+def metalico(a):
+    return bool(re.search(r"METALIC|\bMET\b|ACERO", a["contexto"])) or "ESTM" in a["ruta"].split("/")
+
+
 def cubre(i, a, edificios):
     """'si', 'duda' o None: si el archivo a cubre el entregable i."""
     if a["motivo"]: return None
@@ -730,6 +736,13 @@ def cubre(i, a, edificios):
         t = next((t for t in a["titulos"] if pat and pat[0] != "#" and t[3] and re.search(AJENAS[i["hoja"]], t[0]) and re.search(pat, t[0])), None)
         if t: a["dice"][i["clave"]] = f"Título: «{t[1][:90]}»"
         return None if not t else "si" if re.search(r"^PLANTEAMIENTO", norma(i["nombre"])) and any(re.search(AJENAS[i["hoja"]], r[0]) for r in a["rotulo"]) else "duda"
+    n = norma(i["nombre"])
+    if i["clase"] == "plano" and re.search(r"^PREDIMENSIONAMIENTO", n) and a["clase"] == {"modelo"} and re.search(regla_de(i) or "$^", a["texto"]) and (not i["alcance"] or a["espacios"] & set(i["alcance"])):
+        a["dice"][i["clave"]] = "El predimensionamiento está como modelo"
+        return "si"
+    if "LEGALIZACION" in n and a["clase"] == {"plano"} and "APROBAD" in a["texto"] and (not a["espacios"] or not i["alcance"] or a["espacios"] & set(i["alcance"])):
+        a["dice"][i["clave"]] = "El nombre dice que es el plano aprobado; confirma el sello de la entidad"
+        return "si"
     if i["clase"] not in a["clase"]:                                # un PDF guardado en 03_Documentos puede ser el plano: se sugiere, no se cuenta
         pat = regla_de(i) if i["clase"] == "documento" and a["clase"] == {"plano"} else None
         if pat and pat.startswith("CUADRO") and a["lee"] == "si":   # el cuadro de áreas suele venir dentro del plano
@@ -738,9 +751,13 @@ def cubre(i, a, edificios):
                 a["dice"][i["clave"]] = dice
                 return "si"
         pat = regla_de(i) if i["clase"] == "plano" and a["ext"] == "pdf" else None
-        return "duda" if pat and pat[0] != "#" and re.search(pat, a["texto"]) and (not i["alcance"] or not a["espacios"] or a["espacios"] & set(i["alcance"])) else None
-    n, zonas = norma(i["nombre"]), i["grupo"] == "zonas"
-    if i["hoja"] == "ESM" and not re.search(r"METALIC|\bMET\b|ACERO", a["contexto"]) and "ESTM" not in a["ruta"].split("/"): return None
+        if a["tipo_info"].startswith("Especificación") or not pat or pat[0] == "#" or not re.search(pat, a["texto"]) or i["alcance"] and a["espacios"] and not a["espacios"] & set(i["alcance"]): return None
+        if a["paginas"] == 1 and not pat.startswith(PISOS):         # una figura de una sola hoja es el plano, aunque esté guardada con los documentos
+            a["dice"][i["clave"]] = "Es un plano de una sola hoja, guardado con los documentos"
+            return "si"
+        return "duda"
+    zonas = i["grupo"] == "zonas"
+    if i["hoja"] == "ESM" and not metalico(a): return None
     # espacio
     duda = False
     if i["alcance"]:
@@ -758,7 +775,7 @@ def cubre(i, a, edificios):
     if i["modelo"]:
         t = norma(i["seccion"])
         if i["hoja"] == "HSA" and ("ABASTOS" in t) != ("DESAG" in t):
-            es_des = bool(re.search(r"DESAG|RESIDUAL|LLUVIA|\bHSD\b", a["texto"]))
+            es_des = bool(re.search(r"DESAG|RESIDUAL|LLUVIA|\bHS?D\b", a["texto"]))
             if es_des != ("DESAG" in t): return None
         if a["ext"] == "ifc" and a["lee"] == "si" and i["piezas"]:
             si, no = contenido.piezas(a, i["piezas"], norma)
@@ -784,11 +801,53 @@ def cubre(i, a, edificios):
     if pat:
         por_nombre, (fuerza, dice) = bool(re.search(pat, a["contexto"])), contenido.prueba(i, a, pat, n) if a["lee"] == "si" else (0, "")
         if a["lee"] != "si": return ("duda" if duda else "si") if por_nombre else None
-        if not por_nombre and (fuerza < 1 or a["tipo_info"] in AJENOS or i["grupo"] == "urbanismo" and not a["urbano"] and n not in COMP_FILE): return None
+        if not por_nombre and (fuerza < 1 or a["tipo_info"] in AJENOS and not (fuerza >= 1 and a["tipo_info"].startswith("Formato de entregables")) or i["grupo"] == "urbanismo" and not a["urbano"] and n not in COMP_FILE): return None
+        if por_nombre and not fuerza and not duda and "plano" in a["clase"] and a["en_planos"] and re.search(pat, a["texto"]) and not any(t[3] for t in a["titulos"]):
+            a["dice"][i["clave"]] = "El nombre del plano lo dice; adentro no hay un título que lo confirme ni que lo contradiga"
+            return "si"
         a["dice"][i["clave"]] = dice or "El nombre lo sugiere, pero el contenido del archivo no lo confirma"
         return "si" if not duda and (fuerza == 2 or por_nombre and fuerza) else "duda"
     raiz = lambda t: {w[:7] for w in re.findall(r"[A-Z]{6,}", t)} - {"DISENO", "DETALLE", "PLANOS", "PROYECT", "ESPACIO", "GENERAL", "INFORME"}
     return "duda" if len(raiz(n) & raiz(a["texto"])) >= 2 else None
+
+
+def probable(i, a):
+    """Sugerencias por el tipo de plano: la persona las acepta o las deja."""
+    if a["motivo"] or i["clase"] != "plano" or "plano" not in a["clase"] or i["alcance"] and a["espacios"] and not a["espacios"] & set(i["alcance"]): return False
+    por = next((p for d, h, ent, pat, p in PROBABLES if d in a["discs"] and h == i["hoja"] and re.search(ent, norma(i["nombre"])) and re.search(pat, a["texto"])), None)
+    if por: a["dice"][i["clave"]] = por
+    return bool(por)
+
+
+def juntar_hojas(items, leidos):
+    """El PDF con todas las hojas de un plano cubre lo mismo que sus DWG, cuando cada DWG se llama igual más el nombre de la hoja."""
+    for p in leidos:
+        if p["ext"] != "pdf" or p["motivo"] or "plano" not in p["clase"] or not p["estado"]: continue
+        hojas = {a["texto"] for a in leidos if a["ext"] == "dwg" and not a["motivo"] and a["texto"].startswith(p["texto"] + " ")}
+        if len(hojas) < 2 or p["paginas"] and p["paginas"] != len(hojas): continue
+        for i in items:
+            suyo = next((a for a in i["hallados"] if a["ext"] == "dwg" and a["texto"] in hojas), None)
+            if suyo and p not in i["hallados"]:
+                i["hallados"].append(p); i["dudas"] = [d for d in i["dudas"] if d is not p]
+                p["dice"][i["clave"]] = f"Reúne las {len(hojas)} hojas que están en DWG; esta es «{suyo['nombre'][:80]}»"
+
+
+def no_aplican(items, leidos, dicho):
+    """Filas de espacios que el proyecto no tiene: {clave: motivo}. Solo con las plantas leídas, y manda lo que diga la persona."""
+    res = {}
+    for i in items:
+        if i["clave"] in dicho:
+            if dicho[i["clave"]]: res[i["clave"]] = "Lo marcó la persona"
+            continue
+        regla = next(((hs, pat, que) for hs, ent, pat, que in CONDICIONADAS if (hs is None or i["hoja"] in hs) and i["clase"] == "plano" and re.search(ent, norma(i["nombre"]))), None)
+        if not regla or i["hallados"]: continue
+        hs, pat, que = regla
+        base = [a for a in leidos if not a["motivo"] and "plano" in a["clase"] and (a["discs"] & hs and metalico(a) if hs else "ARQ" in a["discs"] and re.search(PISOS, a["texto"]) and not re.search(r"\bDET", a["texto"]))
+                and (not i["alcance"] or not a["espacios"] or a["espacios"] & set(i["alcance"]))]
+        if len({a["texto"] for a in base if a["lee"] == "si"}) < (1 if hs else 2) or any(a["lee"] != "si" for a in base if a["ext"] == "pdf"): continue      # sin leerlas todas no se descuenta nada
+        if not any(re.search(pat, t) for a in base for t in [a["texto"], *a["textos"]]):
+            res[i["clave"]] = f"Leí {len({a['nombre'] for a in base})} planos y ninguno menciona {que}"
+    return res
 
 
 def refs(texto, hoja, totales):
@@ -924,7 +983,7 @@ def hoja_coordinador(wb, suyo, items, pesos):
     if difs: ws.auto_filter.ref = f"A{cab}:J{ws.max_row}"
 
 
-def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None, pesos=None):
+def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None, pesos=None, na=None):
     """Asigna a cada entregable los archivos que lo cubren, pone el estado y recalcula el avance."""
     wb, manual = abrir(excel), manual or {}
     if "AVANCE" not in wb.sheetnames or not any(h in CARPETAS and es_hoja(wb[h]) for h in wb.sheetnames):
@@ -967,14 +1026,12 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None, pe
     suyo = leer_coordinador(coord, items) if coord else None
     buscar = coordinador.buscador(leidos, norma) if suyo else None
     if cfg.get("heredada"): pesos = None                            # un Excel hecho a mano conserva sus pesos y su promedio
-    else:
-        pesos = cfg["pesos"] = ponderacion.validar(pesos or cfg.get("pesos"))
-        ponderacion.repartir(wb, items, app, pesos, norma, COMP_FILE)
-        ponderacion.formulas(wb["AVANCE"], pesos, norma)
+    else: pesos = cfg["pesos"] = ponderacion.validar(pesos or cfg.get("pesos"))
     for i in items:
         juicio = [(cubre(i, a, edificios), a) for a in leidos]
         i["dudas"] = [a for j, a in juicio if j == "duda"]
         i["hallados"] = [a for j, a in juicio if j == "si"]
+        if not i["hallados"]: i["dudas"] += [a for j, a in juicio if not j and probable(i, a)]
         if i["modelo"] and i["dudas"] and any(a["ext"] == "ifc" and "nada de lo pedido" in a["dice"].get(i["clave"], "") for a in i["dudas"]) and not any(a["ext"] == "ifc" for a in i["hallados"]):
             i["dudas"], i["hallados"] = i["dudas"] + i["hallados"], []   # si el IFC no trae las piezas, el RVT que no se puede abrir tampoco se da por bueno
         if i["clave"] in manual:                                    # lo que decida la persona manda sobre la búsqueda
@@ -982,6 +1039,14 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None, pe
             dicho = [a for a in dicho if a and a["estado"]]
             if dicho or not manual[i["clave"]]: i["hallados"], i["dudas"], i["manual"] = dicho, [], True
         if suyo and not i.get("manual"): coordinador.aplicar(i, buscar)
+    juntar_hojas([i for i in items if not i.get("manual")], leidos)
+    dicho_na = {**app.get("na", {}), **(na or {})}
+    fuera_na = {} if cfg.get("heredada") else no_aplican(items, leidos, dicho_na)
+    for i in items: i["na"] = fuera_na.get(i["clave"], "")
+    if pesos:
+        ponderacion.repartir(wb, items, app, pesos, norma, COMP_FILE)
+        ponderacion.formulas(wb["AVANCE"], pesos, norma)
+    for i in items:
         ws, c, f = wb[i["hoja"]], i["cols"], i["fila"]
         previo = auto.get(i["clave"], {})
         mano = i["estado"] != previo.get("estado", "Abierto" if not cfg.get("heredada") else i["estado"])
@@ -1007,6 +1072,7 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None, pe
             if i.get("por_coord"): nota = f"{nota or ''} Archivos tomados del Excel del coordinador.".strip()
             for a in hall: destinos[id(a)].append(i)
         elif mano and antes != "Abierto" and not i["archivos"]: sin_respaldo.append(i)
+        if i["na"]: nota = f"NO APLICA, no suma ni resta. {i['na']}."
         if texto_auto:
             celda("archivos").value = texto
             if texto: celda("archivos").alignment = Alignment(wrap_text=True, vertical="center", horizontal="left")
@@ -1055,19 +1121,21 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None, pe
         vestir(ws, {"A": 18, "B": 50, "C": 24, "D": 80, "E": 60, "F": 34}, {1})
     if HOJA_COORD in wb.sheetnames: del wb[HOJA_COORD]
     if suyo: hoja_coordinador(wb, suyo, items, pesos)
-    escribir_app(wb, {**{k: app[k] for k in ("base", "puesto", "mano") if k in app}, "cfg": cfg, "auto": auto, "manual": manual})
+    escribir_app(wb, {**{k: app[k] for k in ("base", "puesto", "mano") if k in app}, "cfg": cfg, "auto": auto, "manual": manual, "na": dicho_na})
     guardar(wb, salida)
     res = resumen(wb, items, pesos)
     guard = [(i, i["estado"]) for i in items]
     for i in items: i["estado"] = max((a["estado"] for a in i["hallados"]), key=ESTADOS.index, default="Abierto")
     respaldo = resumen(wb, items, pesos)["total"]
+    for i in items: i["estado"] = max((a["estado"] for a in i["hallados"] or i["dudas"] if a["estado"]), key=ESTADOS.index, default="Abierto")
+    posible = resumen(wb, items, pesos)["total"]
     for i, e in guard: i["estado"] = e
     ver = lambda a: {"ruta": f"{a['ruta']}/{a['nombre']}", "nombre": a["nombre"]}
     titulos = lambda a: "Títulos: " + "; ".join(t[1][:60] for t in a["titulos"][:3]) if a["titulos"] else ""
     con = lambda a, i: ver(a) | {"dice": a["dice"].get(i["clave"], "") or titulos(a) or ("" if a["lee"] == "si" or not hubo_lectura else como(a, True))}
-    return {"coordinador": suyo, "pesos": pesos, "resumen": res, "respaldo": respaldo, "cambios": cambios, "heredada": bool(cfg.get("heredada")), "espacios": cfg["espacios"],
+    return {"coordinador": suyo, "pesos": pesos, "resumen": res, "respaldo": respaldo, "posible": posible, "cambios": cambios, "heredada": bool(cfg.get("heredada")), "espacios": cfg["espacios"],
             "items": [{"clave": i["clave"], "hoja": i["hoja"], "fila": i["fila"], "nombre": (i["seccion"] or "Modelo") if i["modelo"] else i["nombre"], "seccion": i["seccion"], "espacio": i["espacio"] or {"urbanismo": "Urbanismo", "documentos": "Documentos"}.get(i["grupo"], "General"), "clase": i["clase"], "tipo": i["tipo"],
-                       "estado": i["estado"], "antes": i["antes"], "nota": i["nota"], "peso": i["peso"], "nivel": i.get("nivel"), "manual": bool(i.get("manual")), "complemento": norma(i["nombre"]) in COMP_FILE,
+                       "estado": i["estado"], "antes": i["antes"], "nota": i["nota"], "peso": i["peso"], "nivel": i.get("nivel"), "na": i["na"], "manual": bool(i.get("manual")), "complemento": norma(i["nombre"]) in COMP_FILE,
                        "archivos": [con(a, i) for a in i["hallados"]], "dudas": [con(a, i) for a in i["dudas"][:12]]} for i in items],
             "sin_respaldo": [f"{i['hoja']} fila {i['fila']}: {i['nombre']} ({i['estado']})" for i in sin_respaldo],
             "sueltos": [{**ver(a), "clasif": a["clasif"], "confianza": a["confianza"], "disc": a["disc"], "discs": sorted(a["discs"]), "sugerido": bool(sugeridos[id(a)]), "dice": "; ".join(t[1][:60] for t in a["titulos"][:3]), "como": como(a, hubo_lectura) or ""} for a in sueltos],

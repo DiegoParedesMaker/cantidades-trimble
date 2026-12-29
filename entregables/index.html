@@ -109,7 +109,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
   <div class="scroll"><table><thead id="sumhead"></thead><tbody id="sumbody"></tbody></table></div>
   <div id="notes"></div>
   <h2>4. Entregables por disciplina</h2>
-  <p><label>Ver <select id="filter"><option value="">todos</option><option value="falta">los que no tienen archivo</option><option value="duda">los que tienen sugerencias por aceptar</option><option value="si">los que tienen archivo</option></select></label></p>
+  <p><label>Ver <select id="filter"><option value="">todos</option><option value="falta">los que no tienen archivo</option><option value="duda">los que tienen sugerencias por aceptar</option><option value="na">los que no aplican</option><option value="si">los que tienen archivo</option></select></label></p>
   <p id="pending" hidden><button class="b main" id="apply">Aplicar mis cambios y recalcular</button> <span id="pendingtext"></span></p>
   <datalist id="files"></datalist>
   <div id="list"></div>
@@ -122,7 +122,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "13", READER = "11";      // READER cambia solo si cambia la lectura: así no se vuelve a abrir todo
+const VERSION = "14", READER = "11";      // READER cambia solo si cambia la lectura: así no se vuelve a abrir todo
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -130,7 +130,7 @@ const pct = v => v === null ? "N/A" : (v * 100).toLocaleString("es-CO", { minimu
 const isBook = f => /entregables.*m[ií]nimos.*\.xlsx$/i.test(f.name.normalize("NFC")) && !f.name.startsWith("~$");
 const isMaster = f => isBook(f) && /maestro/i.test(f.name);
 
-let ws, project, base, rootId, folders = [], files = [], setup, input, out, manual = {}, touched = new Set(), busy = false;
+let ws, project, base, rootId, folders = [], files = [], setup, input, out, manual = {}, na = {}, touched = new Set(), busy = false;
 
 // Una sola tarea a la vez; los botones quedan apagados mientras corre.
 const task = fn => async () => {
@@ -317,7 +317,7 @@ const cancelReading = () => { if (reader) { reader.stop = true; reader.workers.f
 async function afterReading() {
   if (!input) return say("Contenido leído. Falta el Excel maestro para calcular el avance.", true);
   if (touched.size) { $("pendingtext").textContent += " Al aplicarlos también se usa el contenido leído."; return say("Contenido leído. Aplica tus cambios para recalcular el avance."); }
-  if (proposal && !Object.keys(manual).length) { await detect(); drawSetup(); return create(true); }
+  if (proposal && !Object.keys(manual).length && !Object.keys(na).length) { await detect(); drawSetup(); return create(true); }
   await refill();
 }
 
@@ -470,7 +470,7 @@ async function useBook(f, bytes) {
 }
 
 async function fill(bytes, name, source) {
-  input = { bytes, name, source }; manual = {};
+  input = { bytes, name, source }; manual = {}; na = {};
   drawTarget();
   await refill();
 }
@@ -556,7 +556,7 @@ function drawCoord() {
 
 async function refill(alias) {
   await findCoord();
-  const ask = bytes => engine({ op: "diligenciar", excel: input.bytes, archivos: listing(), manual, alias, pesos: weights, coord: bytes });
+  const ask = bytes => engine({ op: "diligenciar", excel: input.bytes, archivos: listing(), manual, na, alias, pesos: weights, coord: bytes });
   const same = coord.file && coord.file.ruta === input.source?.ruta, bytes = coord.file && !same ? coord.bytes.get(coord.file.k) : undefined;
   coord.error = "";
   let r;
@@ -571,13 +571,15 @@ function drawResult() {
   $("scopeis").textContent = `Se evalúa: ${a.espacios.join(", ")}${a.urbanismo ? " y urbanismo" : ""}.${a.fuera.length || !a.urbanismo ? ` Por fuera: ${[...a.fuera, ...(a.urbanismo ? [] : ["urbanismo"])].join(", ")} (${r.conteo.fuera} archivos).` : ""}${a.descontadas.length ? ` Disciplinas descontadas: ${a.descontadas.map(h => h.nombre).join(", ")}.` : ""}`;
   $("big").textContent = `${pct(s.total)} de avance`;
   $("bigtext").textContent = `${r.items.filter(i => i.archivos.length).length} de ${r.items.length} entregables tienen archivo en Trimble. ` +
-    (Math.abs(s.total - r.respaldo) > 5e-4 ? `Solo con lo que está en línea el avance sería ${pct(r.respaldo)}: el resto son estados escritos a mano.` : "");
+    (Math.abs(s.total - r.respaldo) > 5e-4 ? `Solo con lo que está en línea el avance sería ${pct(r.respaldo)}: el resto son estados escritos a mano. ` : "") +
+    (r.posible - s.total > 5e-4 ? `Hay archivos probables sin confirmar: si aceptas todas las sugerencias, sería ${pct(r.posible)}.` : "");
   drawWeights(r.pesos); drawCoord();
   $("sumhead").replaceChildren(el("tr", {}, el("th", { textContent: "Disciplina" }), el("th", { className: "n", textContent: "Estado general" }), ...s.columnas.map(([a, b]) => el("th", { className: "n" }, a, el("br"), b))));
   $("sumbody").replaceChildren(...s.filas.map(f => el("tr", {}, cell(f.nombre), el("td", { className: "n" }, el("b", { textContent: pct(f.total) })), ...f.celdas.map(v => cell(pct(v), "n")))));
   const block = (title, list, open) => list.length ? [el("details", { open: !!open }, el("summary", { textContent: `${title} (${list.length})` }), el("ul", {}, ...list.map(t => el("li", { textContent: t }))))] : [];
   $("notes").replaceChildren(
     ...block("Disciplinas sin ningún archivo en Trimble", r.sin_archivos, true),
+    ...block("Entregables que no aplican: no suman ni restan. Se pueden volver a exigir en la lista de abajo", r.items.filter(i => i.na).map(i => `${i.hoja} fila ${i.fila}: ${i.nombre} · ${i.na}`), true),
     ...block("Correcciones hechas a las fórmulas del Excel", r.cambios),
     ...block("Estados escritos a mano sin archivo que los respalde", r.sin_respaldo),
     ...[[true, "Con una fila probable: acéptala abajo para que sume al avance"], [false, "Planos, modelos y documentos sin una fila en el Excel: están clasificados y no cambian el avance"]].flatMap(([c, title]) => block(title, r.sueltos.filter(f => f.sugerido === c).map(f => `${f.disc} · ${f.clasif} · confianza ${f.confianza.toLowerCase()} · ${f.ruta}${f.dice ? ` · Dice: ${f.dice}` : f.como ? ` · ${f.como}` : ""}`))),
@@ -603,17 +605,19 @@ function change(i, routes) {
   $("pending").hidden = false;
   $("pendingtext").textContent = `Entregables cambiados: ${touched.size}.`;
 }
+function waive(i, no) { i.na = no ? "Lo marcó la persona" : ""; na[i.clave] = no; touched.add(i.clave); $("pending").hidden = false; $("pendingtext").textContent = `Entregables cambiados: ${touched.size}.`; }
 const why = a => a.dice ? [el("br"), el("small", { textContent: a.dice })] : [];
 function itemRow(i) {
   const box = el("div", { className: "item" });
   const draw = () => {
     const routes = i.archivos.map(a => a.ruta), field = el("input", { type: "text", placeholder: "Escribe parte del nombre del archivo", ariaLabel: `Archivo para ${i.nombre}` });
     field.setAttribute("list", "files");
-    box.replaceChildren(el("p", {}, el("span", { className: "st " + i.estado.split(" ").pop(), textContent: i.estado }), " · ", el("b", { textContent: i.nombre }), ` · ${i.espacio} · fila ${i.fila}${i.nivel ? ` · ${KINDS[i.nivel].toLowerCase()}, pesa ${pct(i.peso)} de su bloque` : ""} `, ...(i.complemento ? [el("span", { className: "tag", textContent: "Complemento propuesto" })] : [])),
+    box.replaceChildren(el("p", {}, el("span", { className: "st " + (i.na ? "Abierto" : i.estado.split(" ").pop()), textContent: i.na ? "No aplica" : i.estado }), " · ", el("b", { textContent: i.nombre }), ` · ${i.espacio} · fila ${i.fila}${i.nivel ? ` · ${KINDS[i.nivel].toLowerCase()}, pesa ${pct(i.peso)} de su bloque` : ""} `, ...(i.complemento ? [el("span", { className: "tag", textContent: "Complemento propuesto" })] : [])),
       ...i.archivos.slice(0, 12).map(a => el("p", {}, `✓ ${a.ruta} `, el("button", { className: "link", textContent: "Quitar", ariaLabel: `Quitar ${a.nombre}`, onclick: () => { change(i, routes.filter(x => x !== a.ruta)); draw(); } }), ...why(a))),
       ...(i.archivos.length > 12 ? [el("p", { textContent: `… y ${i.archivos.length - 12} más, en la hoja ARCHIVOS TRIMBLE` })] : []),
       ...(i.nota ? [el("p", {}, el("small", { textContent: i.nota }))] : []),
       ...i.dudas.map(d => el("p", {}, `¿${d.ruta}? `, el("button", { className: "link", textContent: "Aceptar", ariaLabel: `Aceptar ${d.nombre}`, onclick: () => { change(i, [...routes, d.ruta]); draw(); } }), ...why(d))),
+      ...(out.res.heredada ? [] : [el("p", {}, el("button", { className: "link", textContent: i.na ? "Volver a exigir" : "No aplica a este proyecto", ariaLabel: `${i.na ? "Volver a exigir" : "No aplica"}: ${i.nombre}`, onclick: () => { waive(i, !i.na); draw(); } }))]),
       el("div", { className: "assign" }, field, el("button", { className: "link", textContent: "Asignar", onclick: () => {
         const v = field.value.trim();
         if (!files.some(f => f.ruta === v)) return say("Escoge un archivo de la lista: ese nombre no está en el proyecto.", true);
@@ -624,7 +628,7 @@ function itemRow(i) {
   return box;
 }
 function drawList() {
-  const mode = $("filter").value, show = i => !mode || (mode === "si" ? i.archivos.length : mode === "duda" ? i.dudas.length : !i.archivos.length);
+  const mode = $("filter").value, show = i => !mode || (mode === "si" ? i.archivos.length : mode === "duda" ? i.dudas.length : mode === "na" ? i.na : !i.archivos.length && !i.na);
   $("list").replaceChildren(...Object.entries(Object.groupBy(out.res.items, i => i.hoja)).map(([h, all]) => {
     const list = all.filter(show), box = el("details", { hidden: !list.length }, el("summary", { textContent: `${h}: ${all.filter(i => i.archivos.length).length} de ${all.length} con archivo${mode ? `, ${list.length} en esta vista` : ""}` }));
     box.addEventListener("toggle", () => { if (box.open && box.children.length === 1) box.append(...list.map(itemRow)); });      // se dibuja al abrir
@@ -650,12 +654,12 @@ const PRIVATE = /^(Documento legal|Licencia|Servicios p|Pago|Contrato|Cotizaci|A
 function diagnose() {
   const sizes = new Map(files.map(f => [f.ruta, f.size])), r = out?.res, by = new Map((r?.lecturas || []).map(l => [l.ruta, l]));
   const data = { aplicativo: "Entregables mínimos", version: VERSION, fecha: new Date().toISOString(), navegador: navigator.userAgent, estado: $("status").textContent, lectura: reader ? "en curso" : "terminada o detenida", excel: input?.name, propuesta: proposal,
-    resumen: r?.resumen, respaldo: r?.respaldo, coordinador: r?.coordinador && { archivo: coord.file?.ruta, otros: coord.list.map(f => f.ruta), ...r.coordinador }, coordinador_error: coord.error || undefined, conteo: r?.conteo, alcance: r?.alcance, pesos: r?.pesos, disciplinas: setup?.hojas, clasificaciones: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.clasif)).map(([t, l]) => [t, l.length])), tipos: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.tipo)).map(([t, l]) => [t, l.length])), espacios: setup?.espacios, rasgos: setup?.rasgos, correcciones: r?.cambios,
-    entregables: r?.items.map(i => ({ fila: `${i.hoja} ${i.fila}`, nombre: i.nombre, espacio: i.espacio, estado: i.estado, peso: i.peso, nivel: i.nivel, archivos: i.archivos.length, sugeridos: i.dudas.length, manual: i.manual })),
+    resumen: r?.resumen, respaldo: r?.respaldo, posible: r?.posible, coordinador: r?.coordinador && { archivo: coord.file?.ruta, otros: coord.list.map(f => f.ruta), ...r.coordinador }, coordinador_error: coord.error || undefined, conteo: r?.conteo, alcance: r?.alcance, pesos: r?.pesos, disciplinas: setup?.hojas, clasificaciones: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.clasif)).map(([t, l]) => [t, l.length])), tipos: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.tipo)).map(([t, l]) => [t, l.length])), espacios: setup?.espacios, rasgos: setup?.rasgos, correcciones: r?.cambios,
+    entregables: r?.items.map(i => ({ fila: `${i.hoja} ${i.fila}`, nombre: i.nombre, espacio: i.espacio, estado: i.estado, peso: i.peso, nivel: i.nivel, archivos: i.archivos.length, sugeridos: i.dudas.length, manual: i.manual, na: i.na || undefined, sugiere: i.dudas.slice(0, 6).map(d => d.ruta) })),
     archivos: files.map(f => {
       const l = by.get(f.ruta), c = reads.get(f.ruta), hide = l && PRIVATE.test(l.tipo) || !l && c;
       return { ruta: f.ruta, bytes: sizes.get(f.ruta), clasificacion: l?.clasif || "Gestión del proyecto", confianza: l?.confianza || "Alta", base: l?.base, disciplina: l?.disc || "General", tipo: l?.tipo, tipo_por: l?.tipo_por, como: l?.como, disciplinas: l?.discs, espacios: l?.espacios, motivo: l?.motivo, cubre: l?.cubre.map(x => x[0] + ": " + x[1] + (x[2] && !hide ? " | " + x[2] : "")), sugiere: l?.sugiere.map(x => x[0] + ": " + x[1] + (x[2] && !hide ? " | " + x[2] : "")),
-        lectura: c && { error: c.error, clase: c.clase, paginas: c.paginas, sin_texto: c.vacias, por_imagen: c.vistas, falla_imagen: c.fallo || undefined, textos: c.total, objetos: c.objetos, elementos: c.tipos, presentaciones: c.hojas, capas_usadas: c.uso && Object.fromEntries(Object.entries(c.uso).slice(0, 25)), externas: c.externas, ms: c.ms }, propuesta: l?.propuesta || undefined, ficha: hide ? undefined : l?.ficha, titulos: hide ? undefined : l?.titulos.map(t => t[0]), muestra: hide || l?.cubre.length ? undefined : c?.textos?.slice(0, 40).map(t => t[0]) };
+        lectura: c && { error: c.error, clase: c.clase, paginas: c.paginas, sin_texto: c.vacias, por_imagen: c.vistas, falla_imagen: c.fallo || undefined, textos: c.total, objetos: c.objetos, elementos: c.tipos, presentaciones: c.hojas, capas_usadas: c.uso && Object.fromEntries(Object.entries(c.uso).slice(0, 25)), externas: c.externas, ms: c.ms }, propuesta: l?.propuesta || undefined, ficha: hide ? undefined : l?.ficha, titulos: hide ? undefined : l?.titulos.map(t => t[0]), muestra: hide ? undefined : c?.textos?.slice(0, 40).map(t => t[0]) };
     }), registro: log };
   download(new Blob([JSON.stringify(data)], { type: "application/json" }), `Diagnostico_Entregables_${($("code").value || "proyecto").replace(/[^\w-]/g, "")}.json`);
 }

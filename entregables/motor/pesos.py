@@ -28,8 +28,8 @@ def repartir(wb, items, app, pesos, norma, complementos):
         if puesto.get(k) and abs(i["peso"] - puesto[k]) > 1e-4: b *= i["peso"] / puesto[k]
         base[k] = b
         c, i["complemento"] = i.get("coord"), norma(i["nombre"]) in complementos
-        i["ref"] = 0 if i["complemento"] and not pesos["complementos"] and not c else c["peso"] if c and c["peso"] and k not in app.get("mano", {}) else b
-        if puesto.get(k) and abs(i["peso"] - puesto[k]) > 1e-4: app.setdefault("mano", {})[k] = True; i["ref"] = b
+        i["ref"] = 0 if i.get("na") or i["complemento"] and not pesos["complementos"] and not c else c["peso"] if c and c["peso"] and k not in app.get("mano", {}) else b
+        if puesto.get(k) and abs(i["peso"] - puesto[k]) > 1e-4: app.setdefault("mano", {})[k] = True; i["ref"] = 0 if i.get("na") else b
     grupos, bloques = defaultdict(list), defaultdict(list)
     for i in items:
         bloques[(i["hoja"], i["total"] or i["grupo"])].append(i)
