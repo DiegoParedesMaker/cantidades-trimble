@@ -42,7 +42,7 @@ let cad;
 async function leerDwg(bytes) {
   if (!/^AC10\d\d/.test(String.fromCharCode(...bytes.subarray(0, 6)))) throw new Error("el archivo está dañado o no es un DWG");
   const { LibreDwg, Dwg_File_Type } = await import(LIBREDWG + "dist/libredwg-web.js");
-  const lib = await (cad ??= LibreDwg.create(LIBREDWG + "wasm/"));
+  const lib = await (cad ??= LibreDwg.create(LIBREDWG + "wasm"));
   const dwg = lib.dwg_read_data(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), Dwg_File_Type.DWG);
   if (!dwg) throw new Error("el archivo está dañado o es de una versión de AutoCAD sin soporte");
   try { return JSON.stringify(aplanar(lib.convert(dwg))); } finally { lib.dwg_free(dwg); }
