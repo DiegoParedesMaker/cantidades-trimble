@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Cantidades de redes</title>
+<title>QTO MEP</title>
 <style>
 body{font:14px/1.4 "Open Sans",system-ui,sans-serif;color:#252a2e;background:#fff;margin:0;padding:12px;max-width:1100px}
 h1{font-size:18px;margin:0 0 8px}h2{font-size:15px;margin:18px 0 6px}
@@ -49,7 +49,7 @@ h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix 
 </style>
 </head>
 <body>
-<h1>Cantidades de redes</h1>
+<h1>QTO MEP</h1>
 <p id="status" role="status">Conectando…</p>
 <fieldset><legend>Modelos de redes por cuantificar</legend><div id="models"></div></fieldset>
 <div class="options">
@@ -118,18 +118,18 @@ h3{font-size:14px;margin:10px 0 4px}.name.cell{justify-content:flex-end}.matrix 
 <div id="bar" role="region" aria-label="Elementos marcados" hidden><div id="picked" hidden><span id="pickname"></span><button class="b" id="pickone">Aislar este elemento</button><button class="b" id="picktype">Aislar su tipo</button><button class="b" id="picknet">Aislar su red conectada</button></div><span id="bartext"></span><button class="b main" id="alone">Aislar</button><button class="b main" id="back">Volver a la vista anterior</button><button class="b" id="unmark">Quitar marca</button></div>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="../acceso.js?v=1"></script>
+<script src="../acceso.js?v=2"></script>
 <!-- Lectura de propiedades y del IFC, compartida con los paneles de estructura y arquitectura -->
 <script src="../calculo.js?v=20"></script>
 <script src="../geometria.js?v=20"></script>
 <script src="../arquitectura/lector.js?v=9"></script>
-<script src="redes.js?v=5"></script>
-<script src="conexiones.js?v=5"></script>
-<script src="lector-redes.js?v=5"></script>
+<script src="redes.js?v=6"></script>
+<script src="conexiones.js?v=6"></script>
+<script src="lector-redes.js?v=6"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "5";
+const VERSION = "6";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };

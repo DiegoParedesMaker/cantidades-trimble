@@ -73,9 +73,9 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
   <div class="scroll"><table><thead><tr><th>Diámetro<th class="n">Peso (kg)</tr></thead><tbody id="kilos"></tbody></table></div>
   <div id="rates">
     <h2>Tenores</h2>
-    <p>Kilos de acero del despiece por m³ de concreto, con los mismos tipos de Cantidades de estructura. Solo valen si marcaste todos los planos con el despiece de ese tipo.</p>
+    <p>Kilos de acero del despiece por m³ de concreto, con los mismos tipos de QTO EST. Solo valen si marcaste todos los planos con el despiece de ese tipo.</p>
     <div class="scroll"><table><thead><tr><th>Elemento<th class="n">Acero (kg)<th class="n">Concreto (m³)<th class="n">Tenor (kg/m³)<th>De dónde sale el concreto</tr></thead><tbody id="ratelist"></tbody></table></div>
-    <p><button class="b" id="send">Usar estos tenores en Cantidades de estructura</button></p>
+    <p><button class="b" id="send">Usar estos tenores en QTO EST</button></p>
   </div>
   <h2>Lectura por plano</h2>
   <div class="scroll"><table><thead><tr><th>Plano<th>Reconocido como<th class="n">Rótulos leídos<th class="n">Textos sin leer<th class="n">Veces</tr></thead><tbody id="reading"></tbody></table></div>
@@ -85,9 +85,9 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="../acceso.js?v=1"></script>
+<script src="../acceso.js?v=2"></script>
 <script>
-const VERSION = "13";
+const VERSION = "14";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { note("mensaje", text); $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -343,7 +343,7 @@ function show(r) {
 }
 
 const ratesOf = t => (t?.filas || []).filter(f => f.kg && f.m3).map(f => [f.tipo, Math.round(f.kg / f.m3 * 10) / 10, f.nombre]);
-// Cantidades de estructura se publica en este mismo sitio y guarda aquí los tenores de cada proyecto.
+// QTO EST se publica en este mismo sitio y guarda aquí los tenores de cada proyecto.
 function sendRates() {
   const key = `cantidades.tenores.${project.id}`, t = out.res.tenores;
   let saved;
@@ -352,8 +352,8 @@ function sendRates() {
   saved.rates ||= {};
   for (const [k, v, name] of list) { if (saved.rates[k] !== undefined && saved.rates[k] !== v) before.push(`${name} ${fmt(saved.rates[k], 1)}`); saved.rates[k] = v; }
   if (t.soft && t.area) { const v = Math.round(t.soft / t.area * 10) / 10; if (saved.soft !== undefined && saved.soft !== v) before.push(`No estructurales ${fmt(saved.soft, 1)}`); saved.soft = v; }
-  try { localStorage.setItem(key, JSON.stringify(saved)); } catch { throw new Error("El navegador no dejó guardar los tenores. Escríbelos a mano en Cantidades de estructura."); }
-  say(`Los tenores quedaron en Cantidades de estructura para este proyecto: abre o recarga ese aplicativo.${before.length ? ` Reemplazaron estos valores: ${before.join(", ")}.` : ""}${byArea && ratesOf(t).some(([k]) => k === "muro") ? " El de muros no se pasó porque allá está en kg/m²." : ""}`);
+  try { localStorage.setItem(key, JSON.stringify(saved)); } catch { throw new Error("El navegador no dejó guardar los tenores. Escríbelos a mano en QTO EST."); }
+  say(`Los tenores quedaron en QTO EST para este proyecto: abre o recarga ese aplicativo.${before.length ? ` Reemplazaron estos valores: ${before.join(", ")}.` : ""}${byArea && ratesOf(t).some(([k]) => k === "muro") ? " El de muros no se pasó porque allá está en kg/m²." : ""}`);
 }
 
 const save = (bytes, type, ext, name = "Despiece") => {

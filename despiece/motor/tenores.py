@@ -1,4 +1,4 @@
-"""Tenores: kg de acero del despiece por m3 de concreto, con los mismos tipos del aplicativo Cantidades de estructura."""
+"""Tenores: kg de acero del despiece por m3 de concreto, con los mismos tipos del aplicativo QTO EST."""
 import math
 import re
 import unicodedata

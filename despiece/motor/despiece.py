@@ -634,7 +634,7 @@ def excel(salida, titulo, vs, losas, al, cont, estado, mod=None, mamp=None, ten=
 def hoja_tenores(wb, ten):
     w, f0 = hoja(wb, 'Tenores', ['Elemento', 'Acero del despiece (kg)', 'Concreto (m3)', 'Tenor (kg/m3)', 'De dónde sale el concreto', 'Concreto estimado con el plano (m3)'],
                  [[f['nombre'], f['kg'], f['m3'], None, f['fuente'], f['estimado']] for f in ten['filas']], [40, 18, 14, 14, 52, 20],
-                 'Dato base para presupuesto, con los tipos de Cantidades de estructura. Solo vale para un tipo si se marcaron todos los planos con su despiece. No incluye desperdicio; el concreto es el modelado, sin descontar cruces entre elementos.')
+                 'Dato base para presupuesto, con los tipos de QTO EST. Solo vale para un tipo si se marcaron todos los planos con su despiece. No incluye desperdicio; el concreto es el modelado, sin descontar cruces entre elementos.')
     ult = f0 + len(ten['filas']) - 1
     for r in range(f0, ult + 1):
         w.cell(r, 4, f'=IF(AND(N(B{r})>0,N(C{r})>0),B{r}/C{r},"falta")')

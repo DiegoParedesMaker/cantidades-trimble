@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Cantidades de arquitectura</title>
+<title>QTO ARQ</title>
 <style>
 body{font:14px/1.4 "Open Sans",system-ui,sans-serif;color:#252a2e;background:#fff;margin:0;padding:12px;max-width:1100px}
 h1{font-size:18px;margin:0 0 8px}h2{font-size:15px;margin:18px 0 6px}
@@ -44,7 +44,7 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
 </style>
 </head>
 <body>
-<h1>Cantidades de arquitectura</h1>
+<h1>QTO ARQ</h1>
 <p id="status" role="status">Conectando…</p>
 <fieldset><legend>Modelos cargados</legend><div id="models"></div></fieldset>
 <div class="options">
@@ -134,20 +134,20 @@ details{margin:18px 0 6px}summary{font-size:15px;font-weight:700;cursor:pointer}
 <div id="bar" role="region" aria-label="Elementos marcados" hidden><div id="picked" hidden><span id="pickname"></span><button class="b" id="pickone">Aislar este elemento</button><button class="b" id="picktype">Aislar su tipo</button></div><span id="bartext"></span><button class="b main" id="alone">Aislar</button><button class="b main" id="back">Volver a la vista anterior</button><button class="b" id="unmark">Quitar marca</button></div>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="../acceso.js?v=1"></script>
+<script src="../acceso.js?v=2"></script>
 <!-- Lectura de propiedades y geometría compartida con el panel de estructura -->
 <script src="../calculo.js?v=19"></script>
 <script src="../geometria.js?v=19"></script>
-<script src="arq.js?v=10"></script>
-<script src="lector.js?v=10"></script>
-<script src="espacios.js?v=10"></script>
-<script src="partidas.js?v=10"></script>
-<script src="presupuesto.js?v=10"></script>
-<script src="corregir.js?v=10"></script>
+<script src="arq.js?v=11"></script>
+<script src="lector.js?v=11"></script>
+<script src="espacios.js?v=11"></script>
+<script src="partidas.js?v=11"></script>
+<script src="presupuesto.js?v=11"></script>
+<script src="corregir.js?v=11"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "10";
+const VERSION = "11";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };

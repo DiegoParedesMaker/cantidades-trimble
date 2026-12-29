@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Cantidades de estructura</title>
+<title>QTO EST</title>
 <style>
 body{font:14px/1.4 "Open Sans",system-ui,sans-serif;color:#252a2e;background:#fff;margin:0;padding:12px;max-width:1100px}
 h1{font-size:18px;margin:0 0 8px}h2{font-size:15px;margin:18px 0 6px}
@@ -38,7 +38,7 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 </style>
 </head>
 <body>
-<h1>Cantidades de estructura</h1>
+<h1>QTO EST</h1>
 <p id="status" role="status">Conectando…</p>
 <fieldset><legend>Modelos cargados</legend><div id="models"></div></fieldset>
 <p><label>Qué calcular <select id="scope"><option value="visible">Solo lo visible en la vista actual</option><option value="all">Los modelos elegidos completos</option></select></label></p>
@@ -133,19 +133,19 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="acceso.js?v=1"></script>
-<script src="calculo.js?v=21"></script>
-<script src="geometria.js?v=21"></script>
-<script src="excavacion.js?v=21"></script>
-<script src="acero.js?v=21"></script>
-<script src="nudos.js?v=21"></script>
-<script src="norma.js?v=21"></script>
-<script src="presupuesto.js?v=21"></script>
-<script src="partidas.js?v=21"></script>
+<script src="acceso.js?v=2"></script>
+<script src="calculo.js?v=22"></script>
+<script src="geometria.js?v=22"></script>
+<script src="excavacion.js?v=22"></script>
+<script src="acero.js?v=22"></script>
+<script src="nudos.js?v=22"></script>
+<script src="norma.js?v=22"></script>
+<script src="presupuesto.js?v=22"></script>
+<script src="partidas.js?v=22"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "21";
+const VERSION = "22";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
