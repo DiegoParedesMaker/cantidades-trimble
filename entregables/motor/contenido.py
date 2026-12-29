@@ -1,10 +1,41 @@
 """Qué demuestra el contenido de un archivo: títulos de plano, rastros en sus textos u objetos de un modelo IFC."""
 import re
 from collections import Counter, defaultdict
-from catalogo import CLASES, DE_PISO, PIEZAS, PISO_SOLO, PISOS, RASTROS, SUELTO, TIPO_CARPETA, TIPO_EXT, TIPOS, TITULO, VACIO
+from catalogo import AJENAS, CLASES, COMPONENTES, CUADROS, DE_PISO, DIBUJADO, PIEZAS, PISO_SOLO, PISOS, RASTROS, SUELTO, TIPO_CARPETA, TIPO_EXT, TIPOS, TITULO, VACIO
 
 SIGUE = r"(?:\b(?:DE|DEL|Y|EN|PARA|LA|LAS|EL|LOS|CON|A)|^(?:PLANTAS?|PLANO|DETALLES?|DESPIECES?|CUADRO)(?: (?:REFUERZO|GENERAL|TIPICA))?)$"
 MIN_TEXTOS = 5                                                     # con menos, el archivo casi no trae letras: es un escaneo o un dibujo sin textos
+
+
+ROTULO = r"^(?:PLANTA|FACHADA|SECCION|CORTE|ALZADO|CUADRO DE|ISOMETRICO|DIAGRAMA)S? \w"
+
+
+def cuadros(textos, norma):
+    """Cuadros reconocidos por sus renglones aunque su título sea una sola palabra: 'PUERTAS' y debajo 'PUERTA BATIENTE (Cantidad 2)'."""
+    filas, salida = [(norma(t[0]), t[0], t[2]) for t in textos], []
+    for titulo, cabeza, renglon, minimo in CUADROS:
+        c = next((f for f in filas if re.search(cabeza, f[0])), None)
+        v = list(dict.fromkeys(f[1] for f in filas if re.search(renglon, f[0])))
+        if c and len(v) >= minimo: salida.append((titulo, f"{c[1]}: {'; '.join(v[:3])}", c[2], True))
+    return salida
+
+
+def componentes(a, norma):
+    """[(parte del proyecto, evidencias)]: qué trae por dentro, para saber cuántos entregables puede respaldar un solo archivo."""
+    hay = defaultdict(list)
+    for n, t, p, fuerte in a["titulos"]:
+        if not fuerte: continue
+        for c, pat in COMPONENTES:
+            if re.search(pat, n): hay[c].append(t[:90]); break
+    for _, que, pat, minimo in DIBUJADO:
+        n = dibujado(a, pat, norma)
+        if n >= minimo: hay[f"{que.capitalize()} dibujadas"].append(f"{n} objetos en capas o bloques de {que}")
+    return [(c, list(dict.fromkeys(v))[:12]) for c, v in hay.items()]
+
+
+def dibujado(a, pat, norma):
+    l = a["lectura"] or {}
+    return max((sum(v for k, v in l.get(d, {}).items() if re.search(pat, norma(re.sub(r"[-_]", " ", k)))) for d in ("uso", "insertos")), default=0)
 
 
 def titulos(textos, norma, documento, pdf):
@@ -18,11 +49,16 @@ def titulos(textos, norma, documento, pdf):
         if len(n) <= (110 if documento else 75) and (re.search(TITULO + "|" + SUELTO, n) or documento and p == 1 and k < 12 and re.match(r"[^a-z]", t) and "@" not in t): hallados.append((n, t, h, p))
     tope = defaultdict(float)
     for n, _, h, p in hallados: tope[p] = max(tope[p], h)
+    alturas = defaultdict(list)
+    if not pdf and not documento:                                  # en un DWG con todo el proyecto conviven escalas: el título se compara con el texto corriente de su bloque
+        for _, _, h, p in filas: alturas[p].append(h)
+    corriente = {p: sorted(v)[len(v) // 2] for p, v in alturas.items()}
+    rotulos = {(p, round(h, 2)) for n, _, h, p in hallados if re.search(ROTULO, n)}
     pisos = {n for n, *_ in hallados if re.search(PISO_SOLO, n)}
     salida = {}
     for n, t, h, p in hallados:
-        grande = h >= 0.4 * tope[p] or bool(re.search(r"\bESC(?:ALA)?\b", n))
-        if re.search(PISO_SOLO, n) and (len(pisos) > 3 or h < 0.9 * tope[p]): continue      # cotas de nivel de un corte o una fachada
+        grande = h >= 0.4 * tope[p] or bool(re.search(r"\bESC(?:ALA)?\b", n)) or p in corriente and h > 1.5 * corriente[p] and bool(re.search(ROTULO, n))
+        if re.search(PISO_SOLO, n) and (len(pisos) > 3 or h < 0.9 * tope[p]) and (p, round(h, 2)) not in rotulos: continue      # cotas de nivel de un corte o una fachada
         if re.search(VACIO, n) and not (re.search(SUELTO, n) and pdf and h >= 0.9 * tope[p]): continue
         fuerte = grande and (not documento or p == 1)
         if n not in salida or fuerte and not salida[n][3]: salida[n] = (n, t, p, fuerte)
@@ -36,7 +72,7 @@ def preparar(leidos, norma):
     grupos = defaultdict(list)
     for a in leidos:
         l = a["lectura"] or {}
-        a |= {"titulos": [], "textos": [], "lee": "no", "memo": {}, "falla": l.get("error", "")}
+        a |= {"titulos": [], "textos": [], "lee": "no", "memo": {}, "norma": norma, "falla": l.get("error", "")}
         if "clase" not in l: continue
         if l["clase"] == "ifc":
             a["lee"], a["tipos"], a["textos"] = "si", l.get("tipos", {}), [norma(t[0]) for t in l["textos"]]
@@ -47,12 +83,16 @@ def preparar(leidos, norma):
         a["lee"] = "si" if len(a["textos"]) >= MIN_TEXTOS else "poco"
         hojas = [[h, 0, 1, 1] for h in l.get("hojas", []) if re.search(TITULO, norma(h))]
         a["titulos"] = titulos(l["textos"], norma, doc, l["clase"] == "pdf") + [(norma(h[0]), h[0], 1, True) for h in hojas if not re.search(VACIO, norma(h[0]))]
+        if l["clase"] == "dwg": a["titulos"] += [c for c in cuadros(l["textos"], norma) if not any(t[0].startswith(c[0]) and t[3] for t in a["titulos"])]
         grupos[a["ruta"]].append(a)
     # Lo que se repite en casi todos los planos de una carpeta es el rótulo o el cuadro de hojas, no el contenido de cada uno.
     for g in grupos.values():
         if len(g) < 5: continue
         veces = Counter(n for a in g for n in {t[0] for t in a["titulos"]})
         for a in g: a["titulos"] = [t for t in a["titulos"] if veces[t[0]] < max(4, 0.4 * len(g))]
+    for a in leidos:
+        a["componentes"] = componentes(a, norma)
+        a["ajenas"] = {h for h, pat in AJENAS.items() if a["discs"] == {"ARQ"} and "plano" in a["clase"] and any(t[3] and re.search(pat, t[0]) for t in a["titulos"])}
 
 
 def prueba(i, a, pat, nombre):
@@ -66,7 +106,8 @@ def prueba(i, a, pat, nombre):
         if sirve:
             t = max(sirve, key=lambda t: t[3])
             pag = f", página {t[2]}" if a["ext"] == "pdf" and t[2] > 1 else ""
-            res = (2 if t[3] else 1, f"Título: «{t[1][:90]}»{pag}")
+            res = (2 if t[3] else 1, f"Título: «{t[1][:90]}»{pag}" + (f" y {len(sirve) - 1} más" if len(sirve) > 1 else ""))
+            if "PARQUEADEROS" in nombre and "PARQUEAD" not in t[0] and not any(re.search(r"PARQUEAD|\bCELDAS?\b|MOTOS|VEHICUL", x) for x in a["textos"]): res = (1, res[1] + ", pero no menciona parqueaderos")
     if res[0] < 2:
         for hojas, ent, rastro, minimo in RASTROS:
             if i["hoja"] in hojas and re.search(ent, nombre):
@@ -74,6 +115,9 @@ def prueba(i, a, pat, nombre):
                 if len({re.search(rastro, t)[0] if not rastro.startswith("^") else t for t in v}) >= minimo:
                     res = (1 if ent != "." else 0.7, f"Textos: {', '.join(v[:4])[:120]}")
                     break
+        for ent, que, capa, minimo in DIBUJADO:
+            if res[0] < 1 and re.search(ent, nombre) and i["hoja"] == "ARQ" and (n := dibujado(a, capa, a["norma"])) >= minimo:
+                res = (1, f"Tiene {que} dibujadas ({n} objetos), sin confirmar su nomenclatura")
     if not res[0] and pat and pat[0] != "#" and not pat.startswith(PISOS):
         t = next((t for t in a["textos"] if re.search(pat, t)), None)
         if t: res = (0.5, f"Lo menciona: «{t[:90]}»")

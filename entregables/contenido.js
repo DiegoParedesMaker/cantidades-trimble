@@ -67,19 +67,21 @@ async function dwg(bytes) {
     if (!d) throw new Error("está dañado o es de una versión de AutoCAD sin soporte");
     try { db = lib.convert(d); } finally { lib.dwg_free(d); }
   } catch (e) { cad = undefined; throw e; }
-  const b = new Bolsa(), sin = t => t.replace(/\\P/g, " ").replace(/\\[ACcFfHLlOoQTWpK][^;\\{}]*;/g, "").replace(/\\[LlOoKk]/g, "").replace(/%%[uUoOcCdDpP]/g, "").replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/[{}]/g, "");
+  const b = new Bolsa(), sin = t => t.replace(/\\P/g, " ").replace(/\\S([^;\\{}]*);/g, (_, x) => x.replace("^", "")).replace(/\\[ACcFfHLlOoQTWpK][^;\\{}]*;/g, "").replace(/\\[LlOoKk]/g, "").replace(/%%[uUoOcCdDpP]/g, "").replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/[{}]/g, "");
   let objetos = 0, pagina = 1;
+  const uso = {}, insertos = {}, suma = (o, k) => { if (k) o[k] = (o[k] || 0) + 1; }, mas = o => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 150));
   const tomar = e => {
-    objetos++;
-    const t = typeof e.text === "string" ? e.text : e.text?.text;
-    if (/TEXT|ATTRIB/.test(e.type) && t) b.pon(sin(t), e.textHeight || e.height || e.text?.textHeight || 0, pagina);
+    objetos++; suma(uso, e.layer);
+    if (e.type === "INSERT" && !/^(\*|A\$|_)/.test(e.name || "_")) suma(insertos, e.name.replace(/-\d{5,}.*$/, "").slice(0, 80));      // lo dibujado: capas usadas y bloques puestos
+    const t = typeof e.text === "string" ? e.text : e.text?.text ?? e.textContent?.text ?? (typeof e.textContent === "string" ? e.textContent : "");
+    if (/TEXT|ATTRIB|LEADER|TABLE/.test(e.type) && t) b.pon(sin(t), e.textHeight || e.height || e.text?.textHeight || 0, pagina);
     for (const a of e.attribs || []) tomar(a);
   };
   const bloques = db.tables?.BLOCK_RECORD?.entries || [];           // cada bloque cuenta como una página: sus alturas solo se comparan entre sí
   bloques.forEach((r, i) => { pagina = i + 1; (r.entities || []).forEach(tomar); });
   if (!b.total) { pagina = 1; db.entities.forEach(tomar); }
   const capas = (db.tables?.LAYER?.entries || []).map(l => l.name).filter(Boolean).slice(0, 300), hojas = Object.values(db.objects?.LAYOUT || {}).map(l => l.layoutName).filter(t => t && !/^(model|layout\d+|presentaci[oó]n\d+)$/i.test(t));
-  return { clase: "dwg", paginas: Math.max(1, hojas.length), objetos, capas, hojas, textos: b.lista(), total: b.total };
+  return { clase: "dwg", paginas: Math.max(1, hojas.length), objetos, capas, hojas, uso: mas(uso), insertos: mas(insertos), externas: bloques.filter(r => r.xrefPath).map(r => r.name).slice(0, 20), textos: b.lista(), total: b.total };
 }
 
 const unicode = s => s.replace(/\\X2\\([0-9A-F]+)\\X0\\/g, (_, h) => h.match(/.{4}/g).map(x => String.fromCharCode(parseInt(x, 16))).join("")).replace(/\\X\\([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
