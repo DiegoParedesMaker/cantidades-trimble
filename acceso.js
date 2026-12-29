@@ -1,5 +1,5 @@
 "use strict";
-// Control de acceso de todos los aplicativos (también los de choques-trimble, que usan esta misma dirección).
+// Control de acceso de QTO EST, ARQ y MEP, y de los dos CRD de choques-trimble. Despiece y entregables quedan libres (decisión de Diego).
 // Es una barrera de uso, no seguridad: el código es público y alguien técnico puede saltarla.
 // acceso.json: «activo» enciende el bloqueo; «usuarios» son las huellas SHA-256 de los correos en minúsculas,
 // para no publicarlos: printf %s correo@empresa.com | sha256sum
