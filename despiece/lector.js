@@ -18,7 +18,7 @@ async function preparar() {
   const py = await loadPyodide();
   await py.loadPackage(PAQUETES.map(p => WHL + p));
   py.FS.mkdirTree("/motor");
-  for (const f of ["lector", "vigas", "columnas", "cimentacion", "pilotes", "dwg", "dwgcol", "muros", "pantallas", "losas_base", "cajas", "dli", "ifc", "modelo", "bordes", "mamposteria", "tenores", "despiece"]) {
+  for (const f of ["rapido", "lector", "vigas", "columnas", "cimentacion", "pilotes", "dwg", "dwgcol", "muros", "pantallas", "losas_base", "cajas", "dli", "ifc", "modelo", "bordes", "escaleras", "mamposteria", "tenores", "despiece"]) {
     const r = await fetch(new URL(`motor/${f}.py${self.location.search}`, self.location));
     if (!r.ok) throw new Error(`no se pudo cargar ${f}.py`);
     py.FS.writeFile(`/motor/${f}.py`, await r.text());
@@ -33,6 +33,8 @@ for m in ("PIL", "PIL.Image", "PIL.ImageDraw", "pypdfium2", "cryptography", "cry
 sys.path.insert(0, "/motor")
 import despiece
 `);
+  py.globals.set("avisar", aviso => postMessage({ aviso }));
+  py.runPython("despiece.AVISAR[0] = avisar");
   return py;
 }
 
@@ -49,7 +51,11 @@ async function leerDwg(bytes) {
 // Un plano queda en el disco del lector; si un DWG no abre, va su error y los demás siguen.
 async function guardar(py, p, i) {
   const plano = { nombre: p.nombre, veces: p.veces };
-  if (!/\.dwg$/i.test(p.nombre)) { plano.ruta = `/tmp/${i}.pdf`; py.FS.writeFile(plano.ruta, p.bytes); return plano; }
+  if (!/\.dwg$/i.test(p.nombre)) {
+    plano.ruta = `/tmp/${i}.pdf`; py.FS.writeFile(plano.ruta, p.bytes);
+    if (p.hojas) py.FS.writeFile(plano.ruta + ".pkl", p.hojas);     // ya lo leyó otro proceso
+    return plano;
+  }
   plano.ruta = `/tmp/${i}.json`;
   postMessage({ aviso: `Abriendo ${p.nombre}…` });
   try { py.FS.writeFile(plano.ruta, await leerDwg(p.bytes)); }
@@ -57,9 +63,14 @@ async function guardar(py, p, i) {
   return plano;
 }
 
-onmessage = async ({ data: { planos, cartillas = [], modelos = [], titulo, separacion, genericas, diagnostico, excel } }) => {
+onmessage = async ({ data: { planos, cartillas = [], modelos = [], titulo, separacion, genericas, diagnostico, excel, hojas } }) => {
   try {
     const py = await (motor ??= preparar());
+    if (hojas) {                                   // solo abre un PDF: es lo más lento y se reparte entre varios procesos
+      py.FS.writeFile("/tmp/h.pdf", hojas);
+      try { py.runPython(`import rapido; rapido.guardar("/tmp/h.pdf")`); return postMessage({ hojas: py.FS.readFile("/tmp/h.pdf.pkl") }); }
+      finally { for (const f of ["/tmp/h.pdf", "/tmp/h.pdf.pkl"]) try { py.FS.unlink(f); } catch { } }
+    }
     if (excel) {
       postMessage({ aviso: "Pasando el Excel a DL-NET…" });
       py.FS.writeFile("/tmp/e.xlsx", excel);
@@ -67,7 +78,7 @@ onmessage = async ({ data: { planos, cartillas = [], modelos = [], titulo, separ
       const res = JSON.parse(py.runPython(`json.dumps(despiece.desde_excel("/tmp/e.xlsx", "/tmp/base.dli", "/tmp/e.dli"))`));
       return postMessage({ res, dli: res.errores.length ? undefined : py.FS.readFile("/tmp/e.dli") });
     }
-    const limpiar = py => py.FS.readdir("/tmp").filter(f => /^\d+\.(pdf|ifc|json)$/.test(f)).forEach(f => py.FS.unlink("/tmp/" + f));
+    const limpiar = py => py.FS.readdir("/tmp").filter(f => /^\d+\.(pdf|pdf\.pkl|ifc|json)$/.test(f)).forEach(f => py.FS.unlink("/tmp/" + f));
     const datos = { titulo, separacion, genericas, planos: [] };
     for (const [i, p] of planos.entries()) datos.planos.push(await guardar(py, p, i));
     datos.cartillas = cartillas.map((b, i) => { py.FS.writeFile(`/tmp/${i}.dli`, b); return `/tmp/${i}.dli`; });

@@ -86,7 +86,7 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "11";
+const VERSION = "12";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { note("mensaje", text); $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -154,7 +154,7 @@ async function openFolder(folder) {
 // "Planta N2 a N6" son 5 niveles; lo demás queda en 1 y lo ajusta la persona.
 const TIPOS = { vigas: "Despiece de vigas", columnas: "Despiece de columnas", pilas: "Pilas", cimentacion: "Vigas de fundación", muros: "Despiece de muros", pantallas: "Muros con alzado y secciones",
   cajas: "Despiece de vigas o columnas en recuadros", zapatas: "Cuadro de zapatas", planta: "Planta: se cruza con los despieces",
-  losa: "Refuerzo de losa", adicional: "Refuerzo adicional de losa", vigas_borde: "Vigas de borde medidas en planta", detalles: "Detalles genéricos: se aplican en el modelo", malla: "Malla base de losa", localizacion: "Localización de columnas",
+  losa: "Refuerzo de losa", adicional: "Refuerzo adicional de losa", vigas_borde: "Vigas de borde medidas en planta", detalles: "Detalles genéricos: se aplican en el modelo", escaleras: "Escaleras", malla: "Malla base de losa", localizacion: "Localización de columnas",
   pilotes: "Pilotes", cabezales: "Cabezales", dwg: "Vigas en DWG", dwg_columnas: "Columnas en DWG", dwg_pilas: "Pilas en DWG", informativo: "Sin despiece: planta, índice o notas" };
 const guess = name => { const m = name.match(/N(\d+) a N(\d+)/i); return m && +m[2] > +m[1] ? m[2] - m[1] + 1 : 1; };
 function toggle(file, on) {
@@ -214,13 +214,36 @@ async function modelBytes(file) {
 }
 
 let worker;
-function read(message) {
-  worker ??= new Worker(`lector.js?v=${VERSION}`, { type: "module" });
+const newWorker = () => new Worker(`lector.js?v=${VERSION}`, { type: "module" });
+function ask(w, message, onAviso) {
   return new Promise((done, fail) => {
-    worker.onmessage = ({ data }) => data.aviso ? say(data.aviso) : data.error ? fail(Object.assign(new Error(`No se pudieron procesar los planos: ${data.error}`), { traza: data.traza })) : done(data);
-    worker.onerror = () => { worker.terminate(); worker = undefined; fail(new Error("No se pudo cargar el lector de planos. Revisa la conexión e intenta de nuevo.")); };
-    worker.postMessage(message);
+    w.onmessage = ({ data }) => data.aviso ? onAviso(data.aviso) : data.error ? fail(Object.assign(new Error(`No se pudieron procesar los planos: ${data.error}`), { traza: data.traza })) : done(data);
+    w.onerror = () => { w.terminate(); if (w === worker) worker = undefined; fail(new Error("No se pudo cargar el lector de planos. Revisa la conexión e intenta de nuevo.")); };
+    w.postMessage(message);
   });
+}
+const read = message => ask(worker ??= newWorker(), message, say);
+
+// Abrir los PDF es lo que más tarda: se reparte entre varios procesos y se guarda, así el diagnóstico no los vuelve a leer.
+const sheets = new Map();
+async function openSheets(planos) {
+  const keys = new Set(planos.map(p => p.clave));
+  for (const k of sheets.keys()) if (!keys.has(k)) sheets.delete(k);
+  const left = planos.filter(p => !isDwg(p.nombre) && !sheets.has(p.clave)), total = left.length;
+  let ready = 0;
+  const tell = () => say(`Abriendo los planos: ${ready} de ${total}. ${ready ? "" : "La primera vez puede tardar un minuto en empezar."}`);
+  if (total) tell();
+  const helpers = Array.from({ length: Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1), Math.ceil(total / 4)) }, (_, i) => i ? newWorker() : worker ??= newWorker());
+  await Promise.all(helpers.map(async w => {
+    try {
+      for (let p; p = left.shift();) {
+        try { sheets.set(p.clave, (await ask(w, { hojas: p.bytes }, () => {})).hojas); }
+        catch (e) { if (!e.traza) { left.push(p); return; } }       // sin traza no cargó el proceso: siguen los demás. Con traza, el plano falla otra vez en la lectura y allí se avisa
+        ready++; tell();
+      }
+    } finally { if (w !== worker) w.terminate(); }
+  }));
+  for (const p of planos) p.hojas = sheets.get(p.clave);
 }
 
 function spacing() {
@@ -254,12 +277,12 @@ async function run() {
   busy = true; drawChosen(); $("result").hidden = true;
   try {
     const files = [...chosen.values()], pdfs = files.filter(f => isPlan(f.name)), dlis = files.filter(f => isDli(f.name)), planos = [], cartillas = [], modelos = [];
-    for (const f of pdfs) { say(`Descargando ${planos.length + 1} de ${pdfs.length}: ${f.name}`); planos.push({ nombre: f.name, veces: f.times, bytes: await bytesOf(f) }); }
+    for (const f of pdfs) { say(`Descargando ${planos.length + 1} de ${pdfs.length}: ${f.name}`); planos.push({ nombre: f.name, veces: f.times, clave: `${f.id} ${f.versionId || ""}`, bytes: await bytesOf(f) }); }
     for (const f of dlis) cartillas.push(await bytesOf(f));
     for (const f of files.filter(f => isIfc(f.name))) modelos.push(await modelBytes(f));
     const saved = basis.bytes();
     if (saved) cartillas.unshift(saved);
-    say("Preparando el lector de planos. La primera vez puede tardar un minuto…");
+    await openSheets(planos);
     out = await read({ planos, cartillas, modelos, separacion: spacing(), genericas: $("generic").value, titulo: `${project?.name || "Proyecto"} - despiece de refuerzo` });
     if (!saved && dlis.length && out.res.dli) basis.keep(dlis[0].name, cartillas[0]);
     show(out.res);
@@ -275,14 +298,13 @@ async function diagnose() {
   try {
     for (const f of files.filter(f => isPlan(f.name))) {
       say(`Diagnóstico: descargando ${f.name}`);
-      try { planos.push({ nombre: f.name, veces: f.times, bytes: await bytesOf(f) }); } catch (e) { noteError(e); fallas.push({ nombre: f.name, error: e.message || String(e) }); }
+      try { planos.push({ nombre: f.name, veces: f.times, clave: `${f.id} ${f.versionId || ""}`, bytes: await bytesOf(f) }); } catch (e) { noteError(e); fallas.push({ nombre: f.name, error: e.message || String(e) }); }
     }
     for (const f of files.filter(f => isIfc(f.name))) {
       try { modelos.push(await modelBytes(f)); } catch (e) { noteError(e); fallas.push({ nombre: f.name, error: e.message || String(e) }); }
     }
     if (planos.length || modelos.length) {
-      say("Diagnóstico: leyendo los planos…");
-      try { lectura = JSON.parse((await read({ planos, modelos, separacion, diagnostico: true })).diagnostico); } catch (e) { noteError(e); }
+      try { await openSheets(planos); lectura = JSON.parse((await read({ planos, modelos, separacion, diagnostico: true })).diagnostico); } catch (e) { noteError(e); }
     }
   } finally { busy = false; drawChosen(); }
   const datos = { aplicativo: "Despiece de refuerzo", version: VERSION, fecha: new Date().toISOString(), navegador: navigator.userAgent, idioma: navigator.language,

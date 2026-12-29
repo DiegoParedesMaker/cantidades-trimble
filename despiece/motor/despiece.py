@@ -15,6 +15,7 @@ import columnas
 import dli
 import dwg
 import dwgcol
+import escaleras
 import ifc
 import losas_base
 import mamposteria
@@ -112,7 +113,7 @@ def tipo_de_plano(ruta):
             return ['muros'], sum(bool(muros.VERTICAL.match(t['texto']) or muros.TRANSV.match(t['texto'])) for t in T), raros
         if pantallas.es_pantallas(T):
             return ['pantallas'], sum(bool(pantallas.ROTULO.search(t['texto'])) for t in T), raros
-        for nombre, m in (('cajas', cajas.es_cajas), ('zapatas', cajas.es_zapatas), ('columnas', columnas.es_columnas), ('pilotes', pilotes.es_pilotes), ('cabezales', pilotes.es_cabezales), ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf)):
+        for nombre, m in (('escaleras', escaleras.es_escaleras), ('cajas', cajas.es_cajas), ('zapatas', cajas.es_zapatas), ('columnas', columnas.es_columnas), ('pilotes', pilotes.es_pilotes), ('cabezales', pilotes.es_cabezales), ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf)):
             if m(T):
                 return [nombre], sum(bool(re.search(r'\d\s*E?\s*#\d', t['texto'])) for t in T), raros
         capas = losas_base.capas(T)
@@ -131,7 +132,7 @@ def tipo_de_plano(ruta):
 
 
 LECTORES = {'cajas': cajas.leer_plano, 'zapatas': cajas.leer_zapatas, 'vigas': mv.leer_plano, 'muros': muros.leer_plano, 'pantallas': pantallas.leer_plano, 'columnas': columnas.leer_plano,
-            'pilas': cimentacion.leer_pilas, 'cimentacion': cimentacion.leer_vf, 'dwg': dwg.leer_plano, 'pilotes': pilotes.leer_pilotes, 'cabezales': pilotes.leer_cabezales}
+            'pilas': cimentacion.leer_pilas, 'cimentacion': cimentacion.leer_vf, 'dwg': dwg.leer_plano, 'escaleras': escaleras.leer_plano, 'pilotes': pilotes.leer_pilotes, 'cabezales': pilotes.leer_cabezales}
 
 
 def es_dwg(p):
@@ -156,14 +157,16 @@ def leer_dwg(p, h, nombre, vs, al):
     return tipos, leidos
 
 
+AVISAR = [lambda texto: None]  # AVISAR[0] cuenta el avance; el aplicativo la cambia para mostrarlo en pantalla
 TRAZAS = []      # errores completos de la ultima corrida, para el diagnostico
 
 
 def leer(planos, al, con_modelo=False, genericas=None):
     """planos: [{"nombre", "ruta", "veces"}] -> elementos, losas, estado de lectura por plano. Un plano malo no detiene los demas."""
-    vs, losas, estado, en_planta, vigas_planta, plantas, esps, piezas, caps, dets = [], [], [], Counter(), {}, [], [], [], defaultdict(list), {}
-    for p in planos:
+    vs, losas, estado, en_planta, vigas_planta, plantas, esps, piezas, caps, dets, escs = [], [], [], Counter(), {}, [], [], [], defaultdict(list), {}, []
+    for i, p in enumerate(planos, 1):
         nombre = re.sub(r'(?i)\.(pdf|dwg)$', '', p['nombre']).lstrip('=+-@ ')
+        AVISAR[0](f'Interpretando {i} de {len(planos)}: {nombre}')
         cod = re.findall(r'(?:^|[-_ ])(E-?\d+[A-Z]?)(?=[-_ ]|$)', nombre)
         h = cod[-1] if cod else nombre[:20]
         tipos, leidos, raros = [], 0, ()
@@ -213,7 +216,7 @@ def leer(planos, al, con_modelo=False, genericas=None):
                 al.append((h, nombre, 'BAJA', 'Alcance', 'La hoja no trae despiece: es una planta, un índice o especificaciones. No suma acero.'))
             elif not tipos:
                 ej = '; '.join(sorted(raros)[:15])
-                al.append((h, nombre, 'ALTA', 'Alcance', 'Plano NO cuantificado: no se reconoció ningún despiece. El aplicativo lee zapatas, pilas, pilotes, cabezales, vigas de fundación, columnas, vigas aéreas, muros, refuerzo adicional y mallas de losas.'
+                al.append((h, nombre, 'ALTA', 'Alcance', 'Plano NO cuantificado: no se reconoció ningún despiece. El aplicativo lee zapatas, pilas, pilotes, cabezales, vigas de fundación, columnas, vigas aéreas, muros, escaleras, refuerzo adicional y mallas de losas.'
                            + (f' Textos de refuerzo sin leer ({len(raros)}): {ej}' if raros else '')))
             if con_modelo:
                 esps += modelo.especificaciones(p['ruta'], h, elem, al)
@@ -224,6 +227,9 @@ def leer(planos, al, con_modelo=False, genericas=None):
                     nuevos = LECTORES[tipo](p['ruta'], h, al, **({'mixto': True} if tipo == 'vigas' and len(tipos) > 1 else {}))
                     if tipo == 'pantallas':                     # alzado y secciones pueden venir en hojas distintas
                         piezas += nuevos
+                        continue
+                    if tipo == 'escaleras':                     # se arman con el modelo
+                        escs += nuevos
                         continue
                     for v in nuevos:
                         v['veces'], v['lector'] = p['veces'] * v.get('son', 1), tipo
@@ -246,7 +252,7 @@ def leer(planos, al, con_modelo=False, genericas=None):
         al.append(('-', ', '.join(repetidos), 'ALTA', 'Alcance', 'Hay planos distintos con el mismo número: parecen de varios edificios. No se cruzaron las plantas con los despieces; haz el despiece de un edificio a la vez.'))
     else:
         cajas.cruzar(vs, plantas, al)
-    return vs, losas, estado, esps, dets
+    return vs, losas, estado, esps, dets, escs
 
 
 def _cruzar(vs, en_planta, vigas_planta, al):
@@ -439,8 +445,11 @@ def generar(planos, salida, titulo, cartillas=(), dli_salida=None, modelos=(), s
     TRAZAS.clear()
     al, cont = [], []
     gen = bordes.genericas(genericas)
+    if modelos:
+        AVISAR[0]('Midiendo el modelo…')
     mod, mamp = leer_modelo(modelos, al, separacion)
-    vs, losas, estado, esps, dets = leer(planos, al, bool(mod), gen)
+    vs, losas, estado, esps, dets, escs = leer(planos, al, bool(mod), gen)
+    vs += escaleras.armar(escs, mod and mod['modelo'], al)
     for v in (v for v in vs if v.get('tipica')):
         pisos = {n for l in mod['losas'] for n in modelo._pisos(l['nivel'])} if mod else ()
         v['veces'] = max(1, len(pisos))
@@ -448,6 +457,7 @@ def generar(planos, salida, titulo, cartillas=(), dli_salida=None, modelos=(), s
     if dets and not mod:
         al.append((next(iter(dets.values()))['hoja'], 'Detalles genéricos', 'ALTA', 'Alcance', 'Hay detalles que valen para todos los bordes de placa o uniones de muros (unión placa-muro, muro-muro o muros con cubierta) y no se cuantifican: marca también el modelo IFC para medir los bordes.'))
     filas_borde = []
+    AVISAR[0]('Cruzando los planos con el modelo…' if mod else 'Calculando pesos…')
     if mod:
         if any(e.get('prolonga') for e in esps):
             bordes.limites(mod)
@@ -488,6 +498,7 @@ def generar(planos, salida, titulo, cartillas=(), dli_salida=None, modelos=(), s
     al = sorted(dict.fromkeys(al), key=lambda a: (ORDEN[a[2]], a[0], a[1]))
     if grafil := sum(b['num'] == bordes.ALAMBRE for v in vs for b in v['barras']):
         al.append(('-', 'Grafil 5.5 mm', 'MEDIA', 'Cartilla', f'{grafil} filas de grafil van en el Excel y no en el archivo DL-NET: hay que digitarlas allá.'))
+    AVISAR[0]('Escribiendo el Excel…')
     excel(salida, titulo, vs, losas, al, cont, estado, mod, mamp, ten, filas_borde)
 
     hay = any(x['barras'] for x in vs + losas)
@@ -536,7 +547,8 @@ SUPUESTOS = [
     'Refuerzo adicional de losa en planta: cantidad y longitud del rótulo, o los trazos medidos en el dibujo cuando el rótulo solo da la separación. La planta tipo se multiplica por los pisos del modelo.',
     'Vigas de borde rotuladas en planta sin despiece (V-T): longitud MEDIDA en la planta y refuerzo ESTIMADO con el detalle genérico que escribe la persona; estribo con 4 cm de recubrimiento.',
     'Las barras se dan rectas: el pequeño quiebre del empalme de columnas no se figura.',
-    'No se cuantifican escaleras, dinteles ni detalles típicos.']
+    'Escaleras: las barras y el refuerzo de reparto se leen en los cortes; el número de escuadras y quiebres no se interpreta. Cuántas hay y el ancho de cada tramo salen del modelo. Barras por tramo = (ancho menos recubrimiento) / separación + 1.',
+    'No se cuantifican dinteles ni detalles típicos.']
 
 
 def _medida(*v):
@@ -759,6 +771,6 @@ def diagnostico(planos, modelos=(), separacion=None):
         mod, mamp = leer_modelo([r], al, separacion)
         con |= bool(mod)
         ms.append(mamp and dict(mamposteria=[[t[k] if isinstance(t[k], str) else round(t[k], 3) for k in ('nivel', 'tipo', 'clase', 'forma', 'largo', 'alto', 'espesor')] for t in mamp['tramos']]) or mod and dict(losas=mod['losas'], muros=[[m['nivel'], m['tipo'], *(round(m[k], 3) for k in ('espesor', 'largo', 'alto', 'neta'))] for m in mod['muros']]))
-    vs, losas, estado, _, dets = leer(planos, al, con)
-    return dict(detalles_genericos=dets, planos=sal, modelos=ms, lectura=estado, alertas=al, trazas=TRAZAS,
+    vs, losas, estado, _, dets, escs = leer(planos, al, con)
+    return dict(detalles_genericos=dets, escaleras=escs, planos=sal, modelos=ms, lectura=estado, alertas=al, trazas=TRAZAS,
                 elementos=[dict(hoja=v['hoja'], nombre=v['nombre'], veces=v['veces'], barras=[lineas([b])[0] if 'corte' in b and b['num'] != bordes.ALAMBRE else b['texto'] for b in v['barras']]) for v in vs])

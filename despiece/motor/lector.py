@@ -2,8 +2,7 @@
 import re
 from functools import lru_cache
 
-import pdfplumber
-from pdfminer.psparser import PSBaseParser
+import rapido
 
 NUM = {2: ('1/4"', .249), 3: ('3/8"', .56), 4: ('1/2"', .994), 5: ('5/8"', 1.552), 6: ('3/4"', 2.235),
        7: ('7/8"', 3.042), 8: ('1"', 3.973), 9: ('1 1/8"', 5.06), 10: ('1 1/4"', 6.404),
@@ -66,20 +65,6 @@ def notacion(s):
     if L:
         var.append(f'L {(m["lu"] or ("cm" if x > 15 else "m")).lower()}')
     return dict(tipo='E' if t[:1] == 'E' or t.startswith('FLEJE') else 'G' if t[:1] == 'G' else 'R', cant=int(m['cant']), num=num, sep=sep, L=L, variante=', '.join(var))
-
-
-_octal = PSBaseParser._parse_string_1
-
-
-def _octal_tolerante(self, s, i):
-    # Ghostscript escribe rutas de Windows sin escapar en el titulo ("PDF\\445..."). La norma PDF manda
-    # ignorar el desborde del octal; pdfminer aborta y se perderia el plano completo.
-    if len(self.oct) == 3 and int(self.oct, 8) > 255:
-        self.oct = b'%o' % (int(self.oct, 8) & 255)
-    return _octal(self, s, i)
-
-
-PSBaseParser._parse_string_1 = _octal_tolerante
 
 
 def textos(pagina):
@@ -150,5 +135,4 @@ def _f(s):
 
 @lru_cache(maxsize=1)      # clasificar y medir usan el mismo plano: se lee una vez
 def abrir(ruta):
-    with pdfplumber.open(ruta) as pdf:
-        return [(i, p, textos(p)) for i, p in enumerate(pdf.pages, 1)]
+    return [(i, p, textos(p)) for i, p in enumerate(rapido.hojas(ruta), 1)]
