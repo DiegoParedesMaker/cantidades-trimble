@@ -97,8 +97,9 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
+<script src="../acceso.js?v=1"></script>
 <script>
-const VERSION = "3";
+const VERSION = "4";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -494,6 +495,7 @@ task(async () => {
     }
   }, 30000);
   await ws.ui.setMenu({ title: "Entregables mínimos", icon: new URL("icon.svg", location.href).href, command: "entregables" });
+  if (!await autorizado(ws)) return;
   project = await ws.project.getCurrentProject();
   await load();
 })();

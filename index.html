@@ -133,18 +133,19 @@ table:not(.weight) :is(th,td):nth-child(7){display:none}
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
-<script src="calculo.js?v=20"></script>
-<script src="geometria.js?v=20"></script>
-<script src="excavacion.js?v=20"></script>
-<script src="acero.js?v=20"></script>
-<script src="nudos.js?v=20"></script>
-<script src="norma.js?v=20"></script>
-<script src="presupuesto.js?v=20"></script>
-<script src="partidas.js?v=20"></script>
+<script src="acceso.js?v=1"></script>
+<script src="calculo.js?v=21"></script>
+<script src="geometria.js?v=21"></script>
+<script src="excavacion.js?v=21"></script>
+<script src="acero.js?v=21"></script>
+<script src="nudos.js?v=21"></script>
+<script src="norma.js?v=21"></script>
+<script src="presupuesto.js?v=21"></script>
+<script src="partidas.js?v=21"></script>
 <script>
 "use strict";
 // Subir a la vez aquí, en version.json y en los «?v=» de los otros archivos.
-const VERSION = "20";
+const VERSION = "21";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -1128,6 +1129,7 @@ guarded(async () => {
   ws = await TrimbleConnectWorkspace.connect(window.parent, (event, arg) => {
     if (event === "extension.accessToken" && arg.data !== "pending") { tokenWaiters.forEach(done => done(arg.data)); tokenWaiters = []; }
   }, 30000);
+  if (!await autorizado(ws)) return;
   project = await attempt(() => ws.project.getProject());
   try { manual = JSON.parse(localStorage.getItem(manualStore())) || {}; } catch { /* duran la sesión */ }
   try { const old = JSON.parse(localStorage.getItem(xstore())) || {};
