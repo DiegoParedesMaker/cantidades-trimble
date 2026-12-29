@@ -28,6 +28,15 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 <body>
 <h1>Entregables mínimos</h1>
 <p id="status" role="status">Conectando…</p>
+<div id="auth" hidden>
+  <p>El aplicativo necesita tu permiso para leer los archivos de este proyecto. Trimble lo pide una sola vez por persona.</p>
+  <ol>
+    <li>Pulsa <b>Reintentar autorización</b> y acepta el aviso que muestra Trimble.</li>
+    <li>Si el aviso no aparece, el permiso quedó rechazado. Pulsa <b>Abrir configuración de extensiones</b>, busca Entregables mínimos y restablece o permite allí su acceso.</li>
+    <li>Vuelve a este menú y pulsa otra vez <b>Reintentar autorización</b>.</li>
+  </ol>
+  <button class="b main" id="retry">Reintentar autorización</button><button class="b" id="settings">Abrir configuración de extensiones</button>
+</div>
 <details id="local" class="offline"><summary>Usar una carpeta de este computador</summary>
   <label>Carpeta del proyecto, con 01_COMPARTIDA, 02_PUBLICADA y 03_GENERAL <input type="file" id="folder" webkitdirectory multiple></label></details>
 
@@ -89,7 +98,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "2";
+const VERSION = "3";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -126,12 +135,16 @@ function getToken() {
   if (!token || Date.now() - tokenAt > 240000) { tokenAt = Date.now(); token = askToken(); token.catch(() => { token = undefined; }); }
   return token;
 }
+const isToken = t => /^[^.\s]+\.[^.\s]+\.[^.\s]+$/.test(t);
+// Trimble responde "pending" mientras muestra el aviso, el acceso si ya se aceptó, y "denied" siempre que se haya rechazado una vez.
 async function askToken() {
-  const asked = new Promise((done, fail) => { waiters.push(done); setTimeout(() => fail(new Error("No se autorizó el acceso a los archivos del proyecto.")), 60000); });
+  const asked = new Promise((done, fail) => { waiters.push(done); setTimeout(() => fail(new Error("Trimble no recibió respuesta al aviso de autorización.")), 120000); });
   asked.catch(() => {});
   let value = await ws.extension.requestPermission("accesstoken");
-  if (value === "pending") { say("Autoriza el acceso cuando Trimble Connect lo pida: se usa para listar y leer los archivos."); value = await asked; }
-  if (!/^[^.\s]+\.[^.\s]+\.[^.\s]+$/.test(value)) throw new Error("No se autorizó el acceso a los archivos del proyecto.");
+  if (value === "pending") { $("auth").hidden = false; say("Trimble está pidiendo tu autorización: acepta el aviso para leer los archivos."); value = await asked; }
+  $("auth").hidden = isToken(value);
+  if (value === "denied") throw new Error("El permiso para leer los archivos aparece como rechazado en Trimble.");
+  if (!isToken(value)) throw new Error("Trimble no entregó el permiso para leer los archivos.");
   return value;
 }
 
@@ -458,14 +471,7 @@ async function start() {
   say(books.length ? "Encontré un Excel de entregables en el proyecto. Puedes diligenciarlo o crear uno nuevo desde el maestro." : "Revisa la configuración y crea el Excel del proyecto.");
 }
 
-task(async () => {
-  if (!await checkVersion()) return;
-  if (window.parent === window) { document.body.className = "pc"; $("local").open = true; return say("Esta página se abre desde el menú izquierdo de Trimble Connect. Aquí puedes probarla con una carpeta de este computador."); }
-  ws = await TrimbleConnectWorkspace.connect(window.parent, (event, arg) => {
-    if (event === "extension.accessToken" && arg.data !== "pending") { token = Promise.resolve(arg.data); tokenAt = Date.now(); waiters.forEach(done => done(arg.data)); waiters = []; }
-  }, 30000);
-  await ws.ui.setMenu({ title: "Entregables mínimos", icon: new URL("icon.svg", location.href).href, command: "entregables" });
-  project = await ws.project.getCurrentProject();
+async function load() {
   base = "https://app.connect.trimble.com/tc/api/2.0/";
   const region = (await api("regions")).body.find(r => r.location === project.location)?.["tc-api"];
   if (!region) throw new Error("No se encontró el servidor de este proyecto.");
@@ -473,6 +479,23 @@ task(async () => {
   ({ body: { rootId } } = await api(`projects/${encodeURIComponent(project.id)}`));
   files = await walk(rootId);
   await start();
+}
+$("retry").onclick = task(load);
+$("settings").onclick = () => ws.extension.goTo("settings-extensions").catch(() => say("Abre el engranaje de configuración del proyecto y entra a Extensiones.", true));
+
+task(async () => {
+  if (!await checkVersion()) return;
+  if (window.parent === window) { document.body.className = "pc"; $("local").open = true; return say("Esta página se abre desde el menú izquierdo de Trimble Connect. Aquí puedes probarla con una carpeta de este computador."); }
+  ws = await TrimbleConnectWorkspace.connect(window.parent, (event, arg) => {
+    if (event === "extension.accessToken" && arg.data !== "pending") {
+      if (isToken(arg.data)) { token = Promise.resolve(arg.data); tokenAt = Date.now(); $("auth").hidden = true; }
+      waiters.forEach(done => done(arg.data)); waiters = [];
+      if (isToken(arg.data) && !busy && !files.length) task(load)();       // aceptó tarde: sigue solo
+    }
+  }, 30000);
+  await ws.ui.setMenu({ title: "Entregables mínimos", icon: new URL("icon.svg", location.href).href, command: "entregables" });
+  project = await ws.project.getCurrentProject();
+  await load();
 })();
 </script>
 </body>
