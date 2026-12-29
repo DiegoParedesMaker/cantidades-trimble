@@ -286,10 +286,12 @@ def clasificar(a, cubre, sugiere, norma):
     disc = ", ".join(sorted(discs)) or "General"
     ruta, tipo, leido = norma(a["ruta"]), a["tipo_info"], a["lee"] == "si"
     por = [f"Disciplina {disc} por {'la carpeta' if a['carpeta_disc'] else 'el nombre o el contenido'}" if discs else "Sin carpeta de disciplina", f"estado por la carpeta {a['ruta'].split('/')[0] or 'raíz'}"]
-    if a.get("fuera"): return "Fuera de lo que se evalúa", "Alta", disc, "; ".join(por + [a["motivo"]])
+    if a.get("fuera"): return "Complemento: fuera de lo que se evalúa" if a["fuera"] in ("urbanismo", "disciplina") else "Complemento: otro edificio", "Alta", disc, "; ".join(por + [a["motivo"]])
     if cubre:
         por.append("entregable confirmado por el contenido" if leido else "entregable asignado por una persona" if any(i.get("manual") for i in cubre) else "entregable por el nombre")
         return "Entregable", "Alta" if leido and not (a["lectura"] or {}).get("vistas") or any(i.get("manual") for i in cubre) else "Media", disc, "; ".join(por)
+    if a["general"]: return "Referencia", "Alta", disc, "; ".join(por + ["lo que está en GENERAL es solo de referencia"])
+    if a["coord"]: return "Complemento: coordinación", "Alta", disc, "; ".join(por + ["lo que está en coordinación es complementario"])
     if a["propuesta"] and leido: return "Fila complementaria propuesta", "Media" if (a["lectura"] or {}).get("vistas") else "Alta", disc, "; ".join(por + [f"por el contenido: {a['propuesta']}"])
     clase = next((c for c, tipos in CLASES.items() if tipo in tipos), None)
     if not clase and re.search(r"\bOBRA\b", ruta): clase = "Documento de obra"

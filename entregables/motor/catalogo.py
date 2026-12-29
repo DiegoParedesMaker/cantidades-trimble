@@ -316,9 +316,51 @@ TIPO_CARPETA = [("Acta o bitácora", r"\bACTAS?\b"), ("Contrato u orden de compr
 # ---------------------------------------------------------------- lo que se sugiere aunque ni el nombre ni los títulos basten
 # (disciplina del archivo, hoja y entregable, patrón del nombre o de la ruta, por qué)
 PROBABLES = [
-    ("SSH", "SSH", r"EVACUACION|EXTINTOR", r"\b(?:SHS|SSH)\b", "Plano general de seguridad humana: suele traer rutas, señalización y extintores"),
-    ("SSH", "ELE", r"ILUMINACION DE EMERGENCIA", r"\b(?:SHS|SSH)\b", "Las luces de emergencia suelen ir en el plano de seguridad humana"),
-    ("ARQ", "SSH", r"EVACUACION", r"\bSH NIVEL", "SH parece ser seguridad humana en el nombre"),
+    ("SSH", "ELE", r"ILUMINACION DE EMERGENCIA", r"\b(?:SHS|SSH)\b", "Las luces de emergencia suelen ir en el plano de seguridad humana; crúzalo con el plano eléctrico"),
+    ("EST", "EST", r"FOSO|DADOS", r"FUNDACI|CIMENTACI", "Suele venir en el plano de fundaciones; confirma que traiga el detalle"),
 ]
+# Cuando la fila no tiene archivo propio, qué otro archivo la cubre: (hojas, entregable, clase, disciplinas del archivo, nombre del archivo, por qué, si se suma aunque la fila ya tenga archivo)
+SUSTITUTOS = [
+    ({"SSH"}, r"EVACUACION|EXTINTOR", "plano", {"SSH"}, r"^(?!.*(?:ISOMETR|DETALLE|\bRCI\b|\bGAS\b|SUMINISTRO|DESAG)).*\b(?:SHS|SSH)\b", "El plano general de seguridad humana trae rutas, señalización y extintores", False),
+    ({"SSH"}, r"EVACUACION", "plano", {"ARQ"}, r"\bSH NIVEL", "SH en el nombre es seguridad humana", False),
+    ({"DET", "SCI"}, r"CORTE VERTICAL", "plano", None, r"ISOMETR", "El isométrico sirve de referente. Recomendación: pedir también el corte vertical", False),
+    ({"ELE"}, r"CORTE VERTICAL", "plano", None, r"UNIFILAR", "El unifilar sirve de referente. Recomendación: pedir también el corte vertical", False),
+    ({"HSA"}, r"IMPULSION", "plano", None, r"TANQUES? Y EQUIPOS", "El detalle de tanques y equipos trae la red de impulsión", False),
+    ({"HSA"}, r"DESAGUES DESVIOS", "plano", None, r"DESAG.*(?:PISO|NIVEL) 0?1\b", "Los desvíos van en la planta de desagües de los primeros pisos", False),
+    ({"HSA"}, r"ESPECIFICACIONES TEC\w+ EQUIPOS", "documento", None, r"\bSOLI?(?:CITUD)? ?(?:EQUIPO|TANQUE)", "La solicitud de equipos o tanques describe lo que se especifica", True),
+    ({"HSA"}, r"PREDIMENSIONAMIENTO", "documento", None, r"\bBOD\b|BASES DE DISENO", "Son las bases de diseño (BOD)", True),
+    ({"EST"}, r"^PLANO GENERAL", "plano", None, r"NO ESTRUCTURAL|NOTAS GENERALES|\bINDICE\b", "El plano general es el índice o el plano final de elementos no estructurales", False),
+    ({"ARQ"}, r"BUITRONES", "plano", {"ARQ"}, r"BUITRON", "Muestra la asignación de buitrones", True),
+    ({"GAS"}, r"DISTRIBUCION DE GAS", "plano", None, r"\bURBANISMO\b", "Muestra la red de gas que llega a la torre desde el urbanismo", True),
+]
+# Filas que se dan por cubiertas con los archivos de otra fila de la misma hoja: (hojas, entregable, fila de la que toma, por qué)
+EQUIVALENTES = [
+    (None, r"^PRESUPUESTO", r"^(?:CUANTIFICACION|CANTIDADES)", "Hay cantidades, que valen como presupuesto. Lo ideal es el presupuesto con APU"),
+    (None, r"^(?:CUANTIFICACION|CANTIDADES)", r"^PRESUPUESTO", "El presupuesto trae las cantidades"),
+    ({"GEO"}, r"^(?:DESCRIPCION GEOLOGICA|CONCEPTO PRELIMINAR|RECOMENDACION PRELIMINAR)", r"^INFORME DE GEOTECNIA", "Va dentro del informe de geotecnia; no exige un archivo aparte"),
+    ({"ARQ"}, r"LICENCIA DE CONSTRUCCION", r"^PLANTA|FACHADA|^CORTE|^SECCION", "Se toman los planos arquitectónicos mientras se separan los de licencia"),
+]
+# Filas que no restan si no hay archivo. Una persona puede volver a exigirlas.
+RECOMENDABLES = [
+    (None, r"DETALLES COMPLEMENTARIOS PARA INSTALACION", "Recomendable: puede venir en los planos generales"),
+    (None, r"^DOCUMENT\w+ DE(?:L)? DISENADOR", "Recomendable: documentos del diseñador"),
+    (None, r"^FICHAS Y ESPECIFICACION|^ESPECIFICACIONES TEC\w+ EQUIPOS", "Recomendable: fichas y especificaciones"),
+    ({"ELE"}, r"ESPECIFICACION DE PLANTA ELECTRICA", "Recomendable: no siempre hay planta eléctrica"),
+    ({"ELE", "SSH"}, r"^PRESUPUESTO", "Recomendable en esta disciplina"),
+    ({"ARQ"}, r"TALLER DE ASCENSOR", "Lo entrega el proveedor del ascensor"),
+    ({"SCI"}, r"UNIFILAR", "El diagrama unifilar no aplica a la red contra incendios"),
+    ({"ELE"}, r"EMERGENCIA ESPACIOS HABITACIONALES", "La iluminación de emergencia no aplica dentro de los espacios habitacionales"),
+]
+# Filas que solo se exigen si el proyecto las menciona: (hoja, entregable, clase de archivo donde se busca, qué lo delata, cómo se dice)
+SI_SE_MENCIONA = [
+    ("GEO", r"DRENES", "documento", r"\bDREN(?:ES)?\b|LLORADERO", "drenes en el estudio de suelos"),
+    ("GEO", r"GEOFISICA", "documento", r"GEOFISIC|REFRACCION SISMICA|LINEAS? SISMICA|\bMASW\b", "geofísica en el estudio de suelos"),
+    ("EST", r"^PLANO DE DADOS", "plano", r"\bDADOS?\b|CABEZAL", "dados en los planos estructurales"),
+    ("EST", r"MUROS DE CONTENCION", "plano", r"CONTENCION", "muros de contención en los planos estructurales"),
+    ("EST", r"DESPIECE DE COLUMNAS", "plano", r"COLUMNA|\bCOL ?\d", "columnas en los planos estructurales"),
+    ("ARQ", r"CUARTOS UTILES", "plano", r"CUARTOS? UTIL|\bUTILES\b|\bDEPOSITOS?\b", "cuartos útiles en los planos de arquitectura"),
+]
+SIN_ACABADOS = r"^DETALLES (?:DE COCINAS|DE ACABADOS DE CARPINTERIA|DE PASAMANOS.*HABITACIONAL|O RECOMENDACIONES DE NOMENCLATURAS.*HABITACIONAL)"
+VIS = r"RESIDENCIAL VI[SP]\b|(?:PROYECTO|VIVIENDA) VI[SP]\b|INTERES SOCIAL|OBRA GRIS|SIN ACABADOS"
 # Filas que dependen de que el proyecto tenga ese espacio: (hojas o None, entregable, qué lo delata en plantas y títulos, cómo se dice)
 CONDICIONADAS = [(None, r"PARQUEADERO", r"PARQUEAD|\bCELDAS?\b|\bPARQ\b|\bMOTOS?\b", "parqueaderos"), ({"ESM"}, r"RAMPAS", r"\bRAMPA", "rampas metálicas"), ({"ESM"}, r"ESCALERAS", r"ESCALERA|\bGRADAS\b", "escaleras metálicas")]

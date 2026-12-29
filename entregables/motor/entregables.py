@@ -6,7 +6,7 @@ from openpyxl.formatting.rule import Rule
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter as letra
 from openpyxl.worksheet.datavalidation import DataValidation
-from catalogo import AJENAS, AJENOS, CARPETAS, COMPLEMENTOS, DE_URBANISMO, CONDICIONADAS, ESPACIOS, MENCIONES, MEP, OPCIONALES, PISOS, PROBABLES, RASGOS, REGLAS, ZONAS
+from catalogo import AJENAS, AJENOS, CARPETAS, COMPLEMENTOS, DE_URBANISMO, CONDICIONADAS, ESPACIOS, MENCIONES, MEP, OPCIONALES, PISOS, PROBABLES, RASGOS, REGLAS, ZONAS, SUSTITUTOS, EQUIVALENTES, RECOMENDABLES, SI_SE_MENCIONA, SIN_ACABADOS, VIS
 import contenido
 import coordinador
 import pesos as ponderacion
@@ -151,7 +151,7 @@ def leer_archivo(a, espacios, fuera=(), urbanismo=True):
     zona = rutan[0] if rutan else ""
     if d["ext"] in ("jpg", "jpeg", "png", "webp", "bmp") and len((a.get("lectura") or {}).get("textos", [])) >= 8: d["foto_doc"] = True      # foto de un documento, no de la obra
     d["estado"] = "Completado" if "PUBLICAD" in zona else None if "ARCHIVAD" in zona else "En curso"
-    d["general"] = "GENERAL" in zona
+    d["general"], d["coord"] = "GENERAL" in zona, any(re.search(r"\bCRD\b|COORDINACION", c) for c in rutan[1:])
     if d["estado"] is None:
         d["motivo"] = "Está en ARCHIVADA"
     elif not d.get("foto_doc") and not re.search(MODELO + "|" + PLANO + "|" + DOCUMENTO, nombre, re.I):
@@ -165,7 +165,7 @@ def leer_archivo(a, espacios, fuera=(), urbanismo=True):
         fichas = set(nn.split()) | crudas
         propias = {h for h, cs in CARPETAS.items() if any(c in fichas for c in cs if c != "COM")}
         for h, pat in (("GEO", r"SUELOS|TOPOGRAF|LEVANTAMIENTO"), ("SSH", r"SEGURIDAD HUMANA"), ("ELE", r"CONDICIONES DE SERVICIO|ELECTRIC"), ("EXT", r"DISPONIBILIDAD|FACTIBILIDAD DE (?:SERV|ACUED)"),
-                       ("ARQ", r"ARQUITECT|ACABADOS|CUADRO DE AREA|URBANISMO|PLANO URBAN"), ("EST", r"ESTRUCTURAL"), ("VIA", r"MOVILIDAD|SECCION VIAL")):
+                       ("ARQ", r"ARQUITECT|BUITRON|ACABADOS|CUADRO DE AREA|URBANISMO|PLANO URBAN"), ("EST", r"ESTRUCTURAL"), ("VIA", r"MOVILIDAD|SECCION VIAL")):
             if re.search(pat, nn) or any(re.search(pat, c) for c in rutan[1:]): propias.add(h)
         if not propias and a.get("lectura"):                       # ni carpeta ni nombre: lo que diga la primera página
             dice = norma(" ".join(t[0] for t in a["lectura"].get("textos", [])[:40]))
@@ -724,6 +724,7 @@ def cubre(i, a, edificios):
         dice = next((v for k, v in a["tramites"].get(i["hoja"], {}).items() if k in norma(i["nombre"])), None)
         if dice: a["dice"][i["clave"]] = dice.lstrip("?")
         return None if not dice else "duda" if dice[0] == "?" else "si"
+    if a["general"] and not a["licencia"]: return None              # lo de GENERAL es solo referencia; allí solo cuentan permisos y licencias
     clase_doc = contenido.fila_doc(norma(i["nombre"])) if i["clase"] == "documento" else ""
     if clase_doc == "memoria" and a["temas"] and len(a["temas"]) + len(a["temas"].get("HSA", {})) > 1 or clase_doc == "memoria" and i["hoja"] in a["temas"] and "" not in a["temas"][i["hoja"]]:
         dice = next((v for k, v in a["temas"].get(i["hoja"], {}).items() if k in norma(i["nombre"])), None) if a["discs"] & MEP or i["hoja"] in a["discs"] else None      # una memoria puede reunir varias disciplinas
@@ -832,13 +833,59 @@ def juntar_hojas(items, leidos):
                 p["dice"][i["clave"]] = f"Reúne las {len(hojas)} hojas que están en DWG; esta es «{suyo['nombre'][:80]}»"
 
 
-def no_aplican(items, leidos, dicho):
-    """Filas de espacios que el proyecto no tiene: {clave: motivo}. Solo con las plantas leídas, y manda lo que diga la persona."""
+def suplir(items, leidos):
+    """Filas sin archivo propio que cubre otro archivo, o los archivos de otra fila de la misma hoja."""
+    def poner(i, archivos, por):
+        i["hallados"] = i["hallados"] + [a for a in archivos if a not in i["hallados"]]
+        i["dudas"] = [d for d in i["dudas"] if d not in i["hallados"]] if len(i["hallados"]) > len(archivos) else []
+        for a in archivos: a["dice"].setdefault(i["clave"], por)
+    for i in (x for x in items if not x["modelo"]):
+        n = norma(i["nombre"])
+        for hojas, ent, clase, discs, pat, por, siempre in SUSTITUTOS:
+            if i["hallados"] and not siempre or i["hoja"] not in hojas or i["clase"] != clase or not re.search(ent, n): continue
+            v = [a for a in leidos if not a["motivo"] and not a["general"] and clase in a["clase"] and a["discs"] & (discs or {i["hoja"]}) and re.search(pat, a["texto"])
+                 and (not i["alcance"] or not a["espacios"] or a["espacios"] & set(i["alcance"]))]
+            if v: poner(i, v, por); break
+    propias = {id(i): i["hallados"] for i in items}
+    for i in (x for x in items if not x["modelo"]):
+        for hojas, ent, de, por in EQUIVALENTES:
+            if hojas and i["hoja"] not in hojas or not re.search(ent, norma(i["nombre"])): continue
+            if i["hallados"] and not all(a["general"] for a in i["hallados"]): break
+            v = [a for x in items if x["hoja"] == i["hoja"] and not x["modelo"] and x is not i and re.search(de, norma(x["nombre"])) and (not i["espacio"] or x["espacio"] in (None, i["espacio"])) for a in propias[id(x)]]
+            if v: poner(i, {id(a): a for a in v}.values(), por); break
+
+
+def no_exigida(i, leidos, cfg, pesos):
+    """Por qué una fila sin archivo no resta, o ''. Son reglas del equipo: recomendables, y las que dependen del proyecto."""
+    n = norma(i["nombre"])
+    por = next((p for hs, ent, p in RECOMENDABLES if (hs is None or i["hoja"] in hs) and re.search(ent, n)), "")
+    if por: return por
+    if not pesos["preliminares"] and re.search(r"^INFORME DE PREDIMENSIONAMIENTO", n): return "En este proyecto no se exigen los informes de predimensionamiento"
+    edificios, varias = [e for e in cfg["espacios"] if e["tipo"] not in ZONAS], any(e["tipo"] == "torre" for e in cfg.get("fuera", []))
+    if len(edificios) == 1 and len(cfg["espacios"]) == 1 and varias and i["hoja"] in MEP and re.search(r"ZONAS TECNICAS Y DE SERVICIO", n) and "CUBIERTA" not in n: return "Se evalúa una sola torre: las zonas técnicas y de servicio son del conjunto"
+    vivos = [a for a in leidos if not a["motivo"] and not a["general"] and a["lee"] == "si"]
+    if varias and len(cfg["espacios"]) == 1 and i["clase"] == "plano" and "PARQUEADERO" in n and not any("ARQ" in a["discs"] and "plano" in a["clase"] and re.search(PISOS, a["texto"]) and not re.search(r"\bDET", a["texto"])
+            and any(re.search(CONDICIONADAS[0][2], t) for t in [a["texto"], *a["textos"]]) for a in vivos): return "Se evalúa una sola torre y sus plantas no muestran parqueaderos"
+    for h, ent, clase, pat, que in SI_SE_MENCIONA:
+        if h != i["hoja"] or not re.search(ent, n): continue
+        base = [a for a in leidos if not a["motivo"] and not a["general"] and h in a["discs"] and clase in a["clase"]]
+        vistos, todos = {a["nombre"] for a in base if a["lee"] == "si"}, {a["nombre"] for a in base}
+        if (vistos or clase == "plano" and len(todos) >= 5) and not any(re.search(pat, t) for a in base for t in [a["texto"], *a["textos"]]):      # con muchos planos basta su nombre
+            return f"Solo se exige si el proyecto lo pide: revisé {len(todos)} archivos ({len(vistos)} por dentro) y no encontré {que}"
+    if i["hoja"] == "ARQ" and re.search(SIN_ACABADOS, n):
+        vis = next((a for a in vivos if "ARQ" in a["discs"] and any(re.search(VIS, t) for t in a["textos"])), None)
+        if vis: return f"Es vivienda de interés social o se entrega sin acabados, según «{vis['nombre'][:60]}»"
+    return ""
+
+
+def no_aplican(items, leidos, dicho, cfg, pesos):
+    """Filas que no suman ni restan: {clave: motivo}. Manda lo que diga la persona."""
     res = {}
     for i in items:
         if i["clave"] in dicho:
             if dicho[i["clave"]]: res[i["clave"]] = "Lo marcó la persona"
             continue
+        if not i["modelo"] and not i["hallados"] and (por := no_exigida(i, leidos, cfg, pesos)): res[i["clave"]] = por; continue
         regla = next(((hs, pat, que) for hs, ent, pat, que in CONDICIONADAS if (hs is None or i["hoja"] in hs) and i["clase"] == "plano" and re.search(ent, norma(i["nombre"]))), None)
         if not regla or i["hallados"]: continue
         hs, pat, que = regla
@@ -1040,8 +1087,9 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None, pe
             if dicho or not manual[i["clave"]]: i["hallados"], i["dudas"], i["manual"] = dicho, [], True
         if suyo and not i.get("manual"): coordinador.aplicar(i, buscar)
     juntar_hojas([i for i in items if not i.get("manual")], leidos)
+    if not cfg.get("heredada"): suplir([i for i in items if not i.get("manual")], leidos)
     dicho_na = {**app.get("na", {}), **(na or {})}
-    fuera_na = {} if cfg.get("heredada") else no_aplican(items, leidos, dicho_na)
+    fuera_na = {} if cfg.get("heredada") else no_aplican(items, leidos, dicho_na, cfg, pesos)
     for i in items: i["na"] = fuera_na.get(i["clave"], "")
     if pesos:
         ponderacion.repartir(wb, items, app, pesos, norma, COMP_FILE)
@@ -1072,7 +1120,7 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None, pe
             if i.get("por_coord"): nota = f"{nota or ''} Archivos tomados del Excel del coordinador.".strip()
             for a in hall: destinos[id(a)].append(i)
         elif mano and antes != "Abierto" and not i["archivos"]: sin_respaldo.append(i)
-        if i["na"]: nota = f"NO APLICA, no suma ni resta. {i['na']}."
+        if i["na"]: nota = f"{'NO OBLIGATORIO' if i['na'].startswith('Recomendable') else 'NO APLICA'}, no suma ni resta. {i['na']}."
         if texto_auto:
             celda("archivos").value = texto
             if texto: celda("archivos").alignment = Alignment(wrap_text=True, vertical="center", horizontal="left")
@@ -1097,7 +1145,7 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None, pe
         if not ds and not a["motivo"]:
             obs = "Con sugerencias por aceptar" if sugeridos[id(a)] else "Ni el nombre ni sus títulos corresponden a una fila de la lista" if a["lee"] == "si" else "El nombre no corresponde a una fila de la lista"
             if a["tipo_info"] in AJENOS and not sugeridos[id(a)]: obs = f"{a['tipo_info']}: no es un entregable de diseño"
-            else: sueltos.append(a)
+            elif not a["general"] and not a["coord"]: sueltos.append(a)
         a["obs"] = obs
         a["clasif"], a["confianza"], a["disc"], a["base"] = contenido.clasificar(a, ds, sugeridos[id(a)], norma)
         if a["clasif"] == "Fila complementaria propuesta": a["obs"] = obs = f"El maestro no tiene fila para esto. Propongo: {a['propuesta']}"

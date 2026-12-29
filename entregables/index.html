@@ -109,7 +109,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
   <div class="scroll"><table><thead id="sumhead"></thead><tbody id="sumbody"></tbody></table></div>
   <div id="notes"></div>
   <h2>4. Entregables por disciplina</h2>
-  <p><label>Ver <select id="filter"><option value="">todos</option><option value="falta">los que no tienen archivo</option><option value="duda">los que tienen sugerencias por aceptar</option><option value="na">los que no aplican</option><option value="si">los que tienen archivo</option></select></label></p>
+  <p><label>Ver <select id="filter"><option value="">todos</option><option value="falta">los que no tienen archivo</option><option value="duda">los que tienen sugerencias por aceptar</option><option value="na">los que no aplican o son recomendables</option><option value="si">los que tienen archivo</option></select></label></p>
   <p id="pending" hidden><button class="b main" id="apply">Aplicar mis cambios y recalcular</button> <span id="pendingtext"></span></p>
   <datalist id="files"></datalist>
   <div id="list"></div>
@@ -122,7 +122,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "14", READER = "11";      // READER cambia solo si cambia la lectura: así no se vuelve a abrir todo
+const VERSION = "15", READER = "11";      // READER cambia solo si cambia la lectura: así no se vuelve a abrir todo
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -513,7 +513,8 @@ const weightKey = () => scopeKey().replace("alcance", "pesos");
 function drawWeights(p) {
   if (!p || $("weights").dataset.edited) return;                   // un recálculo de fondo no borra lo que se está escribiendo
   $("weights").replaceChildren(...Object.entries(KINDS).map(([k, t]) => el("label", {}, el("input", { type: "number", min: 0, max: 100, step: 1, value: p[k], name: k }), ` % ${t}`)),
-    el("label", {}, el("input", { type: "checkbox", checked: p.complementos, name: "complementos" }), " Los complementos propuestos también suman al avance ", el("small", { textContent: "no están en el maestro; sin marcar, solo se listan" })));
+    el("label", {}, el("input", { type: "checkbox", checked: p.complementos, name: "complementos" }), " Los complementos propuestos también suman al avance ", el("small", { textContent: "no están en el maestro; sin marcar, solo se listan" })),
+    el("label", {}, el("input", { type: "checkbox", checked: p.preliminares ?? true, name: "preliminares" }), " Exigir los informes de predimensionamiento ", el("small", { textContent: "desmárcalo si el proyecto empezó antes de esa exigencia; los que ya existan siguen sumando" })));
 }
 function readWeights() {
   const p = Object.fromEntries([...$("weights").querySelectorAll("input")].map(i => [i.name, i.type === "checkbox" ? i.checked : i.valueAsNumber])), v = Object.keys(KINDS).map(k => p[k]);
@@ -579,7 +580,7 @@ function drawResult() {
   const block = (title, list, open) => list.length ? [el("details", { open: !!open }, el("summary", { textContent: `${title} (${list.length})` }), el("ul", {}, ...list.map(t => el("li", { textContent: t }))))] : [];
   $("notes").replaceChildren(
     ...block("Disciplinas sin ningún archivo en Trimble", r.sin_archivos, true),
-    ...block("Entregables que no aplican: no suman ni restan. Se pueden volver a exigir en la lista de abajo", r.items.filter(i => i.na).map(i => `${i.hoja} fila ${i.fila}: ${i.nombre} · ${i.na}`), true),
+    ...block("Entregables que no aplican o que solo son recomendables: no suman ni restan. Se pueden volver a exigir en la lista de abajo", r.items.filter(i => i.na).map(i => `${i.hoja} fila ${i.fila}: ${i.nombre} · ${i.na}`), true),
     ...block("Correcciones hechas a las fórmulas del Excel", r.cambios),
     ...block("Estados escritos a mano sin archivo que los respalde", r.sin_respaldo),
     ...[[true, "Con una fila probable: acéptala abajo para que sume al avance"], [false, "Planos, modelos y documentos sin una fila en el Excel: están clasificados y no cambian el avance"]].flatMap(([c, title]) => block(title, r.sueltos.filter(f => f.sugerido === c).map(f => `${f.disc} · ${f.clasif} · confianza ${f.confianza.toLowerCase()} · ${f.ruta}${f.dice ? ` · Dice: ${f.dice}` : f.como ? ` · ${f.como}` : ""}`))),
@@ -612,7 +613,7 @@ function itemRow(i) {
   const draw = () => {
     const routes = i.archivos.map(a => a.ruta), field = el("input", { type: "text", placeholder: "Escribe parte del nombre del archivo", ariaLabel: `Archivo para ${i.nombre}` });
     field.setAttribute("list", "files");
-    box.replaceChildren(el("p", {}, el("span", { className: "st " + (i.na ? "Abierto" : i.estado.split(" ").pop()), textContent: i.na ? "No aplica" : i.estado }), " · ", el("b", { textContent: i.nombre }), ` · ${i.espacio} · fila ${i.fila}${i.nivel ? ` · ${KINDS[i.nivel].toLowerCase()}, pesa ${pct(i.peso)} de su bloque` : ""} `, ...(i.complemento ? [el("span", { className: "tag", textContent: "Complemento propuesto" })] : [])),
+    box.replaceChildren(el("p", {}, el("span", { className: "st " + (i.na ? "Abierto" : i.estado.split(" ").pop()), textContent: i.na ? (i.na.startsWith("Recomendable") ? "Recomendable" : "No aplica") : i.estado }), " · ", el("b", { textContent: i.nombre }), ` · ${i.espacio} · fila ${i.fila}${i.nivel ? ` · ${KINDS[i.nivel].toLowerCase()}, pesa ${pct(i.peso)} de su bloque` : ""} `, ...(i.complemento ? [el("span", { className: "tag", textContent: "Complemento propuesto" })] : [])),
       ...i.archivos.slice(0, 12).map(a => el("p", {}, `✓ ${a.ruta} `, el("button", { className: "link", textContent: "Quitar", ariaLabel: `Quitar ${a.nombre}`, onclick: () => { change(i, routes.filter(x => x !== a.ruta)); draw(); } }), ...why(a))),
       ...(i.archivos.length > 12 ? [el("p", { textContent: `… y ${i.archivos.length - 12} más, en la hoja ARCHIVOS TRIMBLE` })] : []),
       ...(i.nota ? [el("p", {}, el("small", { textContent: i.nota }))] : []),
@@ -678,7 +679,7 @@ $("apply").onclick = task(() => refill());
 $("scope").onchange = e => { const v = e.target.value; if (v) rescope(v === "*" ? setup.espacios.map(s => s.nombre) : [v], v === "*"); };
 $("weights").oninput = () => { $("weights").dataset.edited = "1"; };
 $("useweights").onclick = task(async () => { weights = readWeights(); delete $("weights").dataset.edited; keepWeights(); await refill(); });
-$("resetweights").onclick = task(async () => { delete $("weights").dataset.edited; weights = { modelo: 40, general: 30, detalle: 20, documento: 10, complementos: false }; keepWeights(); await refill(); });
+$("resetweights").onclick = task(async () => { delete $("weights").dataset.edited; weights = { modelo: 40, general: 30, detalle: 20, documento: 10, complementos: false, preliminares: true }; keepWeights(); await refill(); });
 $("coord").onchange = e => { try { localStorage.setItem(coordKey(), e.target.value); } catch { /* vale mientras la página esté abierta */ } if (out) task(() => refill())(); };
 $("evaluate").onclick = task(async () => { chosen = { evaluar: setup.espacios.filter(isOn).map(s => s.nombre), urbanismo: setup.urbanismo, hojas: Object.fromEntries(setup.hojas.map(h => [h.id, h.si])) }; keepScope(); await create(proposal); });
 $("create").onclick = task(() => create(false));
