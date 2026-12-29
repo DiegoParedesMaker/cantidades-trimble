@@ -1,6 +1,7 @@
 {
-  "activo": false,
+  "activo": true,
   "usuarios": [
-    "860029d1ab7e1145808ad5b0163e15ec73895b56e3954f65c9f3adc1c53e5e4d"
+    "860029d1ab7e1145808ad5b0163e15ec73895b56e3954f65c9f3adc1c53e5e4d",
+    "6b50cb8a94a0fa5844bcd431a61087de445a5fc448fc3fb5285f734bd8d19e7e"
   ]
 }
