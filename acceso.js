@@ -10,11 +10,20 @@ const estilo = document.createElement("style");
 estilo.textContent = `html[data-acceso=espera] body>:not(h1):not(#status),html[data-acceso=no] body>:not(h1):not(#acceso){display:none!important}`;
 document.head.append(estilo);
 
-function sinAcceso(text) {
+const ADMINISTRADOR = "diegoparedes@planinge.com";       // a donde llegan las solicitudes; es visible en el aviso
+function sinAcceso(text, correo) {
   document.documentElement.dataset.acceso = "no";
-  const p = document.getElementById("acceso") || document.createElement("p");
-  p.id = "acceso"; p.setAttribute("role", "alert"); p.textContent = text;
-  document.body.append(p);
+  const make = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  const app = document.querySelector("h1").textContent;
+  document.getElementById("acceso")?.remove();
+  const box = make("div", { id: "acceso" }, make("p", {}, text));
+  box.setAttribute("role", "alert");
+  if (correo) {
+    const link = make("a", { target: "_blank", rel: "noopener", href: `mailto:${ADMINISTRADOR}?subject=${encodeURIComponent(`Solicitud de acceso: ${app}`)}&body=${encodeURIComponent(`Hola, solicito acceso al aplicativo «${app}» de Trimble Connect.\r\n\r\nMi usuario de Trimble es: ${correo}\r\n`)}` }, "Solicitar acceso");
+    link.style.cssText = "display:inline-block;padding:7px 12px;border-radius:3px;background:#0063a3;color:#fff;text-decoration:none";
+    box.append(link, make("p", {}, "Se abre un correo ya redactado; solo falta enviarlo. Si no se abre, escribe a ", make("strong", {}, ADMINISTRADOR), " e indica tu usuario y el nombre del aplicativo."));
+  } else box.append(make("p", {}, "Administrador: ", make("strong", {}, ADMINISTRADOR)));
+  document.body.append(box);
   return false;
 }
 
@@ -46,7 +55,7 @@ async function autorizado(ws) {
   if (!correo) return sinAcceso("Trimble Connect no informó cuál es tu usuario. Recarga la página; si sigue igual, avisa al administrador.");
   const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(correo)));
   const huella = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
-  if (!lista.usuarios.includes(huella)) return sinAcceso(`Sin permiso. El usuario ${correo} no está autorizado para usar este aplicativo. Pide acceso al administrador.`);
+  if (!lista.usuarios.includes(huella)) return sinAcceso(`Sin permiso. El usuario ${correo} no está autorizado para usar este aplicativo.`, correo);
   delete document.documentElement.dataset.acceso;
   mostrarUsuario(correo);
   return true;
