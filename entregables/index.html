@@ -17,6 +17,7 @@ button,input,select{font:inherit}input[type=text],input[type=number],select{padd
 th,td{padding:5px 6px;text-align:left;border-bottom:1px solid #e0e1e9;vertical-align:top}thead th{background:#0063a3;color:#fff}.n{text-align:right;font-variant-numeric:tabular-nums}
 .checks label{display:block;padding:2px 0}.checks small,td small{color:#585c65}
 details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
+#items{list-style:none;margin:0 0 8px;padding:0;border:1px solid #e0e1e9;max-height:300px;overflow:auto}#items li{padding:5px 8px;border-bottom:1px solid #e0e1e9}body.pc .online,body:not(.pc) .offline{display:none}
 #big{font-size:28px;font-weight:700;color:#0063a3;margin:0}
 .st{white-space:nowrap;font-weight:600}.st.Abierto{color:#ab1f26}.st.curso{color:#8a5300}.st.Completado{color:#1e6b2e}
 .item{border-top:1px solid #e0e1e9;padding:6px 0;overflow-wrap:anywhere}.item p{margin:2px 0}.tag{background:#fff2cc;padding:0 4px;border-radius:3px;font-size:12px}
@@ -27,22 +28,28 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 <body>
 <h1>Entregables mínimos</h1>
 <p id="status" role="status">Conectando…</p>
-<details id="local"><summary>Usar una carpeta de este computador</summary>
+<details id="local" class="offline"><summary>Usar una carpeta de este computador</summary>
   <label>Carpeta del proyecto, con 01_COMPARTIDA, 02_PUBLICADA y 03_GENERAL <input type="file" id="folder" webkitdirectory multiple></label></details>
 
 <div id="work" hidden>
-  <p id="count"></p>
+  <p><span id="count"></span> <button class="b online" id="reread">Volver a leer Trimble</button></p>
   <h2>1. Escoge cómo empezar</h2>
   <div id="have">
     <label for="book">Excel de entregables que ya existe en el proyecto</label>
     <select id="book"></select> <button class="b main" id="fill">Diligenciar este Excel</button>
   </div>
   <p id="nohave" hidden>No encontré un Excel de entregables mínimos en este proyecto. Créalo con la configuración de abajo.</p>
-  <label>O abre uno de este computador <input type="file" id="bookfile" accept=".xlsx"></label>
+  <p><button class="b online" id="pickbook">Abrir otro Excel de Trimble</button><label class="offline">O abre uno de este computador <input type="file" id="bookfile" accept=".xlsx"></label></p>
+  <div id="browser" hidden>
+    <h3 id="browsertitle"></h3>
+    <nav id="path" aria-label="Carpeta actual"></nav>
+    <ul id="items"></ul>
+    <button class="b" id="closebrowser">Cerrar</button>
+  </div>
 
   <details id="config"><summary>Crear el Excel específico desde el maestro</summary>
     <p id="master"></p>
-    <label>Escoger el maestro en este computador <input type="file" id="masterfile" accept=".xlsx"></label>
+    <p><button class="b online" id="pickmaster">Escoger el maestro en Trimble</button><label class="offline">Escoger el maestro en este computador <input type="file" id="masterfile" accept=".xlsx"></label></p>
     <h3>Proyecto</h3>
     <label>Código para la nomenclatura <input type="text" id="code" size="8" maxlength="8"></label>
     <h3>Espacios del proyecto</h3>
@@ -65,8 +72,10 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 <div id="result" hidden>
   <h2>2. Avance</h2>
   <p id="big"></p><p id="bigtext"></p>
-  <button class="b main" id="save">Descargar Excel</button>
-  <p>Para guardarlo en línea, súbelo a la carpeta del proyecto en Trimble con el mismo nombre. La próxima vez el aplicativo lo encuentra y conserva tus cambios. Si el Excel abre sin valores, pulsa <b>Habilitar edición</b>.</p>
+  <p class="online" id="target"><label>Carpeta de Trimble para guardar el Excel <select id="dest"></select></label></p>
+  <p class="online" id="targetnote"></p>
+  <button class="b main online" id="upload">Guardar en Trimble</button><button class="b" id="save">Descargar Excel</button>
+  <p>La próxima vez el aplicativo encuentra el Excel en el proyecto y conserva tus cambios. Si al abrirlo no muestra valores, pulsa <b>Habilitar edición</b>.</p>
   <p>Un archivo en 01_COMPARTIDA o 03_GENERAL vale como <b>En curso</b> (60 %). En 02_PUBLICADA vale como <b>Completado</b>. El aplicativo mira el nombre y la carpeta: no revisa la calidad del plano.</p>
   <div class="scroll"><table><thead id="sumhead"></thead><tbody id="sumbody"></tbody></table></div>
   <div id="notes"></div>
@@ -80,7 +89,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "1";
+const VERSION = "2";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -89,7 +98,7 @@ const isBook = f => /entregables.*m[ií]nimos.*\.xlsx$/i.test(f.name.normalize("
 const isMaster = f => isBook(f) && /maestro/i.test(f.name);
 const MAX_DWG = 60e6, MAX_PLANS = 30;
 
-let ws, project, base, files = [], setup, plans = [], input, out, manual = {}, touched = new Set(), busy = false;
+let ws, project, base, rootId, folders = [], files = [], setup, plans = [], input, out, manual = {}, touched = new Set(), busy = false;
 
 // Una sola tarea a la vez; los botones quedan apagados mientras corre.
 const task = fn => async () => {
@@ -127,13 +136,15 @@ async function askToken() {
 }
 
 // El acceso solo se envía a servidores de Trimble Connect.
-async function api(url) {
+async function api(url, post) {
   url = new URL(url, base);
   if (url.protocol !== "https:" || !url.hostname.endsWith(".connect.trimble.com")) throw new Error("Servidor de Trimble inesperado.");
   const headers = { Authorization: "Bearer " + await getToken() };
-  let r = await fetch(url, { headers });
-  if (r.status === 429 || r.status >= 500) { await new Promise(done => setTimeout(done, 2000)); r = await fetch(url, { headers }); }
-  if (!r.ok) throw new Error(`Trimble respondió ${r.status} al consultar los archivos.`);
+  if (post) headers["Content-Type"] = "application/json";
+  let r = await fetch(url, post ? { method: "POST", headers, body: JSON.stringify(post) } : { headers });
+  if (post && r.status === 403) throw new Error("Trimble no te da permiso de escritura en esa carpeta. Escoge otra o descarga el Excel.");
+  if (!post && (r.status === 429 || r.status >= 500)) { await new Promise(done => setTimeout(done, 2000)); r = await fetch(url, { headers }); }
+  if (!r.ok) throw new Error(`Trimble respondió ${r.status} al ${post ? "guardar el archivo" : "consultar los archivos"}.`);
   return { body: await r.json(), next: r.headers.get("Link")?.match(/<([^>]+)>;\s*rel="?next/i)?.[1] };
 }
 
@@ -147,7 +158,8 @@ async function listFolder(id) {
 // Recorre todas las carpetas, seis a la vez. Si una falla, se detiene: un listado incompleto daría un avance falso.
 async function walk(rootId) {
   const found = [], queue = [{ id: rootId, path: "" }];
-  let active = 0, folders = 0;
+  let active = 0, read = 0;
+  folders = [];
   await new Promise((done, fail) => {
     const next = () => {
       if (!queue.length && !active) return done();
@@ -157,11 +169,11 @@ async function walk(rootId) {
           for (const i of list) {
             const name = i.name || i.nm || "", path = f.path + name;
             if (!i.id || !name) continue;
-            if (!/^(FOLDER|DIR)/i.test(i.type || i.tp || "")) found.push({ id: i.id, versionId: i.versionId, name, ruta: path, size: i.size });
-            else if (!/ARCHIVAD/i.test(name) || f.path) queue.push({ id: i.id, path: path + "/" });
+            if (!/^(FOLDER|DIR)/i.test(i.type || i.tp || "")) found.push({ id: i.id, versionId: i.versionId, name, ruta: path, size: i.size, parentId: f.id });
+            else if (!/ARCHIVAD/i.test(name) || f.path) { folders.push({ id: i.id, ruta: path }); queue.push({ id: i.id, path: path + "/" }); }
           }
-          active--; folders++;
-          say(`Leyendo el proyecto: ${folders} carpetas y ${found.length} archivos…`);
+          active--; read++;
+          say(`Leyendo el proyecto: ${read} carpetas y ${found.length} archivos…`);
           next();
         }).catch(fail);
       }
@@ -177,7 +189,7 @@ async function bytesOf(file) {
   const { body: { url } } = await api(`files/fs/${encodeURIComponent(file.id)}/downloadurl${version}`);
   if (!/^https:/.test(url)) throw new Error(`Trimble no entregó la descarga de ${file.name}.`);
   let r;                                       // la dirección va firmada: no lleva el acceso
-  try { r = await fetch(url); } catch { throw new Error(`Trimble no dejó descargar ${file.name}. Descárgalo y ábrelo desde este computador.`); }
+  try { r = await fetch(url); } catch { throw new Error(`Trimble no dejó descargar ${file.name}. Intenta de nuevo.`); }
   if (!r.ok) throw new Error(`La descarga de ${file.name} respondió ${r.status}.`);
   return new Uint8Array(await r.arrayBuffer());
 }
@@ -193,7 +205,7 @@ function engine(message) {
 }
 const listing = () => files.map(f => ({ ruta: f.ruta }));
 
-// El maestro no se publica con el aplicativo: se toma del proyecto o del computador y queda guardado en este navegador.
+// El maestro no se publica con el aplicativo: se toma de Trimble y queda guardado en este navegador.
 const master = {
   get() { try { return JSON.parse(localStorage.getItem("entregables-maestro")); } catch { return null; } },
   keep(name, bytes) { let s = ""; for (const b of bytes) s += String.fromCharCode(b); try { localStorage.setItem("entregables-maestro", JSON.stringify({ name, data: btoa(s) })); } catch { /* sin espacio: se pide cada vez */ } }
@@ -201,15 +213,43 @@ const master = {
 let masterFile;
 function drawMaster() {
   const found = masterFile || files.find(isMaster), saved = master.get();
-  $("master").textContent = found ? `Maestro: ${found.name}.` : saved ? `Maestro: ${saved.name}, guardado en este navegador.` : "Falta el Excel maestro. Escógelo una vez y queda guardado en este navegador.";
+  $("master").textContent = found ? `Maestro: ${found.name}.` : saved ? `Maestro: ${saved.name}, guardado en este navegador.` : "Falta el Excel maestro. Escógelo una vez, en este proyecto o en otro de Trimble, y queda guardado en este navegador.";
 }
 async function masterBytes() {
   const f = masterFile || files.find(isMaster), saved = master.get();
   if (f) { const bytes = await bytesOf(f); return { name: f.name, bytes }; }
   if (saved) return { name: saved.name, bytes: Uint8Array.from(atob(saved.data), c => c.charCodeAt(0)) };
-  $("config").open = true; $("masterfile").focus();
-  throw new Error("Falta el Excel maestro: escógelo en este computador.");
+  $("config").open = true;
+  throw new Error("Falta el Excel maestro: escógelo antes de crear el Excel.");
 }
+
+// Explorador de carpetas de Trimble, en este proyecto o en otro del mismo servidor.
+let trail = [], onPick;
+async function browse(title, done) {
+  onPick = done; $("browsertitle").textContent = title; $("browser").hidden = false;
+  await openFolder({ id: rootId, name: project.name || "Proyecto" }, 0);
+  $("browser").scrollIntoView({ block: "nearest" });
+}
+const drawItems = list => {
+  $("path").replaceChildren(el("button", { className: "link", textContent: "Proyectos", onclick: task(openProjects) }), ...trail.flatMap((f, i) => [" / ", el("button", { className: "link", textContent: f.name, onclick: task(() => openFolder(f, i)) })]));
+  $("items").replaceChildren(...list.length ? list : [el("li", { textContent: "Aquí no hay carpetas ni archivos .xlsx." })]);
+};
+async function openProjects() {
+  say("Abriendo tus proyectos…");
+  const { body } = await api("projects");
+  trail = [];
+  drawItems(body.filter(p => p.rootId).sort((a, b) => a.name.localeCompare(b.name, "es")).map(p => el("li", {}, el("button", { className: "link", textContent: "📁 " + p.name, onclick: task(() => openFolder({ id: p.rootId, name: p.name }, 0)) }))));
+  say("Escoge el proyecto.");
+}
+async function openFolder(folder, at = trail.length) {
+  say(`Abriendo ${folder.name}…`);
+  const list = (await listFolder(folder.id)).map(i => ({ id: i.id, versionId: i.versionId, name: i.name || i.nm || "", folder: /^(FOLDER|DIR)/i.test(i.type || i.tp || ""), parentId: folder.id }))
+    .filter(i => i.id && (i.folder || /\.xlsx$/i.test(i.name))).sort((a, b) => b.folder - a.folder || a.name.localeCompare(b.name, "es", { numeric: true }));
+  trail = [...trail.slice(0, at), folder];
+  drawItems(list.map(i => el("li", {}, el("button", { className: "link", textContent: (i.folder ? "📁 " : "📄 ") + i.name, onclick: task(() => i.folder ? openFolder(i) : pick(i)) }))));
+  say("Escoge el Excel.");
+}
+async function pick(file) { $("browser").hidden = true; await onPick(file); }
 
 async function detect() {
   say("Reconociendo los espacios del proyecto. La primera vez puede tardar un minuto…");
@@ -265,13 +305,48 @@ async function create() {
   if (cfg.espacios.some(e => !Number.isInteger(e.etapa) || e.etapa < 1 || e.etapa > 20)) throw new Error("La etapa de cada espacio debe ser un número entre 1 y 20.");
   const m = await masterBytes(), { xlsx } = await engine({ op: "generar", excel: m.bytes, cfg });
   master.keep(m.name, m.bytes);
-  await fill(xlsx, `${cfg.codigo}_CRD_EntregablesMínimos.xlsx`);
+  let name = `${cfg.codigo}_CRD_EntregablesMínimos.xlsx`;           // uno nuevo nunca toma el nombre de otro que ya está en el proyecto
+  for (let n = 2; files.some(f => f.name.normalize("NFC").toLowerCase() === name.toLowerCase()); n++) name = `${cfg.codigo}_CRD_EntregablesMínimos_${n}.xlsx`;
+  await fill(xlsx, name);
 }
 
-async function fill(bytes, name) {
-  input = { bytes, name }; manual = {};
+async function fill(bytes, name, source) {
+  input = { bytes, name, source }; manual = {};
+  drawTarget();
   await refill();
 }
+// Un Excel que ya estaba en este proyecto vuelve a su carpeta como versión nueva; uno creado aquí va a la carpeta que se escoja.
+function drawTarget() {
+  const own = input.source && folders.some(f => f.id === input.source.parentId) || input.source?.parentId === rootId;
+  if (!own) input.source = undefined;
+  $("target").hidden = own;
+  const best = folders.find(f => /^03_GENERAL\/PREMISAS$/i.test(f.ruta)) || folders.find(f => /^03_GENERAL$/i.test(f.ruta));
+  $("dest").replaceChildren(...[...folders].sort((a, b) => a.ruta.localeCompare(b.ruta, "es")).map(f => el("option", { value: f.id, textContent: f.ruta, selected: f === best })));
+  $("targetnote").textContent = own ? `Al guardar se envía a Trimble una versión nueva de ${input.name}, en su misma carpeta.` : `Se guardará con el nombre ${input.name}.`;
+}
+async function upload() {
+  if (touched.size) throw new Error("Aplica primero tus cambios para que queden en el Excel.");
+  const parentId = input.source?.parentId || $("dest").value, same = list => list.find(i => (i.name || i.nm || "").normalize("NFC") === input.name.normalize("NFC"));
+  say("Revisando la carpeta en Trimble…");
+  const before = same(await listFolder(parentId));
+  if (input.source && before?.versionId !== input.source.versionId) throw new Error(`${input.name} cambió en Trimble después de que lo abriste. Vuelve a diligenciarlo para no pisar ese cambio.`);
+  if (!input.source && before) throw new Error(`Ya hay un ${input.name} en esa carpeta. Escoge otra.`);
+  say(`Guardando ${input.name} en Trimble…`);
+  const { body: { uploadId, uploadURL } } = await api("files/fs/initiate", { parentId, parentType: "FOLDER", name: input.name });
+  if (!uploadId || !/^https:/.test(uploadURL)) throw new Error("Trimble no abrió la carga del archivo. Descarga el Excel y súbelo a la carpeta.");
+  let r;                                       // la dirección va firmada: no lleva el acceso
+  try { r = await fetch(uploadURL, { method: "PUT", body: new Blob([out.xlsx]) }); } catch { /* se informa abajo */ }
+  if (!r?.ok) throw new Error("Trimble no recibió el archivo. Descarga el Excel y súbelo a la carpeta.");
+  await api("files/fs/commit", { uploadId });
+  const after = same(await listFolder(parentId));                  // solo se dice que quedó si Trimble ya lo muestra
+  if (!after || after.versionId === before?.versionId) return say("Trimble recibió el archivo, pero todavía no lo muestra. Revisa la carpeta en un momento.", true);
+  const ruta = [folders.find(f => f.id === parentId)?.ruta, input.name].filter(Boolean).join("/"), saved = { id: after.id, versionId: after.versionId, name: input.name, ruta, parentId };
+  files = [...files.filter(f => f.id !== after.id), saved];
+  input = { bytes: out.xlsx, name: input.name, source: saved };    // lo guardado es la base de los próximos cambios
+  drawTarget(); drawBooks(ruta);
+  say(`Guardado en Trimble: ${ruta}`);
+}
+
 async function refill(alias) {
   const r = await engine({ op: "diligenciar", excel: input.bytes, archivos: listing(), manual, alias });
   out = r; touched.clear(); $("pending").hidden = true;
@@ -351,7 +426,14 @@ $("apply").onclick = task(() => refill());
 $("create").onclick = task(create);
 $("readplans").onclick = task(readPlans);
 $("addspace").onclick = () => { const s = { nombre: "", tipo: "otro", etapa: 1, alias: "" }; setup.espacios.push(s); const r = spaceRow(s); $("spaces").append(r); r.querySelector("input").focus(); };
-$("fill").onclick = task(async () => { const f = files.find(f => f.ruta === $("book").value); say(`Descargando ${f.name}`); await fill(await bytesOf(f), f.name); });
+$("fill").onclick = task(async () => { const f = files.find(f => f.ruta === $("book").value); say(`Descargando ${f.name}`);
+  if (!f.local) f.versionId = (await listFolder(f.parentId)).find(i => i.id === f.id)?.versionId || f.versionId;      // siempre la última versión
+  await fill(await bytesOf(f), f.name, f.local ? undefined : f); });
+$("upload").onclick = task(upload);
+$("reread").onclick = task(async () => { files = await walk(rootId); $("result").hidden = true; await start(); });
+$("closebrowser").onclick = () => { $("browser").hidden = true; };
+$("pickbook").onclick = task(() => browse("Escoge el Excel de entregables", async f => { say(`Descargando ${f.name}`); await fill(await bytesOf(f), f.name, f); }));
+$("pickmaster").onclick = task(() => browse("Escoge el Excel maestro", async f => { masterFile = f; drawMaster(); say(`Maestro escogido: ${f.name}.`); }));
 $("bookfile").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) task(async () => fill(new Uint8Array(await f.arrayBuffer()), f.name))(); };
 $("masterfile").onchange = e => { const f = e.target.files[0]; if (f) { masterFile = { name: f.name, local: f }; drawMaster(); } };
 $("folder").onchange = e => { const list = [...e.target.files]; if (list.length) task(async () => {
@@ -359,13 +441,18 @@ $("folder").onchange = e => { const list = [...e.target.files]; if (list.length)
   await start();
 })(); };
 
+function drawBooks(chosen) {
+  const books = files.filter(f => isBook(f) && !isMaster(f));
+  $("book").replaceChildren(...books.map(f => el("option", { value: f.ruta, textContent: f.ruta, selected: f.ruta === chosen })));
+  $("have").hidden = !books.length; $("nohave").hidden = !!books.length;
+  return books;
+}
 async function start() {
   if (!files.length) throw new Error("El proyecto no tiene archivos.");
   if (!files.some(f => /^0\d_(COMPARTIDA|PUBLICADA|GENERAL)\//i.test(f.ruta))) say("Aviso: no veo 01_COMPARTIDA, 02_PUBLICADA ni 03_GENERAL en la raíz.", true);
-  const books = files.filter(f => isBook(f) && !isMaster(f));
-  $("book").replaceChildren(...books.map(f => el("option", { value: f.ruta, textContent: f.ruta })));
-  $("have").hidden = !books.length; $("nohave").hidden = !!books.length; $("config").open = !books.length;
-  $("count").textContent = `${files.length} archivos encontrados en el proyecto, sin contar 00_ARCHIVADA.`;
+  const books = drawBooks();
+  $("config").open = !books.length;
+  $("count").textContent = `${files.length} archivos ${project ? "leídos en línea de Trimble" : "encontrados en la carpeta"}, sin contar 00_ARCHIVADA.`;
   await detect(); drawSetup(); drawMaster();
   $("work").hidden = false;
   say(books.length ? "Encontré un Excel de entregables en el proyecto. Puedes diligenciarlo o crear uno nuevo desde el maestro." : "Revisa la configuración y crea el Excel del proyecto.");
@@ -373,7 +460,7 @@ async function start() {
 
 task(async () => {
   if (!await checkVersion()) return;
-  if (window.parent === window) { $("local").open = true; return say("Esta página se abre desde el menú izquierdo de Trimble Connect. Aquí puedes probarla con una carpeta de este computador."); }
+  if (window.parent === window) { document.body.className = "pc"; $("local").open = true; return say("Esta página se abre desde el menú izquierdo de Trimble Connect. Aquí puedes probarla con una carpeta de este computador."); }
   ws = await TrimbleConnectWorkspace.connect(window.parent, (event, arg) => {
     if (event === "extension.accessToken" && arg.data !== "pending") { token = Promise.resolve(arg.data); tokenAt = Date.now(); waiters.forEach(done => done(arg.data)); waiters = []; }
   }, 30000);
@@ -383,7 +470,7 @@ task(async () => {
   const region = (await api("regions")).body.find(r => r.location === project.location)?.["tc-api"];
   if (!region) throw new Error("No se encontró el servidor de este proyecto.");
   base = new URL(region).origin + "/tc/api/2.0/";
-  const { body: { rootId } } = await api(`projects/${encodeURIComponent(project.id)}`);
+  ({ body: { rootId } } = await api(`projects/${encodeURIComponent(project.id)}`));
   files = await walk(rootId);
   await start();
 })();
