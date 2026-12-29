@@ -62,6 +62,10 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
   </div>
   <p id="nohave" hidden>Este proyecto no tiene todavía un Excel de entregables mínimos guardado en Trimble.</p>
   <p><button class="b online" id="pickbook">Abrir otro Excel de Trimble</button><label class="offline">O abre uno de este computador <input type="file" id="bookfile" accept=".xlsx"></label></p>
+  <h3>Excel que lleva el coordinador</h3>
+  <p>Si el coordinador ya diligencia un Excel de entregables, el aplicativo toma los archivos asignados allí que existan en Trimble, y muestra en qué filas difieren los dos avances. Su Excel no se modifica.</p>
+  <p><label for="coord">Comparar con</label> <select id="coord"></select></p>
+  <p id="coordnote"></p>
   <div id="browser" hidden>
     <h3 id="browsertitle"></h3>
     <nav id="path" aria-label="Carpeta actual"></nav>
@@ -92,6 +96,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
   <h2>3. Avance</h2>
   <p id="scopeis"></p>
   <p id="big"></p><p id="bigtext"></p>
+  <div id="coordres"></div>
   <p class="online" id="target"><label>Carpeta de Trimble para guardar el Excel <select id="dest"></select></label></p>
   <p class="online" id="targetnote"></p>
   <button class="b main online" id="upload">Guardar en Trimble</button><button class="b" id="save">Descargar Excel</button>
@@ -113,7 +118,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "11";
+const VERSION = "12", READER = "11";      // READER cambia solo si cambia la lectura: así no se vuelve a abrir todo
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -196,7 +201,7 @@ async function walk(rootId) {
           for (const i of list) {
             const name = i.name || i.nm || "", path = f.path + name;
             if (!i.id || !name) continue;
-            if (!/^(FOLDER|DIR)/i.test(i.type || i.tp || "")) found.push({ id: i.id, versionId: i.versionId, name, ruta: path, size: i.size, parentId: f.id });
+            if (!/^(FOLDER|DIR)/i.test(i.type || i.tp || "")) found.push({ id: i.id, versionId: i.versionId, name, ruta: path, size: i.size, parentId: f.id, modified: i.modifiedOn || "" });
             else if (!/ARCHIVAD/i.test(name) || f.path) { folders.push({ id: i.id, ruta: path }); queue.push({ id: i.id, path: path + "/" }); }
           }
           active--; read++;
@@ -249,7 +254,7 @@ let turn = 0;
 const cache = {
   open() { return this.db ??= new Promise(done => { const q = indexedDB.open("entregables-lecturas", 1); q.onupgradeneeded = () => q.result.createObjectStore("l"); q.onsuccess = () => done(q.result); q.onerror = () => done(null); }).catch(() => null); },
   async run(mode, fn) { const db = await this.open(); if (!db) return; return new Promise(done => { try { const q = fn(db.transaction("l", mode).objectStore("l")); q.onsuccess = () => done(q.result); q.onerror = () => done(); } catch { done(); } }); },
-  key: f => [VERSION, f.id || f.ruta, f.versionId || `${f.size}-${f.local?.lastModified}`].join("|"),
+  key: f => [READER, f.id || f.ruta, f.versionId || `${f.size}-${f.local?.lastModified}`].join("|"),
   get(f) { return this.run("readonly", s => s.get(this.key(f))); },
   set(f, v) { return this.run("readwrite", s => s.put(v, this.key(f))); },
   async clean() { const old = (await this.run("readonly", s => s.getAllKeys()) || []).filter(k => !k.startsWith(VERSION + "|")); for (const k of old) await this.run("readwrite", s => s.delete(k)); }
@@ -497,8 +502,47 @@ async function upload() {
   say(`Guardado en Trimble: ${ruta}`);
 }
 
+// Excel del coordinador: uno con el formato de entregables que no haya hecho este aplicativo. Se prefiere el de la torre que se evalúa y, entre copias, el más reciente.
+let coord = { list: [], bytes: new Map() };
+const coordKey = () => scopeKey().replace("alcance", "coordinador");
+async function findCoord() {
+  const nums = (setup?.espacios || []).filter(s => isOn(s) && s.tipo === "torre").map(s => +s.nombre.match(/\d+/)?.[0]), all = nums.length === setup?.espacios.filter(s => s.tipo === "torre").length;
+  const fit = f => { const m = f.name.match(/(?:TORRE|T)[ _-]?0*(\d+)(?!\d)/i); return !m ? 1 : nums.includes(+m[1]) ? (all ? 1 : 2) : 0; };
+  const list = files.filter(f => isBook(f) && !isMaster(f)).sort((a, b) => fit(b) - fit(a) || (Date.parse(b.modified) || 0) - (Date.parse(a.modified) || 0));
+  coord.list = [];
+  for (const f of list.slice(0, 8)) {
+    const k = f.ruta + "|" + f.versionId;
+    if (!coord.bytes.has(k)) {
+      say(`Revisando ${f.name}…`);
+      try { const bytes = await bytesOf(f); coord.bytes.set(k, (await engine({ op: "propio", excel: bytes })).res ? null : bytes); } catch (e) { note(`${f.ruta}: ${e.message || e}`); continue; }
+    }
+    if (coord.bytes.get(k)) coord.list.push({ ...f, k, fit: fit(f) });
+  }
+  let saved; try { saved = localStorage.getItem(coordKey()); } catch { /* sin memoria del navegador */ }
+  const pick = saved === "-" ? undefined : coord.list.find(f => f.ruta === saved) || coord.list.find(f => f.fit);
+  coord.file = pick;
+  const when = f => f.modified && !isNaN(Date.parse(f.modified)) ? `, modificado el ${new Date(f.modified).toLocaleDateString("es-CO")}` : "";
+  $("coord").replaceChildren(...coord.list.map(f => el("option", { value: f.ruta, textContent: f.ruta + when(f), selected: f === pick })), el("option", { value: "-", textContent: "No comparar", selected: !pick }));
+  $("coordnote").textContent = !coord.list.length ? "No encontré en el proyecto un Excel de entregables hecho por el coordinador." : coord.list.length > 1 ? `Hay ${coord.list.length} archivos de este tipo. Confirma que esté escogido el vigente.` : "";
+}
+function drawCoord() {
+  const c = out.res.coordinador, box = $("coordres");
+  if (!c) return box.replaceChildren(...(coord.error ? [el("p", { textContent: `No se pudo usar ${coord.file?.name}: ${coord.error}` })] : []));
+  const by = Object.groupBy(c.diferencias, d => d.dif), row = (t, v) => el("tr", {}, el("td", { textContent: t }), el("td", { className: "n" }, el("b", { textContent: pct(v) })));
+  box.replaceChildren(el("h3", { textContent: "Comparación con el coordinador" }),
+    el("p", { textContent: `${coord.file.ruta}. Su Excel tiene ${c.filas} filas y ${c.marcadas} en curso o completadas. ${c.por_coord} entregables tomaron archivos por lo que está marcado allí.` }),
+    el("div", { className: "scroll" }, el("table", {}, el("tbody", {}, ...(c.declarado === null ? [] : [row("Avance que muestra su Excel", c.declarado)]), row("Lo que declara el coordinador, en las filas que tienen los dos", c.mismas_coordinador), row("Lo que tiene archivo en Trimble, en esas mismas filas", c.mismas_archivos)))),
+    ...Object.entries(by).sort((a, b) => b[1].length - a[1].length).map(([t, l]) => el("details", {}, el("summary", { textContent: `${t} (${l.length})` }), el("ul", {}, ...l.map(d => el("li", { textContent: `${d.hoja} fila ${d.fila} · ${d.nombre}${d.espacio ? ` · ${d.espacio}` : ""}${d.suyo ? ` · Coordinador: ${d.suyo}. Archivos: ${d.tiene}` : ""}${d.faltan.length ? `. No encontré: ${d.faltan.join("; ")}` : ""}` }))))),
+    el("p", {}, el("small", { textContent: "El avance no cambia por lo que declare el coordinador si no hay un archivo que lo respalde. Si el archivo está en Trimble con otro nombre, escríbelo en la columna ARCHIVOS RELACIONADOS de su Excel o asígnalo abajo, en la fila. El detalle queda en la hoja COORDINADOR." })));
+}
+
 async function refill(alias) {
-  const r = await engine({ op: "diligenciar", excel: input.bytes, archivos: listing(), manual, alias });
+  await findCoord();
+  const ask = bytes => engine({ op: "diligenciar", excel: input.bytes, archivos: listing(), manual, alias, coord: bytes });
+  const same = coord.file && coord.file.ruta === input.source?.ruta, bytes = coord.file && !same ? coord.bytes.get(coord.file.k) : undefined;
+  coord.error = "";
+  let r;
+  try { r = await ask(bytes); } catch (e) { if (!bytes) throw e; coord.error = e.message || String(e); note(`Coordinador: ${coord.error}`); r = await ask(); }      // un Excel del coordinador dañado no detiene el análisis
   out = r; touched.clear(); $("pending").hidden = true;
   drawResult();
 }
@@ -510,6 +554,7 @@ function drawResult() {
   $("big").textContent = `${pct(s.total)} de avance`;
   $("bigtext").textContent = `${r.items.filter(i => i.archivos.length).length} de ${r.items.length} entregables tienen archivo en Trimble. ` +
     (Math.abs(s.total - r.respaldo) > 5e-4 ? `Solo con lo que está en línea el avance sería ${pct(r.respaldo)}: el resto son estados escritos a mano.` : "");
+  drawCoord();
   $("sumhead").replaceChildren(el("tr", {}, el("th", { textContent: "Disciplina" }), el("th", { className: "n", textContent: "Estado general" }), ...s.columnas.map(([a, b]) => el("th", { className: "n" }, a, el("br"), b))));
   $("sumbody").replaceChildren(...s.filas.map(f => el("tr", {}, cell(f.nombre), el("td", { className: "n" }, el("b", { textContent: pct(f.total) })), ...f.celdas.map(v => cell(pct(v), "n")))));
   const block = (title, list, open) => list.length ? [el("details", { open: !!open }, el("summary", { textContent: `${title} (${list.length})` }), el("ul", {}, ...list.map(t => el("li", { textContent: t }))))] : [];
@@ -587,7 +632,7 @@ const PRIVATE = /^(Documento legal|Licencia|Servicios p|Pago|Contrato|Cotizaci|A
 function diagnose() {
   const sizes = new Map(files.map(f => [f.ruta, f.size])), r = out?.res, by = new Map((r?.lecturas || []).map(l => [l.ruta, l]));
   const data = { aplicativo: "Entregables mínimos", version: VERSION, fecha: new Date().toISOString(), navegador: navigator.userAgent, estado: $("status").textContent, lectura: reader ? "en curso" : "terminada o detenida", excel: input?.name, propuesta: proposal,
-    resumen: r?.resumen, respaldo: r?.respaldo, conteo: r?.conteo, alcance: r?.alcance, disciplinas: setup?.hojas, clasificaciones: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.clasif)).map(([t, l]) => [t, l.length])), tipos: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.tipo)).map(([t, l]) => [t, l.length])), espacios: setup?.espacios, rasgos: setup?.rasgos, correcciones: r?.cambios,
+    resumen: r?.resumen, respaldo: r?.respaldo, coordinador: r?.coordinador && { archivo: coord.file?.ruta, otros: coord.list.map(f => f.ruta), ...r.coordinador }, coordinador_error: coord.error || undefined, conteo: r?.conteo, alcance: r?.alcance, disciplinas: setup?.hojas, clasificaciones: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.clasif)).map(([t, l]) => [t, l.length])), tipos: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.tipo)).map(([t, l]) => [t, l.length])), espacios: setup?.espacios, rasgos: setup?.rasgos, correcciones: r?.cambios,
     entregables: r?.items.map(i => ({ fila: `${i.hoja} ${i.fila}`, nombre: i.nombre, espacio: i.espacio, estado: i.estado, archivos: i.archivos.length, sugeridos: i.dudas.length, manual: i.manual })),
     archivos: files.map(f => {
       const l = by.get(f.ruta), c = reads.get(f.ruta), hide = l && PRIVATE.test(l.tipo) || !l && c;
@@ -609,6 +654,7 @@ $("save").onclick = () => {
 $("filter").onchange = drawList;
 $("apply").onclick = task(() => refill());
 $("scope").onchange = e => { const v = e.target.value; if (v) rescope(v === "*" ? setup.espacios.map(s => s.nombre) : [v], v === "*"); };
+$("coord").onchange = e => { try { localStorage.setItem(coordKey(), e.target.value); } catch { /* vale mientras la página esté abierta */ } if (out) task(() => refill())(); };
 $("evaluate").onclick = task(async () => { chosen = { evaluar: setup.espacios.filter(isOn).map(s => s.nombre), urbanismo: setup.urbanismo, hojas: Object.fromEntries(setup.hojas.map(h => [h.id, h.si])) }; keepScope(); await create(proposal); });
 $("create").onclick = task(() => create(false));
 $("readall").onclick = () => readContents();

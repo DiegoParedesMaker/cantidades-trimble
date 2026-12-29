@@ -11,7 +11,7 @@ async function preparar() {
   const py = await loadPyodide();
   await py.loadPackage(PAQUETES.map(p => WHL + p));
   py.FS.mkdirTree("/motor");
-  for (const f of ["catalogo", "contenido", "entregables"]) {
+  for (const f of ["catalogo", "contenido", "coordinador", "entregables"]) {
     const r = await fetch(new URL(`motor/${f}.py${self.location.search}`, self.location));
     if (!r.ok) throw new Error(`no se pudo cargar ${f}.py`);
     py.FS.writeFile(`/motor/${f}.py`, await r.text());
@@ -27,14 +27,15 @@ onmessage = async ({ data }) => {
     const py = await (motor ??= preparar());
     if (data.op === "detectar") return postMessage({ res: correr(py, `entregables.detectar(e["archivos"], e["textos"], e.get("elige"))`, data) });
     if (data.op !== "propio") postMessage({ aviso: data.op === "generar" ? "Armando el Excel del proyecto…" : "Buscando los archivos que cubren cada entregable…" });
-    const { excel, ...entrada } = data;
+    const { excel, coord, ...entrada } = data;
     py.FS.writeFile("/tmp/e.xlsx", excel);
     if (data.op === "propio") return postMessage({ res: correr(py, `entregables.propio("/tmp/e.xlsx")`, entrada) });
     if (data.op === "generar") {
       correr(py, `entregables.configurar("/tmp/e.xlsx", e["cfg"], "/tmp/g.xlsx")`, entrada);
       return postMessage({ xlsx: py.FS.readFile("/tmp/g.xlsx") });
     }
-    const res = correr(py, `entregables.diligenciar("/tmp/e.xlsx", e["archivos"], "/tmp/s.xlsx", e["manual"], e.get("alias"))`, entrada);
+    if (coord) py.FS.writeFile("/tmp/c.xlsx", coord);
+    const res = correr(py, `entregables.diligenciar("/tmp/e.xlsx", e["archivos"], "/tmp/s.xlsx", e["manual"], e.get("alias"), ${coord ? '"/tmp/c.xlsx"' : "None"})`, entrada);
     postMessage({ res, xlsx: py.FS.readFile("/tmp/s.xlsx") });
   } catch (e) {
     if (!(await Promise.resolve(motor).catch(() => null))) motor = undefined;   // si falló la carga, el próximo intento empieza de nuevo

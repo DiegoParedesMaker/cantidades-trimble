@@ -8,10 +8,11 @@ from openpyxl.utils import get_column_letter as letra
 from openpyxl.worksheet.datavalidation import DataValidation
 from catalogo import AJENAS, AJENOS, CARPETAS, COMPLEMENTOS, DE_URBANISMO, ESPACIOS, MENCIONES, MEP, OPCIONALES, RASGOS, REGLAS, ZONAS
 import contenido
+import coordinador
 
 ESTADOS = ["Abierto", "En curso", "Completado"]
 VALOR = {"Abierto": 0, "En curso": 0.6, "Completado": 1}
-HOJA_CONFIG, HOJA_ARCHIVOS, HOJA_PROPUESTAS, HOJA_APP = "CONFIGURACIÓN", "ARCHIVOS TRIMBLE", "FILAS PROPUESTAS", "_app"
+HOJA_CONFIG, HOJA_ARCHIVOS, HOJA_PROPUESTAS, HOJA_COORD, HOJA_APP = "CONFIGURACIÓN", "ARCHIVOS TRIMBLE", "FILAS PROPUESTAS", "COORDINADOR", "_app"
 MAX_NOMBRES = 8
 MODELO, PLANO = r"\.(rvt|ifc|nwc|nwd|skp)$", r"\.(dwg|pdf|dxf|dwf)$"
 DOCUMENTO = r"\.(pdf|docx?|xlsx?|xlsm|pptx?)$"
@@ -884,7 +885,43 @@ def resumen(wb, items):
     return {"columnas": cab, "filas": filas, "total": sum(con) / len(con) if con else 0}
 
 
-def diligenciar(excel, archivos, salida, manual=None, alias=None):
+def leer_coordinador(ruta, items):
+    """Avance que declara el coordinador y su fila para cada entregable."""
+    wb = abrir(ruta)
+    if "AVANCE" not in wb.sheetnames or not any(h in CARPETAS and es_hoja(wb[h]) for h in wb.sheetnames):
+        raise Aviso("El Excel del coordinador no tiene el formato de entregables mínimos: faltan la hoja AVANCE o las hojas por disciplina.")
+    cfg = (leer_app(wb) or {}).get("cfg") or config_heredada(wb)
+    suyos = [i for h in wb.sheetnames if h in CARPETAS and es_hoja(wb[h]) for i in items_de(wb[h], cfg)]
+    coordinador.pareja(items, suyos, norma, con_mencion)
+    return {"declarado": coordinador.declarado(ruta), "recalculado": resumen(wb, suyos)["total"], "filas": len(suyos), "marcadas": sum(i["estado"] != "Abierto" for i in suyos), "unidas": sum(bool(i["coord"]) for i in items)}
+
+
+def hoja_coordinador(wb, suyo, items):
+    """Compara y deja la hoja COORDINADOR. Los estados del Excel no cambian por lo declarado."""
+    difs = suyo["diferencias"] = coordinador.comparar(items, ESTADOS)
+    juntas = [i for i in items if i["coord"]]
+    guard = [(i, i["estado"]) for i in items]
+    for i in items: i["estado"] = max((a["estado"] for a in i["hallados"]), key=ESTADOS.index, default="Abierto")
+    suyo["mismas_archivos"] = resumen(wb, juntas)["total"]           # las dos cifras sobre las mismas filas: las que él maneja
+    for i in juntas: i["estado"] = i["coord"]["estado"]
+    suyo["mismas_coordinador"] = resumen(wb, juntas)["total"]
+    for i, e in guard: i["estado"] = e
+    suyo["por_coord"] = sum(bool(i.get("por_coord")) for i in items)
+    ws = wb.create_sheet(HOJA_COORD)
+    por = lambda v: None if v is None else round(v, 4)
+    ws.append(["COMPARACIÓN CON EL EXCEL DEL COORDINADOR"])
+    for t, v in (("Avance que muestra su Excel", suyo["declarado"]), ("Lo que declara el coordinador, en las filas que tienen los dos", suyo["mismas_coordinador"]), ("Lo que tiene archivo en Trimble, en esas mismas filas", suyo["mismas_archivos"])):
+        ws.append([t, por(v)]); ws.cell(ws.max_row, 2).number_format = "0.0%"
+    ws.append(["Entregables que tomaron archivos de su Excel", suyo["por_coord"]]); ws.append([])
+    ws.append(["DIFERENCIA", "HOJA", "FILA", "ENTREGABLE", "ESPACIO", "ESTADO SEGÚN EL COORDINADOR", "ESTADO SEGÚN LOS ARCHIVOS", "ARCHIVOS EN TRIMBLE", "ARCHIVOS QUE CITA Y NO ENCONTRÉ", "RESPUESTA"])
+    cab = ws.max_row
+    for d in sorted(difs, key=lambda d: coordinador.ORDEN.index(d["dif"])):
+        ws.append([d["dif"], d["hoja"], d["fila"], seguro(d["nombre"]), d["espacio"], d["suyo"] or None, d["tiene"], *(seguro("\n".join(d[k])) or None for k in ("archivos", "faltan"))])
+    vestir(ws, {"A": 50, "B": 14, "C": 8, "D": 70, "E": 18, "F": 20, "G": 20, "H": 60, "I": 50, "J": 40}, {1, cab})
+    if difs: ws.auto_filter.ref = f"A{cab}:J{ws.max_row}"
+
+
+def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None):
     """Asigna a cada entregable los archivos que lo cubren, pone el estado y recalcula el avance."""
     wb, manual = abrir(excel), manual or {}
     if "AVANCE" not in wb.sheetnames or not any(h in CARPETAS and es_hoja(wb[h]) for h in wb.sheetnames):
@@ -924,6 +961,8 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None):
     por_ruta = {f"{a['ruta']}/{a['nombre']}": a for a in leidos}
     edificios = [e for e in cfg["espacios"] if e["tipo"] not in ZONAS]
     destinos, sin_respaldo = defaultdict(list), []
+    suyo = leer_coordinador(coord, items) if coord else None
+    buscar = coordinador.buscador(leidos, norma) if suyo else None
     for i in items:
         juicio = [(cubre(i, a, edificios), a) for a in leidos]
         i["dudas"] = [a for j, a in juicio if j == "duda"]
@@ -934,6 +973,7 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None):
             dicho = [por_ruta.get(x) or por_nombre.get(x.rsplit("/", 1)[-1]) for x in manual[i["clave"]]]
             dicho = [a for a in dicho if a and a["estado"]]
             if dicho or not manual[i["clave"]]: i["hallados"], i["dudas"], i["manual"] = dicho, [], True
+        if suyo and not i.get("manual"): coordinador.aplicar(i, buscar)
         ws, c, f = wb[i["hoja"]], i["cols"], i["fila"]
         previo = auto.get(i["clave"], {})
         mano = i["estado"] != previo.get("estado", "Abierto" if not cfg.get("heredada") else i["estado"])
@@ -956,6 +996,7 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None):
             elif i["modelo"] and "RVT" in i["tipo"] and "rvt" not in exts: nota = "Está el modelo de intercambio; falta el RVT."
             if hubo_lectura and i["clase"] != "modelo" and not any(a["lee"] == "si" for a in hall): nota = f"{nota or ''} Asignado por el nombre: no se pudo leer el contenido.".strip()
             if i["modelo"] and (faltan := next((a["dice"][i["clave"]].split(" No encontré: ")[1] for a in hall if " No encontré: " in a["dice"].get(i["clave"], "")), None)): nota = f"{nota or ''} En el IFC no encontré: {faltan}".strip()
+            if i.get("por_coord"): nota = f"{nota or ''} Archivos tomados del Excel del coordinador.".strip()
             for a in hall: destinos[id(a)].append(i)
         elif mano and antes != "Abierto" and not i["archivos"]: sin_respaldo.append(i)
         if texto_auto:
@@ -1004,6 +1045,8 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None):
         for (d, n), v in sorted(grupos.items()):
             ws.append([d, n, max((a["estado"] for a in v), key=ESTADOS.index), seguro("\n".join(dict.fromkeys(a["nombre"] for a in v))), seguro("\n".join(dict.fromkeys(a["ruta"] for a in v))), respuestas.get((d, n))])
         vestir(ws, {"A": 18, "B": 50, "C": 24, "D": 80, "E": 60, "F": 34}, {1})
+    if HOJA_COORD in wb.sheetnames: del wb[HOJA_COORD]
+    if suyo: hoja_coordinador(wb, suyo, items)
     escribir_app(wb, {"cfg": cfg, "auto": auto, "manual": manual})
     guardar(wb, salida)
     res = resumen(wb, items)
@@ -1014,7 +1057,7 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None):
     ver = lambda a: {"ruta": f"{a['ruta']}/{a['nombre']}", "nombre": a["nombre"]}
     titulos = lambda a: "Títulos: " + "; ".join(t[1][:60] for t in a["titulos"][:3]) if a["titulos"] else ""
     con = lambda a, i: ver(a) | {"dice": a["dice"].get(i["clave"], "") or titulos(a) or ("" if a["lee"] == "si" or not hubo_lectura else como(a, True))}
-    return {"resumen": res, "respaldo": respaldo, "cambios": cambios, "heredada": bool(cfg.get("heredada")), "espacios": cfg["espacios"],
+    return {"coordinador": suyo, "resumen": res, "respaldo": respaldo, "cambios": cambios, "heredada": bool(cfg.get("heredada")), "espacios": cfg["espacios"],
             "items": [{"clave": i["clave"], "hoja": i["hoja"], "fila": i["fila"], "nombre": (i["seccion"] or "Modelo") if i["modelo"] else i["nombre"], "seccion": i["seccion"], "espacio": i["espacio"] or {"urbanismo": "Urbanismo", "documentos": "Documentos"}.get(i["grupo"], "General"), "clase": i["clase"], "tipo": i["tipo"],
                        "estado": i["estado"], "antes": i["antes"], "nota": i["nota"], "manual": bool(i.get("manual")), "complemento": norma(i["nombre"]) in COMP_FILE,
                        "archivos": [con(a, i) for a in i["hallados"]], "dudas": [con(a, i) for a in i["dudas"][:12]]} for i in items],
@@ -1039,4 +1082,4 @@ def como(a, hubo):
 def seguro(t):
     """Un nombre que empieza por = se escribiría como fórmula, y Excel no admite caracteres de control."""
     t = re.sub(r"[\x00-\x08\x0b-\x1f]", " ", t)
-    return "'" + t if t[:1] in "=+@" else t
+    return "'" + t if t.startswith(("=", "+", "@")) else t
