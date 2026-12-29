@@ -2,7 +2,7 @@
 Aquí no va nada del Excel maestro ni de un cliente: el repositorio es público."""
 
 # Hoja del Excel -> carpetas de Trimble que la alimentan (la primera es la que se sugiere)
-CARPETAS = {"ARQ": ["ARQ"], "EST": ["EST"], "ESM": ["EST"], "GEO": ["GEO", "TOP"], "SSH": ["SSH"], "HSA": ["HSA", "HID", "HSD"], "ELE": ["ELE"],
+CARPETAS = {"ARQ": ["ARQ"], "EST": ["EST"], "ESM": ["EST", "ESTM"], "GEO": ["GEO", "TOP"], "SSH": ["SSH"], "HSA": ["HSA", "HID", "HSD", "PIS"], "ELE": ["ELE"],
             "TEL": ["TEL", "COM"], "GAS": ["GAS"], "DET": ["DET"], "SCI": ["RCI", "SCI"], "ILU": ["ILU"], "BIO": ["BIO"], "AAC": ["AAC"],
             "MEC": ["MEC"], "EXT": ["EXT"], "HID": ["HIDROLOGIA"], "AMB": ["AMB"], "VIA": ["VIA"]}
 MEP = {"HSA", "ELE", "TEL", "GAS", "DET", "SCI", "ILU", "AAC", "MEC"}
@@ -76,7 +76,7 @@ COMPLEMENTOS = [
     ("excav", "GEO", "documentos", "Plan de contingencia de excavación, instrumentación y actas de vecindad", "Etapas de excavación, control de asentamientos, umbrales de alerta y estado previo de vecinos.", "PDF", "NSR-10, H.2.2.3 y H.8.2.6", None, r"CONTINGENCIA|INSTRUMENTACION|MONITOREO"),
     ("sectores", "SSH", "documentos", "Cálculo de carga de ocupación y capacidad de evacuación", "Ocupación por piso, ancho y número de salidas, distancias de recorrido.", "PDF", "NSR-10, capítulo K.3", None, r"OCUPACION|SEGURIDAD HUMANA"),
     ("lluvia", "HSA", "urbanismo", "Diseño de captación y reúso de aguas lluvias", "Área de captación, tanque, tratamiento, bombeo y red separada con señalización.", "DWG - PDF", "Se detectó el tanque en los planos; aporta al ahorro de la Resolución 0194 de 2025", "lluvia", r"REUSO|TANQUES? ?LLUVIA|CAPTACION"),
-    ("piscina", "HSA", "documentos", "Diseño hidráulico y de seguridad de la piscina", "Recirculación, filtración, desagües antiatrapamiento, cerramiento y calidad del agua.", "PDF", "Ley 1209 de 2008 y Resolución 234 de 2026 (calidad del agua)", "piscina", r"PISCINA"),
+    ("piscina", "HSA", "urbanismo", "Diseño hidráulico y de seguridad de la piscina", "Recirculación, filtración, desagües antiatrapamiento, cerramiento y calidad del agua.", "DWG - PDF", "Ley 1209 de 2008 y Resolución 234 de 2026 (calidad del agua)", "piscina", r"PISCINA|\bPIS\b"),
     ("disphid", "EXT", "documentos", "Disponibilidad de acueducto y alcantarillado vigente", "Certificado del prestador con puntos de conexión y vigencia.", "PDF", "Requisito de licencia y conexión", None, r"DISPONIBILIDAD|FACTIBILIDAD DE (?:SERV|ACUED)"),
     ("rayos", "ELE", "documentos", "Análisis de riesgo contra rayos y de riesgos eléctricos", "Evaluación del nivel de riesgo que sustenta el apantallamiento y la puesta a tierra.", "PDF", "RETIE: Resolución 40117 de 2024, modificada por la 40284 de 2026", None, r"RIESGO|RAYOS"),
     ("subest", "ELE", "urbanismo", "Diseño de subestación y cuarto eléctrico", "Celdas, transformador, distancias de seguridad, ventilación, foso, acceso y malla.", "DWG - PDF", "RETIE y norma del operador de red", "subestacion", r"SUBESTACION|TRANSFORMADOR"),
@@ -86,6 +86,8 @@ COMPLEMENTOS = [
     ("ritel", "TEL", "documentos", "Diseño y memoria RITEL de la red interna", "Cámara de entrada, canalizaciones, salones de equipos, TDT y dos ductos por vivienda.", "DWG - PDF", "RITEL: Título VIII de la Resolución CRC 5050 de 2016, actualizado por la 7930 de 2025 (rige desde el 1 de julio de 2026)", "vivienda", r"RITEL"),
     ("ventgas", "GAS", "torre", "Detalle de ventilación de recintos y evacuación de gases de combustión", "Rejillas, ductos y distancias por tipo de aparato, incluidos los calentadores.", "DWG - PDF", "Normas NTC de recintos interiores y evacuación de productos; el diseñador confirma la edición vigente", "vivienda", r"VENTILACION|EVACUACION DE GASES"),
     ("bbq", "GAS", "torre", "Diseño de gas para BBQ y centros de fuego en terraza", "Trazado, válvulas de corte, ventilación y distancias de seguridad.", "DWG - PDF", "Se detectó el espacio; no aparece como entregable propio en el maestro", "bbq", r"BBQ|TERRAZA|CENTRO DE FUEGO"),
+    ("gasdisp", "GAS", "documentos", "Viabilidad o disponibilidad del servicio de gas", "Respuesta del prestador con punto de conexión, presión y vigencia.", "PDF", "Requisito de conexión del prestador", None, r"VIABILIDAD|DISPONIBILIDAD|FACTIBILIDAD"),
+    ("soportes", "SCI", "documentos", "Memoria y detalle de soportes sismorresistentes de la red", "Tipo, separación y cálculo de los soportes de tubería, con su anclaje.", "PDF", "NSR-10, capítulo A.9: elementos no estructurales", None, r"SOPORTES? SISM|SISMO ?RESIST"),
     ("matriz", "DET", "documentos", "Matriz de causa y efecto del sistema de detección", "Qué activa cada señal: alarma, ascensores, puertas, ventilación y bombas.", "PDF", "NFPA 72 y NSR-10, J.4.2", None, r"MATRIZ|CAUSA"),
     ("hidraulico", "SCI", "documentos", "Cálculo hidráulico, reserva de agua y bomba contra incendio", "Caudal, presión, volumen del tanque, curva de la bomba y demanda más exigente.", "PDF", "NSR-10, J.4.3; NTC 2301 y NTC 1669. En vivienda multifamiliar: rociadores en zonas comunes con más de 7 pisos y tomas fijas con más de 5 pisos o 15 m", None, r"CALCULO|HIDRAULIC"),
     ("presur", "MEC", "torre", "Diseño de presurización de escaleras o justificación de por qué no aplica", "Caudal, inyección, alivio, suministro de emergencia e integración con detección.", "DWG - PDF", "Lo define el informe de seguridad humana (NSR-10, título K)", "altura", r"PRESURIZ"),
@@ -127,25 +129,25 @@ REGLAS = [
     ({"ARQ"}, r"CUADRO DE CUARTOS UTILES", r"CUARTOS? UTIL|DEPOSITOS?"), ({"ARQ"}, r"FORMULARIO DE ESPECIFICACIONES", r"ESPECIFICACION|\bACABADOS\b"),
 
     ({"EST"}, r"PREDIMENSIONAMIENTO", r"PREDIMENS"), ({"EST"}, r"PLANO GENERAL", r"ESPECIFICACION|\bINDICE\b|NOTAS GENERALES"),
-    ({"EST"}, r"UBICACION DE COLUMNAS O MUROS", r"LOC\w* ?(?:DE )?(?:MURO|COLUMNA)"),
+    ({"EST"}, r"UBICACION DE COLUMNAS O MUROS", r"LOC\w* ?(?:DE )?(?:MUR|COL)|\bCOLUMNAS\b(?!.*REF)"),
     ({"EST"}, r"PLANO DE DADOS", r"CABEZAL|\bDADOS?\b"),
-    ({"EST"}, r"PLANO DE VIGAS DE CIMENTACION", r"VIGAS? ?(?:DE )?(?:CIM|FUND)"),
-    ({"EST"}, r"PLANO DE FUNDACIONES", r"LOC\w* ?(?:DE )?(?:PILOTE|CABEZAL|PILA|ZAPATA)|MUROS Y ZAPATAS|CIMENTACION ?(?:PROFUNDA|SUPERFICIAL)|PLANTA ?DE ?CIMENTACION"),
-    ({"EST"}, r"LOSAS DE CUBIERTA", r"CUBIERTA"),
-    ({"EST"}, r"LOSAS AEREAS", r"PLANTA.*(?:PISO|LOSA)|PLANTA ?DE ?PISO|\bPISO ?(?:TIPO|\d|MEZANINE|TERRAZA)"),
+    ({"EST"}, r"PLANO DE VIGAS DE CIMENTACION", r"VIGAS? ?(?:DE )?(?:CIM|FUND)|\bREF\w* ?VC\b"),
+    ({"EST"}, r"PLANO DE FUNDACIONES", r"LOC\w* ?(?:DE )?(?:PILOTE|CABEZAL|PILA|ZAPATA)|MUROS Y ZAPATAS|CIMENTACION ?(?:PROFUNDA|SUPERFICIAL)|PL\w* ?(?:DE ?)?CIMENTACION|\bFUNDACIONES\b|LOC ?(?:PIL|CICLOPEO)"),
+    ({"EST"}, r"LOSAS DE CUBIERTA", r"CUBIERTA|\bCUB\b|ROOF ?TOP"),
+    ({"EST"}, r"LOSAS AEREAS", r"PLANTA.*(?:PISO|LOSA)|(?:PL|PLANO) ?(?:PISO|P\d+\b)|PLANTA ?DE ?PISO|\bPISO ?(?:TIPO|\d|MEZANINE|TERRAZA)|(?<!VIGAS )\bNIVEL ?\d"),
     ({"EST"}, r"DISENO ESTRUCTURAL DE ESCALAS|DETALLE DE ESCALERAS", r"ESCALERA|\bESCALAS\b"),
-    ({"EST"}, r"MUROS DE CONTENCION", r"CONTENCION"), ({"EST"}, r"DESPIECE DE COLUMNAS", r"(?:DESP|REF)\w*.*COLUMNA"),
-    ({"EST"}, r"DESPIECE DE FUNDACIONES", r"DES\w* ?(?:DE )?(?:CABEZAL|PILOTE|ZAPATA|PILA)|(?:DESP|REF)\w*.*(?:CIM|FUND)"),
-    ({"EST"}, r"DESPIECE DE LOSAS", r"(?:DESP|REF)\w*(?!.*(?:CIM|FUND)).*(?:VIGA|VIGUETA|LOSA|NERVIO)|REFLOSA"),
+    ({"EST"}, r"MUROS DE CONTENCION", r"CONTENCION"), ({"EST"}, r"DESPIECE DE COLUMNAS", r"(?:DESP|REF)\w*.*(?:COLUMNA|\bCOL\b)"),
+    ({"EST"}, r"DESPIECE DE FUNDACIONES", r"DES\w* ?(?:DE )?(?:CABEZAL|PILOTE|ZAPATA|PILA)|(?:DESP|REF)\w*.*(?:CIM|FUND)|REF ?PIL|\bREF\w* ?VC\b"),
+    ({"EST"}, r"DESPIECE DE LOSAS", r"REFUERZO (?:INF|SUP)\w*|(?:DESP|REF)\w*(?!.*(?:CIM|FUND)).*(?:VIGA|VIGUETA|LOSA|NERVIO)|REFLOSA|\bREF ?(?:LOS|PISO)|\bREF\w* ?V[GT]\b|\bVIGAS (?:NIVEL|PISO)"),
     ({"EST"}, r"DESPIECE DE MUROS", r"(?:DESP|REF)\w*.*MURO"), ({"EST"}, r"PERGOLA", r"PERGOLA"),
-    ({"EST"}, r"ASCENSOR", r"ASCENSOR|\bFOSO"), ({"EST"}, r"NO ESTRUCTURALES", r"NO ESTRUCTURAL|\bMNE\b"),
+    ({"EST"}, r"ASCENSOR", r"ASCENSOR|\bFOSO"), ({"EST"}, r"NO ESTRUCTURALES", r"NO ?EST(?:RUCTURAL\w*)?\b|\bMNE\b"),
     ({"EST"}, r"TORRE GRUA", r"GRUA"), ({"EST"}, r"MALACATE", r"MALACATE"), ({"EST"}, r"SILO", r"\bSILO"), ({"EST"}, r"ANCLAJE", r"ANCLAJE"),
     ({"EST"}, r"CERRAMIENTO", r"CERRAMIENTO"), ({"EST"}, r"ESTABILIZACION|PIEL DE CONCRETO|CONTRA IMPACTO", r"ESTABILIZ|TALUD|CONTRA ?IMPACTO"),
     ({"EST", "ESM"}, r"REVISION ESTRUCTURAL", r"REVISION|REVISOR"), ({"EST", "ESM"}, r"CANTIDADES", r"CANTIDAD|DESPIECE"),
 
     ({"GEO"}, r"TOPOGRAF", r"TOPOGRAF|LEVANTAMIENTO"), ({"GEO"}, r"SONDEOS", r"SONDEO|PERFORACION"), ({"GEO"}, r"PLANO DE EXCAVACIONES", r"EXCAVACION"),
     ({"GEO"}, r"CONCEPTO PRELIMINAR|RECOMENDACION PRELIMINAR", r"PRELIMINAR|PREINFORME|CONCEPTO"), ({"GEO"}, r"GEOFISICA", r"GEOFISIC"),
-    ({"GEO"}, r"ENSAYOS", r"ENSAYO|LABORATORIO"), ({"GEO"}, r"DESCRIPCION GEOLOGICA", r"GEOLOG"),
+    ({"GEO"}, r"ENSAYOS", r"ENSAYO|LABORATORIO"), ({"GEO"}, r"DESCRIPCION GEOLOGICA", r"GEOLOG"), ({"GEO"}, r"DRENES", r"\bDREN"), ({"GEO"}, r"ANCLAJES", r"ANCLAJE"),
     ({"GEO"}, r"INFORME DE GEOTECNIA", r"SUELOS|GEOTECN|\bIAUS\b|INFORME(?!.*TOPOG)"),
 
     ({"SSH"}, r"EVACUACION", r"EVACUACION|\bRUTAS?\b"), ({"SSH"}, r"EXTINTOR", r"EXTINTOR"), ({"SSH"}, r"PREDIMENSIONAMIENTO", r"PREDIMENS|VALIDACION"),
@@ -167,13 +169,93 @@ REGLAS = [
     (RED, r"EMERGENCIA", r"EMERGENCIA"), (RED, r"DETALLES COMPLEMENTARIOS", r"DETALLE"), (RED, r"INFORME DE APANTALLAMIENTO", r"INFORME.*APANTALL|MEMORIA.*APANTALL"),
     (RED, r"APANTALLAMIENTO", r"APANTALL|PARARRAYO"), (RED, r"PUESTA A TIERRA", r"PUESTA A TIERRA|\bMALLA\b"), (RED, r"ALUMBRADO PUBLICO", r"ALUMBRADO"),
     (RED, r"PARQUEADERO", r"PARQUEAD|SOTANO"), (RED, r"CUBIERTAS", r"CUBIERTA|TERRAZA|\bCUB\b"), (RED, r"ESPACIO DE BOMBAS", r"BOMBA"),
+    ({"ELE"}, r"CON EMPRESA PRESTADORA", r"\bREDES? (?:EPM|ENEL|CODENSA|EXTERN|EXTERIOR|DE MEDIA|MT\b)|MEDIA TENSION|OPERADOR DE RED"), ({"TEL"}, r"PRESTADOR DE SERVICIOS", r"PRESTADOR|CAMARA DE ENTRADA|RED EXTER"),
+    (RED, r"ZONAS TECNICAS Y DE SERVICIO", r"PUNTOS? FIJOS?|ZONAS? (?:COMUN|TECNIC|DE SERVICIO)|CUARTOS? TECNIC"), ({"TEL"}, r"HABITACIONALES", PISOS + r"|\bAPTOS?\b|APARTAMENTO|INTERNA DE USUARIO|CITOFON"),
     (RED, r"POR PISO|POR NIVEL|HABITACIONALES|UBICACION TIPICA|CONFIGURACION TIPICA", PISOS + r"|\bAPTOS?\b|APARTAMENTO"),
     (RED, r"PREDIMENSIONAMIENTO", r"PREDIMENS|PREMISA|DESCRIPTIVA"), (RED, r"RETILAP", r"RETILAP"), (RED, r"PLANTA ELECTRICA", r"PLANTA ELECTRICA"),
     (RED, r"PROVISIONAL", r"PROVISIONAL"), (RED, r"EMPALME", r"EMPALME"), (RED, r"LEGALIZACION|SELLADO", r"LEGALIZ|SELLAD|APROBAD"),
-    (None, r"DISENADOR", r"TARJETA|MATRICULA|CEDULA|VIGENCIA"), (None, r"MEMORIA", r"MEMORIA|NARRATIVA"), (None, r"FICHAS|ESPECIFICACION", r"FICHA|ESPECIFICACION"),
-    (None, r"PRESUPUESTO", r"PRESUPUESTO|\bPPTO\b|\bAPUS?\b"), (None, r"CUANTIFICACION|CANTIDADES", r"CANTIDAD|CUANTIFIC"),
+    (None, r"DISENADOR", r"TARJETA|MATRICULA|CEDULA|VIGENCIA"), (None, r"MEMORIA", r"MEMORIA|NARRATIVA|\bCALCULOS?\b|INFORME DE DISENO"), ({"HSA", "GAS"}, r"ESPECIFICACIONES TEC\w+ EQUIPOS", r"FICHA|ESPECIFICACION|SOLICITUD DE (?:TANQUE|EQUIPO)"),
+    (None, r"FICHAS|ESPECIFICACION", r"FICHA|ESPECIFICACION|\bMATERIALES\b"),
+    (None, r"PRESUPUESTO", r"PRESUPUESTO|\bPPTO\b|\bAPUS?\b"), (None, r"CUANTIFICACION|CANTIDADES", r"CANTIDAD|CUANTIFIC|\bMATERIALES\b"),
     ({"AMB"}, r"ARBOREO|FORESTAL", r"ARBORE|FORESTAL"), ({"AMB", "HID"}, r"FUENTES HIDRICAS", r"HIDRIC|QUEBRADA"), ({"AMB"}, r"RCD", r"\bRCD\b|ESCOMBRO"),
     ({"AMB"}, r"MANEJO AMBIENTAL", r"MANEJO AMBIENTAL|\bPMA\b"), ({"AMB"}, r"TRANSITO", r"TRANSITO|\bPMT\b"), ({"AMB"}, r"VECINDAD", r"VECINDAD"),
     ({"AMB", "HID"}, r"CAUCE", r"CAUCE"), ({"AMB", "HID"}, r"VERTIMIENTO", r"VERTIMIENTO"), ({"HID"}, r"HIDROLOGICO", r"HIDROLOG"),
     ({"VIA"}, r"PERFIL", r"PERFIL"), ({"VIA"}, r"PLANTA", r"PLANTA|\bVIAS?\b"),
 ]
+
+# ---------------------------------------------------------------- lectura del contenido
+# Renglones que parecen el título de un plano o de un documento
+TITULO = (r"^(?:\d+ )*(?:PLANTAS?|PLANOS?|CORTES?|SECCION(?:ES)?|FACHADAS?|ALZADOS?|DETALLES?|CUADROS?|DESPIECES?|INFORME|PREINFORME|MEMORIAS?|ISOMETRICOS?|DIAGRAMAS?|ESQUEMAS?|UNIFILAR|LOCALIZACION|UBICACION|"
+          r"REFUERZO|ESTUDIO|CALCULOS?|PISO|NIVEL|PERFIL(?:ES)?|DISENO|REDES|RED|SISTEMA|INDICE|LISTADO|CANTIDADES|PRESUPUESTO|ESPECIFICACION(?:ES)?|COORDENADAS|DISTRIBUCION|SENALIZACION|SALIDAS|ILUMINACION|ALUMBRADO|"
+          r"CANALIZACION|CITOFONIA|APANTALLAMIENTO|PUESTA A TIERRA|MALLA|LEVANTAMIENTO|TOPOGRAFIA|CERRAMIENTO|MAMPOSTERIA|MATRIZ|PREMISAS|NARRATIVA|SOLICITUD|VIABILIDAD|DISPONIBILIDAD|CONDICIONES|ANEXO|"
+          r"SOTANO|SEMISOTANO|(?:PRIMER|SEGUNDO|TERCER|CUARTO|QUINTO) PISO|RUTAS? DE EVACUACION|EVACUACION|CIELOS?|VENTANERIA|PUERTAS|VENTANAS|SOPORTES|ELEMENTOS NO ESTRUCTURALES)\b")
+# Palabras sueltas del rótulo o de las notas, que no dicen de qué es el plano
+VACIO = r"^(?:PLANOS?|PLANTAS?|DETALLES?|CORTES?|SECCION|DISENO|CALCULO|ESTUDIO|PISO|NIVEL|RED|SISTEMA|REFUERZO|PERFIL|LOCALIZACION|UBICACION|DISTRIBUCION|ANEXO|MALLA|CUADRO|PUERTAS|VENTANAS|FACHADA|CUBIERTA|TERRAZA|SOTANO)(?: (?:N|NO|DE|DEL|[B-Z]))*$|^(?:CORTE|FACHADA|PLANTA)\b.*\bCU \d+$"
+SUELTO = r"^(?:FACHADA|SOTANO|CUBIERTA|TERRAZA)$"                 # estas sí bastan si son el texto más grande
+PISO_SOLO = r"^(?:PISO|NIVEL) (?:\d+|TIPO|TIPICO|TERRAZA\w*|CUBIERTA|MEZZ?ANINE)$"
+DE_PISO = r"^(?:PLANTA|PISO|NIVEL(?! DE)|SOTANO|SEMISOTANO|MEZZ?ANINE|TERRAZA|DISTRIBUCION|(?:PRIMER|SEGUNDO|TERCER|CUARTO|QUINTO) PISO)\b(?!.*(?:ELECTRICA$|CUBIERTA|URBAN|LOCALIZ|CIMENTACION|REFUERZO|GENERAL$))"
+
+# Rastros que confirman un entregable aunque el plano no traiga título: (hojas, entregable, patrón, cuántos distintos)
+RASTROS = [
+    ({"ARQ"}, r"PLANOS PRELIMINARES|ESPACIOS HABITACIONALES CON COTAS", r"ALCOBA|COCINA|\bBANO|\bHALL\b|LOBBY|\bSALA|COMEDOR|ASCENSOR|ESCALERA|HABITACION|ESTUDIO|BALCON|PARQUEADERO", 3),
+    ({"ARQ"}, r"PLANTAS DE CUBIERTA", r"CUBIERTA|\bPEND\b|PENDIENTE|TEJA|IMPERMEAB", 2),
+    ({"EST"}, r"PLANO DE VIGAS DE CIMENTACION|DESPIECE DE FUNDACIONES", r"^V[CF] ?\d", 3), ({"EST"}, r"PLANO DE FUNDACIONES|PLANO DE DADOS|DESPIECE DE FUNDACIONES", r"^(?:PILAS?|PILOTE|CA|Z|DADO|ZAPATA) ?\d", 2),
+    ({"EST"}, r"UBICACION DE COLUMNAS O MUROS|DESPIECE DE MUROS", r"^M \d+", 3), ({"EST"}, r"UBICACION DE COLUMNAS O MUROS|DESPIECE DE COLUMNAS", r"^C(?:OL\w*)? \d+", 3),
+    ({"EST"}, r"LOSAS AEREAS|LOSAS DE CUBIERTA|DESPIECE DE LOSAS", r"^V[A-Z]? ?\d|\bLOSA|\bPLACA|VIGUETA|NERVIO|GRAFIL|\bREF (?:INF|SUP)", 3), ({"EST"}, r"ESCALAS|ESCALERAS", r"ESCALERA|HUELLA|CONTRAHUELLA|DESCANSO", 2),
+    ({"ELE"}, r".", r"TOMACORRIENTE|LUMINARIA|TABLERO|CIRCUITO|INTERRUPTOR|ACOMETIDA|TRANSFORMADOR|\bAWG\b|\bKVA\b", 3), ({"TEL"}, r".", r"\bTDT\b|CITOFON|\bUTP\b|\bVOZ\b|\bDATOS\b|COAXIAL|FIBRA|\bRACK\b|\bSTRIP\b", 2),
+    ({"GAS"}, r".", r"CALENTADOR|REGULADOR|MEDIDOR|ESTUFA|\bGAS\b", 2), ({"SCI"}, r".", r"ROCIADOR|GABINETE|SIAMESA|MONTANTE|HIDRANTE|SPRINKLER", 2), ({"DET"}, r".", r"DETECTOR|SIRENA|ESTACION MANUAL|ESTROB|PANEL DE", 2),
+    ({"HSA"}, r".", r"\bPVC\b|\bBAN\b|\bBALL\b|SANITARI|LAVAMANOS|AGUA (?:FRIA|POTABLE|CALIENTE)|\bSIFON|TRAGANTE|CONTADOR", 3), ({"MEC"}, r".", r"\bDUCTO|REJILLA|EXTRACTOR|\bCFM\b|VENTILADOR|DIFUSOR", 2),
+]
+
+# Pieza que el maestro pide en un modelo -> objetos IFC que la demuestran, o palabra en el nombre del objeto
+PIEZAS = [
+    (r"IMPERMEAB", None, r"IMPERMEAB|MANTO"), (r"RECUBRIM|MORTERO|ENCHAPE|ACABADOS? DE PISO", None, r"REVOQUE|ESTUCO|PINTURA|MORTERO|ENCHAPE|ACABADO|CERAMIC|PORCELAN|PANETE|LAMINADO|BALDOSA"),
+    (r"TOPOG|TOPOSOLID", r"IFCGEOGRAPHICELEMENT", r"TOPO|TERRENO"), (r"VEGETAC", None, r"ARBOL|VEGETA|TREE|JARDIN"), (r"PLATAFORMA|^VIAS|HUELLAS", r"IFCSLAB", None), (r"CERRAMIENTO", r"IFCRAILING", r"CERRAMIENTO|REJA|MALLA"), (r"LOGISTICA", None, r"GRUA|CAMPAMENTO|MALACATE|SILO"),
+    (r"CIELO", r"IFCCOVERING", r"CIELO|CEILING"), (r"TECHO|CUBIERTA", r"IFCROOF", r"CUBIERTA|TECHO|ROOF|TEJA"), (r"ZOCALO", None, r"ZOCALO|GUARDAESCOBA"), (r"VENTANA", r"IFCWINDOW$|IFCCURTAINWALL", None), (r"PUERTA", r"IFCDOOR$", None), (r"DIVISION|MUROS EN CONCRETO|CONTENCION", r"IFCWALL", None),
+    (r"PASAMANO", r"IFCRAILING", None), (r"CARPINTERIA", r"IFCFURN", r"CARPINT|CLOSET|MUEBLE"), (r"MOBILIARIO|MUEBLE", r"IFCFURN", r"MUEBLE|MOBILIARIO|BANCA"),
+    (r"FUNDACION", r"IFCFOOTING|IFCPILE", r"PILOTE|\bPILA|ZAPATA|CABEZAL|\bDADO|CIMENT|FUNDAC|\bV[CF]\b"), (r"LOSA", r"IFCSLAB", None), (r"VIGA", r"IFCBEAM", None), (r"ESCALERA", r"IFCSTAIR|IFCRAMP", None), (r"COLUMNA|PANTALLA", r"IFCCOLUMN|IFCWALL", None),
+    (r"DUCTO", r"IFCDUCT", r"DUCT"), (r"TUBERIA|CABLEADO", r"IFCFLOWSEGMENT|IFCPIPESEGMENT|IFCCABLE\w*SEGMENT", r"TUBER|PIPE|CONDUIT"), (r"ACCESORIO", r"IFC(?:FLOW|PIPE|DUCT|CABLECARRIER)FITTING|IFCVALVE|IFCFLOWCONTROLLER", None),
+    (r"BANDEJA", None, r"BANDEJA|CABLE TRAY"), (r"TOMACORRIENTE", r"IFCOUTLET", r"\bTOMA|OUTLET|RECEPTACLE"), (r"^ILUMINACION", r"IFCLIGHTFIXTURE", r"LUMINARIA|LIGHT|LAMPARA"), (r"SUICHE|CONTROL", r"IFCSWITCHINGDEVICE|IFCELECTRICDISTRIBUTION", r"SUICHE|INTERRUPTOR|SWITCH|TABLERO"),
+    (r"ROCIADOR", None, r"ROCIADOR|SPRINKLER"), (r"GABINETE", None, r"GABINETE|CABINET"), (r"DETECCION", r"IFCSENSOR", r"DETECTOR|SMOKE|HUMO"), (r"ALARMA|SEGURIDAD", r"IFCALARM", r"ALARMA|SIRENA|ESTROB|CAMARA"), (r"SENALIZ", None, r"\bSENAL|\bSIGN"), (r"HIDRANTE", None, r"HIDRANTE|SIAMESA"),
+    (r"CAJAS", None, r"\bCAJA|\bBOX\b"), (r"CUELGA", None, r"SOPORTE|CUELGA|HANGER"), (r"EQUIPO|APARATO", r"IFCFLOWTERMINAL|IFCSANITARYTERMINAL|IFCPUMP|IFCTANK|IFCFLOWMOVINGDEVICE|IFCUNITARYEQUIPMENT", r"BOMBA|TANQUE|EQUIPO"), (r"RED CONTRA", r"IFCFLOWSEGMENT|IFCPIPESEGMENT", None),
+]
+
+# ---------------------------------------------------------------- qué tipo de información trae un archivo
+# (tipo, extensiones que ya lo dicen). Lo que no esté aquí se decide por nombre, contenido y carpeta.
+TIPO_EXT = [
+    ("Modelo de información (BIM)", r"rvt|ifc|nwc|nwd|skp|3dm|pln|dgn|trb"), ("Modelo de cálculo estructural", r"edb|e2k|ebk|sdb|s2k|fdb|f2k|safe|\$et|\$2k"),
+    ("Plantilla o familia", r"rte|rfa|rft|dwt|dyn"), ("Foto o imagen", r"jpe?g|png|heic|tiff?|bmp|gif|webp|svg|psd"), ("Video", r"mp4|mov|avi|mkv"),
+    ("Datos topográficos o geográficos", r"gpkg|shp|dbf|prj|kmz|kml|qgz|qgs|tfw|geojson|las|laz|rcp|e57|obs|nav|\d\d[ong]|crd|qmd"), ("Programación o cronograma", r"mpp|mpt|xer|pp"),
+    ("Paquete comprimido, sin abrir", r"zip|rar|7z"), ("Correo", r"msg|eml"), ("Archivo del sistema, sin información", r"ini|tmp|log|bak|dwl2?|err|ico|gpkg-(?:journal|wal|shm)|qix|cpg|shx|pcp|ctb|stb|lnk|db"),
+]
+# (tipo, patrón). Se prueba en este orden contra el nombre; si no dice, contra los títulos y primeros renglones; y por último contra la carpeta.
+TIPOS = [
+    ("Formato de entregables o seguimiento", r"ENTREGABLES ?MINIMOS|AVANCE ?DE ?PROYECTO|CHECK ?LIST|LISTA DE CHEQUEO|DERROTERO|SEGUIMIENTO ?BIM|\bBEP\b|\bEIR\b|MANUAL DE ESTILO|PLANTILLA|\bTO ?DO\b"),
+    ("Pago, factura o anticipo", r"FACTURA|\bPAGOS?\b|ANTICIPO|CUENTA DE COBRO|COMPROBANTE|CORTE DE OBRA|ACTA DE (?:PAGO|LIQUIDACION)"),
+    ("Contrato u orden de compra", r"CONTRATO|\bCONT \d+|ORDEN DE (?:COMPRA|SERVICIO|TRABAJO)|\bOTROSI\b|POLIZA|MINUTA"),
+    ("Cotización u oferta", r"COTIZACI|OFERTA|PROPUESTA (?:ECONOMICA|COMERCIAL)|CUADRO COMPARATIVO|\bCUAC \d+|LICITACION"),
+    ("Acta o bitácora", r"\bACTAS?\b|BITACORA|COMITE|MEMORANDO"),
+    ("Ensayo o control de calidad", r"ENSAYO|LABORATORIO|CILINDROS?|RESISTENCIA A LA COMPRESION|ROTURA|DENSIDAD(?:ES)? (?:DE|EN)|CONTROL DE CALIDAD|NO CONFORMIDAD|PRUEBAS? DE|CALIBRACION|LIBERACION|PROTOCOLO"),
+    ("Licencia o trámite", r"LICENCIA|RESOLUCION \d|CURADURIA|RADICACION|PERMISO|EXPENSAS|USO DEL? SUELO|CONCEPTO DE NORMA|ESTRATO|NOMENCLATURA PREDIAL"),
+    ("Servicios públicos: disponibilidad o aprobación", r"DISPONIBILIDAD|DISPONIB\b|VIABILIDAD|FACTIBILIDAD|CONDICIONES DE SERVICIO|PUNTO DE CONEXION|CARTA APROBACION|APROBACION DEL? (?:PRESTADOR|OPERADOR)"),
+    ("Documento legal o de la empresa", r"\bRUT\b|CAMARA DE COMERCIO|CEDULA|MEMORIAL|COPNIA|CURRICULUM|HOJA (?:DE )?VIDA|IMPUESTO|\bCTL\b|CERTIFICACION|TARJETA PROFESIONAL|MATRICULA|\bPODER(?:ES)?\b|ESCRITURA|CERTIFICADO DE TRADICION|TRADICION Y LIBERTAD|CERTIFICADO|DECLARO CONOCER|\bDC \w+ V|NOMINA|SEGURIDAD SOCIAL"),
+    ("Revisión, observaciones o incidencias", r"INCIDENCIA|OBSERVACIONES|INFORME (?:\w+ ){0,3}DE REVISION|INFORME REVISION|RESPUESTA|INTERFERENCIA|ACLARACION|INFORME V \d|INFORME FINAL DE REVISION|REVISION ESTRUCTURAL|RECOMENDACION"),
+    ("Programación o cronograma", r"CRONOGRAMA|PROGRAMACION|PROGRAMA DE OBRA|PLANEACION|GANTT"),
+    ("Cuadro de áreas", r"AREAS?(?! COMUNES? \w+ DETALLE)(?: \w+){0,3} (?:GENERAL|GRAL|CONSTRUIDA|VENDIBLE)|CUADROS? (?:DE )?AREAS?|\bAREAS\b|^CA [A-Z]+ ?\d* V \d"),
+    ("Índice o listado de planos", r"LISTADO DE PLANOS|INDICE DE PLANOS|\bLP \w+ V|\bINDICE\b"),
+    ("Memoria de cálculo", r"MEMORIAS?\b|\bMEM\b|CAUDALES|\bMEM ?CALC\w*|CALCULOS?|CARGAS? (?:DE CIMENTACION|ELECTRICAS)|PROYECCION DE CARGAS|PREDIMENS|POTENCIAS|NARRATIVA|PARAMETROS DE DISENO"),
+    ("Presupuesto o costos", r"PRESUPUESTO|\bPPTO\b|\bAPUS?\b|PARETO|COSTOS?|UNITARIOS|\bV UNITARIO\b|VALOR UNITARIO"),
+    ("Cantidades de obra", r"CANTIDAD(?:ES)?|CUANTIFIC|\bMATERIALES\b|ACCESORIOS RED|DESPIECE"),
+    ("Especificación o ficha técnica", r"ESPECIFICACI|FICHA|\bE T\b|SUBMITTAL|CATALOGO|MANUAL|LINEAMIENTOS|REQUERIMIENTOS?|PREMISAS|ACABADOS|\bSUBCJ\b|\bFT\b|TECHNICAL|SOLICITUD DE (?:TANQUE|EQUIPO)|SOL(?:I|ICI)? ?(?:TANQUE|EQUIPO)"),
+    ("Estudio de suelos o geotecnia", r"ESTUDIO DE SUELOS|ESTUDIO SUELOS|GEOTECN|\bI?AUS\b|SONDEO|EXPLORACION (?:DEL SUBSUELO|INDIRECTA)"),
+    ("Topografía", r"TOPOGRAF|ALTIMETR|LEVANTAMIENTO|RINEX|GEODES|POLIGONAL|NIVELACION"),
+    ("Informe o estudio técnico", r"INFORMES?|ESTUDIO|DIAGNOSTICO|ANALISIS|BIOCLIMATIC|REPORTE|SEGURIDAD HUMANA|\bRI \d+ \d+"),
+    ("Comunicación, carta o remisión", r"REMISION|\bCARTA\b|OFICIO|COMUNICADO|\bENVIO\b|CIRCULAR|SENORES|ESTIMADOS|APRECIADOS|\bASUNTO\b|\bREF\b(?=.*PROYECTO)|\bCE \d\d \d+"),
+    ("Material comercial o de referencia", r"BROCHURE|REFERENTE|RENDER|COMERCIAL|PRESENTACION|MOODBOARD"),
+]
+# No son entregables de diseño: se dice qué son, no se piden clasificar y sus títulos no prueban nada
+AJENOS = {"Pago, factura o anticipo", "Contrato u orden de compra", "Cotización u oferta", "Acta o bitácora", "Documento legal o de la empresa", "Programación o cronograma", "Comunicación, carta o remisión",
+          "Foto o imagen", "Correo", "Material comercial o de referencia", "Formato de entregables o seguimiento", "Plantilla o familia"}
+TIPO_CARPETA = [("Acta o bitácora", r"\bACTAS?\b"), ("Contrato u orden de compra", r"CONTRATOS?"), ("Presupuesto o costos", r"PRESUPUESTO|\bPPTO\b|CONTROL DE COSTOS"), ("Cotización u oferta", r"COTIZACION"), ("Programación o cronograma", r"CRONOGRAMA|PROGRAMACION"),
+    ("Ensayo o control de calidad", r"\bCALIDAD\b"), ("Memoria de cálculo", r"MEMORIAS?"), ("Cantidades de obra", r"CANTIDADES"), ("Especificación o ficha técnica", r"ESPECIFICACION|FICHAS? TECNICA|RETILAP"), ("Comunicación, carta o remisión", r"REMISION"),
+    ("Cuadro de áreas", r"\bAREAS\b"), ("Estudio de suelos o geotecnia", r"SUELOS|\bGEO\b"), ("Topografía", r"\bTOP\b|TOPOGRAF"), ("Licencia o trámite", r"LICENCIA|CURADURIA"), ("Documento legal o de la empresa", r"LEGALES"), ("Material comercial o de referencia", r"REFERENTES|RENDERS|IMAGENES")]

@@ -11,7 +11,7 @@ h1{font-size:18px;margin:0 0 8px}h2{font-size:15px;margin:18px 0 6px}h3{font-siz
 [hidden]{display:none!important}
 button,input,select{font:inherit}input[type=text],input[type=number],select{padding:4px;border:1px solid #6a6e79;border-radius:3px;max-width:100%;box-sizing:border-box}input[type=number]{width:60px}
 .b{padding:7px 12px;margin:0 6px 8px 0;border:1px solid #0063a3;border-radius:3px;background:#fff;color:#0063a3;cursor:pointer}
-.b.main{background:#0063a3;color:#fff}.b:disabled{opacity:.5;cursor:default}
+.b.main{background:#0063a3;color:#fff}.stop{padding:4px 10px}progress{width:min(420px,100%)}.b:disabled{opacity:.5;cursor:default}
 .link{border:0;background:none;padding:2px 0;color:#0063a3;cursor:pointer;text-align:left}.link:hover{text-decoration:underline}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{padding:5px 6px;text-align:left;border-bottom:1px solid #e0e1e9;vertical-align:top}thead th{background:#0063a3;color:#fff}.n{text-align:right;font-variant-numeric:tabular-nums}
@@ -42,12 +42,16 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 
 <div id="work" hidden>
   <p><span id="count"></span> <button class="b online" id="reread">Volver a leer Trimble</button></p>
-  <h2>1. Escoge cómo empezar</h2>
+  <div id="reading" hidden><p id="readtext"></p><progress id="readbar" aria-label="Archivos leídos"></progress> <button class="stop" id="stop">Detener lectura</button></div>
+  <p><button class="b" id="readall">Leer el contenido de los archivos</button><button class="b" id="diag">Descargar diagnóstico</button></p>
+  <p><small>El diagnóstico es un archivo para compartir: dice cómo se leyó cada archivo, qué información trae y por qué se clasificó o no. Incluye nombres, títulos y algunos textos de los planos. No incluye los planos, tu acceso a Trimble ni el texto de documentos legales, contratos o pagos.</small></p>
+  <h2>1. Excel de entregables</h2>
+  <p id="origin"></p>
   <div id="have">
     <label for="book">Excel de entregables que ya existe en el proyecto</label>
     <select id="book"></select> <button class="b main" id="fill">Diligenciar este Excel</button>
   </div>
-  <p id="nohave" hidden>No encontré un Excel de entregables mínimos en este proyecto. Créalo con la configuración de abajo.</p>
+  <p id="nohave" hidden>Este proyecto no tiene todavía un Excel de entregables mínimos guardado en Trimble.</p>
   <p><button class="b online" id="pickbook">Abrir otro Excel de Trimble</button><label class="offline">O abre uno de este computador <input type="file" id="bookfile" accept=".xlsx"></label></p>
   <div id="browser" hidden>
     <h3 id="browsertitle"></h3>
@@ -56,7 +60,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
     <button class="b" id="closebrowser">Cerrar</button>
   </div>
 
-  <details id="config"><summary>Crear el Excel específico desde el maestro</summary>
+  <details id="config"><summary>Ajustar la propuesta que sale del maestro</summary>
     <p id="master"></p>
     <p><button class="b online" id="pickmaster">Escoger el maestro en Trimble</button><label class="offline">Escoger el maestro en este computador <input type="file" id="masterfile" accept=".xlsx"></label></p>
     <h3>Proyecto</h3>
@@ -64,17 +68,16 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
     <h3>Espacios del proyecto</h3>
     <p>Salen de los nombres de los planos y modelos. Corrige, agrega o quita: cada torre tendrá su propio bloque y las zonas comunes se agrupan por etapa.</p>
     <div class="scroll"><table><thead><tr><th>Espacio<th>Tipo<th>Etapa<th>Otros nombres en los archivos, separados por coma<th>Archivos<th><span hidden>Quitar</span></tr></thead><tbody id="spaces"></tbody></table></div>
-    <button class="b" id="addspace">Agregar espacio</button><button class="b" id="readplans">Leer los planos de arquitectura (DWG)</button>
-    <p id="planinfo"></p>
+    <button class="b" id="addspace">Agregar espacio</button>
     <h3>Lo que tiene el proyecto</h3>
-    <p>Cada marca activa entregables complementarios. Revisa lo que no se detectó: un plano sin leer no prueba que el espacio no exista.</p>
+    <p>Cada marca activa entregables complementarios. Revisa lo que no se detectó: también se buscan en los textos de los planos de arquitectura, pero un plano sin leer no prueba que el espacio no exista.</p>
     <div class="checks" id="features"></div>
     <h3>Disciplinas</h3>
     <div class="checks" id="sheets"></div>
     <h3>Complementos propuestos</h3>
     <p>No están en el maestro. Son una propuesta por norma o práctica constructiva y la confirma el profesional de cada disciplina.</p>
     <div class="checks" id="extras"></div>
-    <button class="b main" id="create">Crear y diligenciar el Excel</button>
+    <button class="b main" id="create">Crear otra vez con estos ajustes</button>
   </details>
 </div>
 
@@ -85,7 +88,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
   <p class="online" id="targetnote"></p>
   <button class="b main online" id="upload">Guardar en Trimble</button><button class="b" id="save">Descargar Excel</button>
   <p>La próxima vez el aplicativo encuentra el Excel en el proyecto y conserva tus cambios. Si al abrirlo no muestra valores, pulsa <b>Habilitar edición</b>.</p>
-  <p>Un archivo en 01_COMPARTIDA o 03_GENERAL vale como <b>En curso</b> (60 %). En 02_PUBLICADA vale como <b>Completado</b>. El aplicativo mira el nombre y la carpeta: no revisa la calidad del plano.</p>
+  <p>Un archivo en 01_COMPARTIDA o 03_GENERAL vale como <b>En curso</b> (60 %). En 02_PUBLICADA vale como <b>Completado</b>. El aplicativo abre cada archivo para saber qué información trae. Dice si está disponible: no revisa su calidad ni su coherencia.</p>
   <div class="scroll"><table><thead id="sumhead"></thead><tbody id="sumbody"></tbody></table></div>
   <div id="notes"></div>
   <h2>3. Entregables por disciplina</h2>
@@ -93,28 +96,30 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
   <p id="pending" hidden><button class="b main" id="apply">Aplicar mis cambios y recalcular</button> <span id="pendingtext"></span></p>
   <datalist id="files"></datalist>
   <div id="list"></div>
+  <h2>4. Qué información hay en Trimble</h2>
+  <p>Todos los archivos, agrupados por el tipo de información que traen.</p>
+  <div id="types"></div>
 </div>
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script src="../acceso.js?v=1"></script>
 <script>
-const VERSION = "4";
+const VERSION = "5";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const pct = v => v === null ? "N/A" : (v * 100).toLocaleString("es-CO", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " %";
 const isBook = f => /entregables.*m[ií]nimos.*\.xlsx$/i.test(f.name.normalize("NFC")) && !f.name.startsWith("~$");
 const isMaster = f => isBook(f) && /maestro/i.test(f.name);
-const MAX_DWG = 60e6, MAX_PLANS = 30;
 
-let ws, project, base, rootId, folders = [], files = [], setup, plans = [], input, out, manual = {}, touched = new Set(), busy = false;
+let ws, project, base, rootId, folders = [], files = [], setup, input, out, manual = {}, touched = new Set(), busy = false;
 
 // Una sola tarea a la vez; los botones quedan apagados mientras corre.
 const task = fn => async () => {
   if (busy) return;
   busy = true; document.querySelectorAll(".b").forEach(b => b.disabled = true);
-  try { await fn(); } catch (e) { say(e.message || String(e), true); }
+  try { await fn(); } catch (e) { note(e.stack || e); say(e.message || String(e), true); }
   finally { busy = false; document.querySelectorAll(".b").forEach(b => b.disabled = false); }
 };
 
@@ -217,24 +222,115 @@ function engine(message) {
     worker.postMessage(message);
   });
 }
-const listing = () => files.map(f => ({ ruta: f.ruta }));
+const listing = () => files.map(f => ({ ruta: f.ruta, lectura: reads.get(f.ruta) }));
+
+// Registro para el diagnóstico. Nunca lleva el acceso ni las direcciones firmadas de descarga.
+const log = [], note = text => { log.push(`${new Date().toISOString().slice(11, 19)} ${String(text).replace(/https?:\/\/\S+/g, "[dirección]")}`); if (log.length > 500) log.shift(); };
+addEventListener("error", e => note("Error: " + e.message));
+addEventListener("unhandledrejection", e => note("Error: " + (e.reason?.message || e.reason)));
+
+// ---------- Contenido de los archivos ----------
+// Tamaño máximo en MB por formato: más grandes pueden dejar sin memoria al navegador.
+const LIMIT = { pdf: 120, dwg: 60, ifc: 200, docx: 60, xlsx: 40, xlsm: 40, xlsb: 40, pptx: 120, doc: 40, xls: 40 };
+const extOf = f => f.name.split(".").pop().toLowerCase();
+const reads = new Map();                                            // ruta: lo que dice el archivo
+let reader;                                                         // lectura en curso
+let turn = 0;
+
+// Lo leído queda en este navegador: un archivo solo se vuelve a abrir si cambia en Trimble o si cambia la versión del aplicativo.
+const cache = {
+  open() { return this.db ??= new Promise(done => { const q = indexedDB.open("entregables-lecturas", 1); q.onupgradeneeded = () => q.result.createObjectStore("l"); q.onsuccess = () => done(q.result); q.onerror = () => done(null); }).catch(() => null); },
+  async run(mode, fn) { const db = await this.open(); if (!db) return; return new Promise(done => { try { const q = fn(db.transaction("l", mode).objectStore("l")); q.onsuccess = () => done(q.result); q.onerror = () => done(); } catch { done(); } }); },
+  key: f => [VERSION, f.id || f.ruta, f.versionId || `${f.size}-${f.local?.lastModified}`].join("|"),
+  get(f) { return this.run("readonly", s => s.get(this.key(f))); },
+  set(f, v) { return this.run("readwrite", s => s.put(v, this.key(f))); },
+  async clean() { const old = (await this.run("readonly", s => s.getAllKeys()) || []).filter(k => !k.startsWith(VERSION + "|")); for (const k of old) await this.run("readwrite", s => s.delete(k)); }
+};
+
+function readOne(state, slot, file, bytes) {
+  const w = state.workers[slot] ??= new Worker(`abrir.js?v=${VERSION}`, { type: "module" });
+  const turno = ++turn;
+  return new Promise(done => {
+    const end = (v, kill) => { clearTimeout(clock); if (kill) { w.terminate(); state.workers[slot] = undefined; } done(v); };
+    const clock = setTimeout(() => end({ error: "tardó más de dos minutos en abrir" }, true), 120000);
+    w.onmessage = ({ data }) => { if (data?.turno === turno) end(data.lectura); };      // el lector de PDF también manda mensajes suyos
+    w.onerror = () => end({ error: "el lector se detuvo al abrirlo" }, true);
+    w.postMessage({ turno, nombre: file.name, bytes }, [bytes.buffer]);
+  });
+}
+
+// Abre todos los archivos con lector, tres a la vez y empezando por los livianos. La pantalla se puede usar mientras tanto.
+async function readContents() {
+  if (reader) return;
+  const list = files.filter(f => LIMIT[extOf(f)] && !isBook(f) && (!reads.has(f.ruta) || reads.get(f.ruta).retry)).sort((a, b) => (a.size || 0) - (b.size || 0)), state = reader = { workers: [], stop: false }, total = list.length, t0 = Date.now();
+  let done = 0, saved = 0;
+  $("reading").hidden = false; $("readbar").max = total || 1; $("readbar").value = 0; $("stop").disabled = false;
+  const draw = () => { $("readbar").value = done; $("readtext").textContent = `Leyendo el contenido: ${done} de ${total} archivos. El avance se recalcula al terminar.`; };
+  draw();
+  await cache.clean();
+  await Promise.all([0, 1, 2].map(async slot => {
+    while (list.length && !state.stop) {
+      const f = list.shift(), t = Date.now();
+      let v = await cache.get(f);
+      if (v) saved++;
+      else if (f.size > LIMIT[extOf(f)] * 1e6) v = { error: `pesa más de ${LIMIT[extOf(f)]} MB` };
+      else {
+        try { v = await readOne(state, slot, f, await bytesOf(f)); }
+        catch (e) { v = { error: e.message, retry: true }; }         // falló la descarga: se intenta de nuevo la próxima vez
+        v.ms = Date.now() - t;
+        if (!v.retry) await cache.set(f, v);
+      }
+      if (state !== reader) return;
+      if (v.error) note(`${f.ruta}: ${v.error}`);
+      reads.set(f.ruta, v); done++; draw();
+    }
+  }));
+  state.workers.forEach(w => w?.terminate());
+  if (state !== reader) return;                                      // se volvió a leer el proyecto: esta lectura ya no vale
+  reader = undefined; $("reading").hidden = true;
+  note(`Lectura: ${done} de ${total} archivos en ${Math.round((Date.now() - t0) / 1000)} s, ${saved} ya guardados${state.stop ? ", detenida" : ""}`);
+  if (!total) return say("Todos los archivos que se pueden abrir ya están leídos.");
+  if (done) $("readall").textContent = list.length ? "Seguir leyendo el contenido" : "Leer el contenido de los archivos";
+  while (busy) await new Promise(r => setTimeout(r, 300));
+  await task(afterReading)();
+}
+const cancelReading = () => { if (reader) { reader.stop = true; reader.workers.forEach(w => w?.terminate()); reader = undefined; $("reading").hidden = true; } reads.clear(); };
+
+// Con lo leído se mejora la propuesta, mientras nadie la haya ajustado a mano, y se recalcula.
+async function afterReading() {
+  if (!input) return say("Contenido leído. Falta el Excel maestro para calcular el avance.", true);
+  if (touched.size) { $("pendingtext").textContent += " Al aplicarlos también se usa el contenido leído."; return say("Contenido leído. Aplica tus cambios para recalcular el avance."); }
+  if (proposal && !Object.keys(manual).length) { await detect(); drawSetup(); return create(true); }
+  await refill();
+}
 
 // El maestro no se publica con el aplicativo: se toma de Trimble y queda guardado en este navegador.
 const master = {
   get() { try { return JSON.parse(localStorage.getItem("entregables-maestro")); } catch { return null; } },
   keep(name, bytes) { let s = ""; for (const b of bytes) s += String.fromCharCode(b); try { localStorage.setItem("entregables-maestro", JSON.stringify({ name, data: btoa(s) })); } catch { /* sin espacio: se pide cada vez */ } }
 };
-let masterFile;
+let masterFile, proposal = false;
 function drawMaster() {
   const found = masterFile || files.find(isMaster), saved = master.get();
   $("master").textContent = found ? `Maestro: ${found.name}.` : saved ? `Maestro: ${saved.name}, guardado en este navegador.` : "Falta el Excel maestro. Escógelo una vez, en este proyecto o en otro de Trimble, y queda guardado en este navegador.";
+}
+// Si el maestro no está en este proyecto ni en el navegador, se busca en los demás proyectos de la persona.
+async function findMaster() {
+  if (masterFile || files.some(isMaster) || master.get() || !project) return;
+  say("Buscando el Excel maestro en tus proyectos de Trimble…");
+  try {
+    const { body } = await api("search?query=" + encodeURIComponent("Entregables Maestro") + "&type=FILE"), list = Array.isArray(body) ? body : body.items || [];
+    const hit = list.map(x => x.details || x).find(d => d.id && d.name && isMaster(d));
+    if (hit) masterFile = { id: hit.id, versionId: hit.versionId, name: hit.name };
+    note(`Búsqueda del maestro: ${hit ? "encontrado" : "sin resultado"}`);
+  } catch (e) { note("Búsqueda del maestro: " + e.message); }        // queda el botón para escogerlo
 }
 async function masterBytes() {
   const f = masterFile || files.find(isMaster), saved = master.get();
   if (f) { const bytes = await bytesOf(f); return { name: f.name, bytes }; }
   if (saved) return { name: saved.name, bytes: Uint8Array.from(atob(saved.data), c => c.charCodeAt(0)) };
   $("config").open = true;
-  throw new Error("Falta el Excel maestro: escógelo antes de crear el Excel.");
+  throw new Error("Falta el Excel maestro. Súbelo una vez a Trimble o escógelo en “Ajustar la propuesta que sale del maestro”. Después el aplicativo lo toma solo.");
 }
 
 // Explorador de carpetas de Trimble, en este proyecto o en otro del mismo servidor.
@@ -267,7 +363,7 @@ async function pick(file) { $("browser").hidden = true; await onPick(file); }
 
 async function detect() {
   say("Reconociendo los espacios del proyecto. La primera vez puede tardar un minuto…");
-  setup = (await engine({ op: "detectar", archivos: listing(), textos: plans })).res;
+  setup = (await engine({ op: "detectar", archivos: listing(), textos: files.filter(f => /(^|\/)ARQ\//i.test(f.ruta) && /^(dwg|pdf)$/.test(extOf(f)) && reads.get(f.ruta)?.textos).map(f => ({ plano: f.name, textos: reads.get(f.ruta).textos.map(t => t[0]) })) })).res;
 }
 function drawSetup() {
   $("code").value = setup.codigo;
@@ -289,31 +385,12 @@ function spaceRow(s) {
   const input = (type, key, label) => el("input", { type, value: s[key], ariaLabel: label, ...(type === "number" ? { min: 1, max: 20 } : {}), oninput: e => { s[key] = type === "number" ? e.target.valueAsNumber : e.target.value; } });
   const kind = el("select", { ariaLabel: "Tipo", onchange: e => { s.tipo = e.target.value; } }, ...setup.tipos.map(t => el("option", { value: t, textContent: TYPES[t] || t, selected: t === s.tipo })));
   const row = el("tr", {}, el("td", {}, input("text", "nombre", "Nombre del espacio")), el("td", {}, kind), el("td", {}, input("number", "etapa", "Etapa")), el("td", {}, input("text", "alias", "Otros nombres en los archivos")),
-    el("td", { className: "n", textContent: s.archivos ?? "" }), el("td", {}, el("button", { className: "link", textContent: "Quitar", ariaLabel: `Quitar ${s.nombre}`, onclick: () => { setup.espacios = setup.espacios.filter(x => x !== s); row.remove(); } })));
+    el("td", { className: "n", textContent: s.archivos ?? "" }), el("td", {}, el("button", { className: "link", textContent: "Quitar", ariaLabel: `Quitar ${s.nombre}`, onclick: () => { proposal = false; setup.espacios = setup.espacios.filter(x => x !== s); row.remove(); } })));
   return row;
 }
 const TYPES = { torre: "Torre o edificio", plataforma: "Plataforma", comunal: "Edificio comunal", tecnico: "Cuartos técnicos", tanque: "Tanque", basuras: "Basuras", porteria: "Portería", salon: "Salón social", gimnasio: "Gimnasio", humedas: "Zonas húmedas", mascotas: "Mascotas", otro: "Otra zona común" };
 
-// Los textos de los planos (portería, gimnasio, subestación…) dicen qué tiene el proyecto aunque los nombres de archivo no lo digan.
-async function readPlans() {
-  const all = files.filter(f => /\.dwg$/i.test(f.name) && /(^|\/)ARQ\//i.test(f.ruta) && !/^00_|recover/i.test(f.ruta)), list = all.filter(f => !(f.size > MAX_DWG)).slice(0, MAX_PLANS), empty = [];
-  if (!list.length) throw new Error("No hay planos DWG de arquitectura que se puedan leer en este proyecto.");
-  plans = [];
-  for (const [i, f] of list.entries()) {
-    say(`Leyendo plano ${i + 1} de ${list.length}: ${f.name}`);
-    let textos = [];
-    try { ({ textos } = await engine({ op: "textos", bytes: await bytesOf(f) })); } catch { /* queda en la lista de no leídos */ }
-    if (textos.length) plans.push({ plano: f.name, textos }); else empty.push(f.name);
-  }
-  const mine = setup.espacios, code = $("code").value;
-  await detect();
-  setup.espacios = mine; setup.codigo = code;                     // los planos aportan rasgos; los espacios ya corregidos no se tocan
-  drawSetup();
-  $("planinfo").textContent = `Leí textos en ${plans.length} de ${all.length} planos.${empty.length ? ` No pude leer: ${empty.join(", ")}.` : ""}${all.length > list.length ? ` Quedaron ${all.length - list.length} sin abrir por tamaño o cantidad.` : ""}`;
-  say("Listo. Revisa las marcas de lo que tiene el proyecto.");
-}
-
-async function create() {
+async function create(auto) {
   const cfg = { codigo: $("code").value.trim().toUpperCase(), espacios: setup.espacios.map(({ nombre, tipo, etapa, alias }) => ({ nombre: nombre.trim(), tipo, etapa, alias })),
     hojas: setup.hojas.filter(h => h.si).map(h => h.id), complementos: setup.complementos.filter(c => c.aplica).map(c => c.id) };
   if (cfg.espacios.some(e => !Number.isInteger(e.etapa) || e.etapa < 1 || e.etapa > 20)) throw new Error("La etapa de cada espacio debe ser un número entre 1 y 20.");
@@ -321,7 +398,23 @@ async function create() {
   master.keep(m.name, m.bytes);
   let name = `${cfg.codigo}_CRD_EntregablesMínimos.xlsx`;           // uno nuevo nunca toma el nombre de otro que ya está en el proyecto
   for (let n = 2; files.some(f => f.name.normalize("NFC").toLowerCase() === name.toLowerCase()); n++) name = `${cfg.codigo}_CRD_EntregablesMínimos_${n}.xlsx`;
+  proposal = auto === true;
+  $("origin").textContent = `Propuesta para este proyecto a partir del maestro ${m.name}. Todavía no está guardada en Trimble.`;
   await fill(xlsx, name);
+}
+// Al abrir: actualiza el Excel que este aplicativo ya guardó en el proyecto; si no hay, propone uno desde el maestro.
+async function propose() {
+  for (const f of files.filter(f => isBook(f) && !isMaster(f)).slice(0, 5)) {
+    say(`Revisando ${f.name}…`);
+    const bytes = await bytesOf(f);
+    if ((await engine({ op: "propio", excel: bytes })).res) { $("book").value = f.ruta; return useBook(f, bytes); }
+  }
+  await create(true);
+}
+async function useBook(f, bytes) {
+  proposal = false;
+  $("origin").textContent = `Excel del proyecto: ${f.ruta || f.name}.`;
+  await fill(bytes, f.name, f.local ? undefined : f);
 }
 
 async function fill(bytes, name, source) {
@@ -357,7 +450,7 @@ async function upload() {
   const ruta = [folders.find(f => f.id === parentId)?.ruta, input.name].filter(Boolean).join("/"), saved = { id: after.id, versionId: after.versionId, name: input.name, ruta, parentId };
   files = [...files.filter(f => f.id !== after.id), saved];
   input = { bytes: out.xlsx, name: input.name, source: saved };    // lo guardado es la base de los próximos cambios
-  drawTarget(); drawBooks(ruta);
+  drawTarget(); drawBooks(ruta); proposal = false; $("origin").textContent = `Excel del proyecto: ${ruta}.`;
   say(`Guardado en Trimble: ${ruta}`);
 }
 
@@ -379,10 +472,10 @@ function drawResult() {
     ...block("Disciplinas sin ningún archivo en Trimble", r.sin_archivos, true),
     ...block("Correcciones hechas a las fórmulas del Excel", r.cambios),
     ...block("Estados escritos a mano sin archivo que los respalde", r.sin_respaldo),
-    ...block("Archivos sin clasificar: asígnalos abajo al entregable que corresponda", r.sueltos.map(f => `${f.discs.join(", ")} · ${f.ruta}`)),
+    ...block("Archivos sin clasificar: asígnalos abajo al entregable que corresponda", r.sueltos.map(f => `${f.discs.join(", ")} · ${f.ruta}${f.dice ? ` · Dice: ${f.dice}` : f.como ? ` · ${f.como}` : ""}`)),
     aliasBlock(r.espacios));
   $("files").replaceChildren(...files.filter(f => /\.(pdf|dwg|dxf|rvt|ifc|nwc|nwd|docx?|xlsx?)$/i.test(f.name)).map(f => el("option", { value: f.ruta })));
-  drawList();
+  drawList(); drawTypes();
   $("result").hidden = false;
   say(`Listo: ${pct(s.total)} de avance con ${r.conteo.usados} archivos clasificados y ${r.conteo.sueltos} por clasificar.`);
 }
@@ -395,22 +488,24 @@ function aliasBlock(spaces) {
 }
 
 function change(i, routes) {
-  i.archivos = routes.map(ruta => ({ ruta, nombre: ruta.split("/").pop() }));
+  const known = [...i.archivos, ...i.dudas];
+  i.archivos = routes.map(ruta => known.find(a => a.ruta === ruta) || { ruta, nombre: ruta.split("/").pop() });
   i.dudas = i.dudas.filter(d => !routes.includes(d.ruta));
   manual[i.clave] = routes; touched.add(i.clave);
   $("pending").hidden = false;
   $("pendingtext").textContent = `Entregables cambiados: ${touched.size}.`;
 }
+const why = a => a.dice ? [el("br"), el("small", { textContent: a.dice })] : [];
 function itemRow(i) {
   const box = el("div", { className: "item" });
   const draw = () => {
     const routes = i.archivos.map(a => a.ruta), field = el("input", { type: "text", placeholder: "Escribe parte del nombre del archivo", ariaLabel: `Archivo para ${i.nombre}` });
     field.setAttribute("list", "files");
     box.replaceChildren(el("p", {}, el("span", { className: "st " + i.estado.split(" ").pop(), textContent: i.estado }), " · ", el("b", { textContent: i.nombre }), ` · ${i.espacio} · fila ${i.fila} `, ...(i.complemento ? [el("span", { className: "tag", textContent: "Complemento propuesto" })] : [])),
-      ...i.archivos.slice(0, 12).map(a => el("p", {}, `✓ ${a.ruta} `, el("button", { className: "link", textContent: "Quitar", ariaLabel: `Quitar ${a.nombre}`, onclick: () => { change(i, routes.filter(x => x !== a.ruta)); draw(); } }))),
+      ...i.archivos.slice(0, 12).map(a => el("p", {}, `✓ ${a.ruta} `, el("button", { className: "link", textContent: "Quitar", ariaLabel: `Quitar ${a.nombre}`, onclick: () => { change(i, routes.filter(x => x !== a.ruta)); draw(); } }), ...why(a))),
       ...(i.archivos.length > 12 ? [el("p", { textContent: `… y ${i.archivos.length - 12} más, en la hoja ARCHIVOS TRIMBLE` })] : []),
       ...(i.nota ? [el("p", {}, el("small", { textContent: i.nota }))] : []),
-      ...i.dudas.map(d => el("p", {}, `¿${d.ruta}? `, el("button", { className: "link", textContent: "Aceptar", ariaLabel: `Aceptar ${d.nombre}`, onclick: () => { change(i, [...routes, d.ruta]); draw(); } }))),
+      ...i.dudas.map(d => el("p", {}, `¿${d.ruta}? `, el("button", { className: "link", textContent: "Aceptar", ariaLabel: `Aceptar ${d.nombre}`, onclick: () => { change(i, [...routes, d.ruta]); draw(); } }), ...why(d))),
       el("div", { className: "assign" }, field, el("button", { className: "link", textContent: "Asignar", onclick: () => {
         const v = field.value.trim();
         if (!files.some(f => f.ruta === v)) return say("Escoge un archivo de la lista: ese nombre no está en el proyecto.", true);
@@ -429,28 +524,62 @@ function drawList() {
   }));
 }
 
+// Qué hay disponible, por tipo de información, esté o no en la lista de entregables.
+function drawTypes() {
+  const groups = Object.entries(Object.groupBy(out.res.lecturas, l => l.tipo)).sort((a, b) => b[1].length - a[1].length);
+  $("types").replaceChildren(...groups.map(([t, list]) => {
+    const box = el("details", {}, el("summary", { textContent: `${t} (${list.length})` }));
+    box.addEventListener("toggle", () => { if (box.open && box.children.length === 1) box.append(el("div", { className: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Archivo", "Cómo se supo", "Qué dice", "Entregables que cubre"].map(textContent => el("th", { textContent })))),
+      el("tbody", {}, ...list.map(l => el("tr", {}, el("td", {}, l.nombre, el("br"), el("small", { textContent: l.ruta.slice(0, -l.nombre.length - 1) })), el("td", {}, l.tipo_por ? `Por ${{ formato: "el formato", nombre: "el nombre", contenido: "el contenido", carpeta: "la carpeta" }[l.tipo_por] || "el " + l.tipo_por}` : "", ...(l.como ? [el("br"), el("small", { textContent: l.como })] : [])),
+        el("td", { textContent: l.titulos.slice(0, 3).map(x => x[0]).join("; ") }), el("td", { textContent: l.cubre.map(c => `${c[0]}: ${c[1]}`).join("; ") || l.motivo || "" }))))))); });
+    return box;
+  }));
+}
+
+// De estos tipos solo se comparte que existen, no lo que dicen.
+const PRIVATE = /^(Documento legal|Pago|Contrato|Cotizaci|Acta|Comunicaci|Presupuesto|Correo)/;
+function diagnose() {
+  const sizes = new Map(files.map(f => [f.ruta, f.size])), r = out?.res, by = new Map((r?.lecturas || []).map(l => [l.ruta, l]));
+  const data = { aplicativo: "Entregables mínimos", version: VERSION, fecha: new Date().toISOString(), navegador: navigator.userAgent, estado: $("status").textContent, lectura: reader ? "en curso" : "terminada o detenida", excel: input?.name, propuesta: proposal,
+    resumen: r?.resumen, respaldo: r?.respaldo, conteo: r?.conteo, tipos: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.tipo)).map(([t, l]) => [t, l.length])), espacios: setup?.espacios, rasgos: setup?.rasgos, correcciones: r?.cambios,
+    entregables: r?.items.map(i => ({ fila: `${i.hoja} ${i.fila}`, nombre: i.nombre, espacio: i.espacio, estado: i.estado, archivos: i.archivos.length, sugeridos: i.dudas.length, manual: i.manual })),
+    archivos: files.map(f => {
+      const l = by.get(f.ruta), c = reads.get(f.ruta), hide = l && PRIVATE.test(l.tipo) || !l && c;
+      return { ruta: f.ruta, bytes: sizes.get(f.ruta), tipo: l?.tipo, tipo_por: l?.tipo_por, como: l?.como, disciplinas: l?.discs, espacios: l?.espacios, motivo: l?.motivo, cubre: l?.cubre.map(x => x[0] + ": " + x[1] + (x[2] && !hide ? " | " + x[2] : "")), sugiere: l?.sugiere.map(x => x[0] + ": " + x[1] + (x[2] && !hide ? " | " + x[2] : "")),
+        lectura: c && { error: c.error, clase: c.clase, paginas: c.paginas, sin_texto: c.vacias, textos: c.total, objetos: c.objetos, elementos: c.tipos, ms: c.ms }, titulos: hide ? undefined : l?.titulos.map(t => t[0]), muestra: hide || l?.cubre.length ? undefined : c?.textos?.slice(0, 40).map(t => t[0]) };
+    }), registro: log };
+  download(new Blob([JSON.stringify(data)], { type: "application/json" }), `Diagnostico_Entregables_${($("code").value || "proyecto").replace(/[^\w-]/g, "")}.json`);
+}
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  el("a", { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 $("save").onclick = () => {
   if (touched.size) return say("Aplica primero tus cambios para que queden en el Excel.", true);
-  const url = URL.createObjectURL(new Blob([out.xlsx], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-  el("a", { href: url, download: input.name }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  download(new Blob([out.xlsx], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), input.name);
 };
 $("filter").onchange = drawList;
 $("apply").onclick = task(() => refill());
-$("create").onclick = task(create);
-$("readplans").onclick = task(readPlans);
-$("addspace").onclick = () => { const s = { nombre: "", tipo: "otro", etapa: 1, alias: "" }; setup.espacios.push(s); const r = spaceRow(s); $("spaces").append(r); r.querySelector("input").focus(); };
+$("create").onclick = task(() => create(false));
+$("readall").onclick = () => readContents();
+$("stop").onclick = () => { if (reader) { reader.stop = true; $("stop").disabled = true; $("readtext").textContent = "Terminando los archivos que ya estaban abiertos…"; } };
+$("config").addEventListener("input", e => { if (e.target.type !== "file") proposal = false; });       // lo ajustado a mano no se vuelve a detectar
+$("diag").onclick = diagnose;
+$("addspace").onclick = () => { proposal = false; const s = { nombre: "", tipo: "otro", etapa: 1, alias: "" }; setup.espacios.push(s); const r = spaceRow(s); $("spaces").append(r); r.querySelector("input").focus(); };
 $("fill").onclick = task(async () => { const f = files.find(f => f.ruta === $("book").value); say(`Descargando ${f.name}`);
   if (!f.local) f.versionId = (await listFolder(f.parentId)).find(i => i.id === f.id)?.versionId || f.versionId;      // siempre la última versión
-  await fill(await bytesOf(f), f.name, f.local ? undefined : f); });
+  await useBook(f, await bytesOf(f)); });
 $("upload").onclick = task(upload);
-$("reread").onclick = task(async () => { files = await walk(rootId); $("result").hidden = true; await start(); });
+$("reread").onclick = task(async () => { cancelReading(); files = await walk(rootId); $("result").hidden = true; await start(); });
 $("closebrowser").onclick = () => { $("browser").hidden = true; };
-$("pickbook").onclick = task(() => browse("Escoge el Excel de entregables", async f => { say(`Descargando ${f.name}`); await fill(await bytesOf(f), f.name, f); }));
-$("pickmaster").onclick = task(() => browse("Escoge el Excel maestro", async f => { masterFile = f; drawMaster(); say(`Maestro escogido: ${f.name}.`); }));
-$("bookfile").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) task(async () => fill(new Uint8Array(await f.arrayBuffer()), f.name))(); };
-$("masterfile").onchange = e => { const f = e.target.files[0]; if (f) { masterFile = { name: f.name, local: f }; drawMaster(); } };
+$("pickbook").onclick = task(() => browse("Escoge el Excel de entregables", async f => { say(`Descargando ${f.name}`); await useBook(f, await bytesOf(f)); }));
+$("pickmaster").onclick = task(() => browse("Escoge el Excel maestro", async f => { masterFile = f; drawMaster(); await propose(); }));
+$("bookfile").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) task(async () => useBook({ name: f.name, local: f }, new Uint8Array(await f.arrayBuffer())))(); };
+$("masterfile").onchange = e => { const f = e.target.files[0]; if (f) { masterFile = { name: f.name, local: f }; drawMaster(); task(propose)(); } };
 $("folder").onchange = e => { const list = [...e.target.files]; if (list.length) task(async () => {
+  cancelReading();
   files = list.map(f => ({ name: f.name, ruta: f.webkitRelativePath.split("/").slice(1).join("/"), size: f.size, local: f })).filter(f => !/^[^/]*ARCHIVAD/i.test(f.ruta));
   await start();
 })(); };
@@ -464,12 +593,13 @@ function drawBooks(chosen) {
 async function start() {
   if (!files.length) throw new Error("El proyecto no tiene archivos.");
   if (!files.some(f => /^0\d_(COMPARTIDA|PUBLICADA|GENERAL)\//i.test(f.ruta))) say("Aviso: no veo 01_COMPARTIDA, 02_PUBLICADA ni 03_GENERAL en la raíz.", true);
-  const books = drawBooks();
-  $("config").open = !books.length;
-  $("count").textContent = `${files.length} archivos ${project ? "leídos en línea de Trimble" : "encontrados en la carpeta"}, sin contar 00_ARCHIVADA.`;
-  await detect(); drawSetup(); drawMaster();
+  drawBooks();
+  $("count").textContent = `${files.length} archivos ${project ? "encontrados en Trimble" : "encontrados en la carpeta"}, sin contar 00_ARCHIVADA.`;
+  input = out = undefined; note(`${files.length} archivos, ${folders.length} carpetas`);
+  await detect(); drawSetup(); await findMaster(); drawMaster();
   $("work").hidden = false;
-  say(books.length ? "Encontré un Excel de entregables en el proyecto. Puedes diligenciarlo o crear uno nuevo desde el maestro." : "Revisa la configuración y crea el Excel del proyecto.");
+  setTimeout(readContents);                                          // sigue sola mientras se arma la propuesta por nombres
+  await propose();
 }
 
 async function load() {

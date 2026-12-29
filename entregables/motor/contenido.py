@@ -1,0 +1,118 @@
+"""Qué demuestra el contenido de un archivo: títulos de plano, rastros en sus textos u objetos de un modelo IFC."""
+import re
+from collections import Counter, defaultdict
+from catalogo import DE_PISO, PIEZAS, PISO_SOLO, PISOS, RASTROS, SUELTO, TIPO_CARPETA, TIPO_EXT, TIPOS, TITULO, VACIO
+
+SIGUE = r"(?:\b(?:DE|DEL|Y|EN|PARA|LA|LAS|EL|LOS|CON|A)|^(?:PLANTAS?|PLANO|DETALLES?|DESPIECES?|CUADRO)(?: (?:REFUERZO|GENERAL|TIPICA))?)$"
+MIN_TEXTOS = 5                                                     # con menos, el archivo casi no trae letras: es un escaneo o un dibujo sin textos
+
+
+def titulos(textos, norma, documento, pdf):
+    """[(título, original, página, fuerte)]: fuerte si está entre los textos grandes de su página."""
+    filas = [(norma(t), t, h, p) for t, h, p in ((re.sub(r"\s*[.…]{4,}.*$", "", t), h, p) for t, h, p, _ in textos)]
+    hallados = []
+    for k, (n, t, h, p) in enumerate(filas):
+        j = k + 1
+        while j < len(filas) and j < k + 4 and re.search(SIGUE, n) and filas[j][3] == p and abs(filas[j][2] - h) <= 0.1 * max(h, 1e-9) and len(n) < 60:
+            n, t, j = f"{n} {filas[j][0]}", f"{t} {filas[j][1]}", j + 1      # 'PLANTA DE' / 'LOCALIZACION DE' / 'PILOTES' en renglones aparte
+        if len(n) <= (110 if documento else 75) and (re.search(TITULO + "|" + SUELTO, n) or documento and p == 1 and k < 12 and re.match(r"[^a-z]", t) and "@" not in t): hallados.append((n, t, h, p))
+    tope = defaultdict(float)
+    for n, _, h, p in hallados: tope[p] = max(tope[p], h)
+    pisos = {n for n, *_ in hallados if re.search(PISO_SOLO, n)}
+    salida = {}
+    for n, t, h, p in hallados:
+        grande = h >= 0.4 * tope[p] or bool(re.search(r"\bESC(?:ALA)?\b", n))
+        if re.search(PISO_SOLO, n) and (len(pisos) > 3 or h < 0.9 * tope[p]): continue      # cotas de nivel de un corte o una fachada
+        if re.search(VACIO, n) and not (re.search(SUELTO, n) and pdf and h >= 0.9 * tope[p]): continue
+        fuerte = grande and (not documento or p == 1)
+        if n not in salida or fuerte and not salida[n][3]: salida[n] = (n, t, p, fuerte)
+    if any(re.search(r"^INDICE DE PLANOS|^LISTADO DE PLANOS", n) and f for n, _, _, f in salida.values()):
+        return [v for v in salida.values() if re.search(r"INDICE|LISTADO DE PLANOS|NOTAS|ESPECIFICACION", v[0])]          # nombra los demás planos, no los contiene
+    return list(salida.values())
+
+
+def preparar(leidos, norma):
+    """Agrega a cada archivo lo que dice su contenido. a['lee']: 'si', 'poco' (casi sin textos), 'no'."""
+    grupos = defaultdict(list)
+    for a in leidos:
+        l = a["lectura"] or {}
+        a |= {"titulos": [], "textos": [], "lee": "no", "memo": {}, "falla": l.get("error", "")}
+        if "clase" not in l: continue
+        if l["clase"] == "ifc":
+            a["lee"], a["tipos"], a["textos"] = "si", l.get("tipos", {}), [norma(t[0]) for t in l["textos"]]
+            continue
+        doc = "plano" not in a["clase"] or l["clase"] in ("docx", "xlsx", "xlsm", "xlsb", "pptx", "doc", "xls") or l["clase"] == "pdf" and not l.get("grande") and not (a["clase"] == {"plano"} and l["paginas"] < 3)
+        if len(a["clase"]) > 1 and l["clase"] == "pdf": a["clase"] = {"documento"} if doc else {"plano"}      # el tamaño de la hoja dice si es plano o informe
+        a["textos"] = list(dict.fromkeys(norma(t[0]) for t in l["textos"]))
+        a["lee"] = "si" if len(a["textos"]) >= MIN_TEXTOS else "poco"
+        hojas = [[h, 0, 1, 1] for h in l.get("hojas", []) if re.search(TITULO, norma(h))]
+        a["titulos"] = titulos(l["textos"], norma, doc, l["clase"] == "pdf") + [(norma(h[0]), h[0], 1, True) for h in hojas if not re.search(VACIO, norma(h[0]))]
+        grupos[a["ruta"]].append(a)
+    # Lo que se repite en casi todos los planos de una carpeta es el rótulo o el cuadro de hojas, no el contenido de cada uno.
+    for g in grupos.values():
+        if len(g) < 5: continue
+        veces = Counter(n for a in g for n in {t[0] for t in a["titulos"]})
+        for a in g: a["titulos"] = [t for t in a["titulos"] if veces[t[0]] < max(4, 0.4 * len(g))]
+
+
+def prueba(i, a, pat, nombre):
+    """(fuerza, evidencia): 2 lo titula, 1 lo insinúa, 0 no dice nada. nombre: el entregable sin tildes."""
+    llave = (pat, i["hoja"], nombre)
+    if llave in a["memo"]: return a["memo"][llave]
+    res = (0, "")
+    if pat and pat[0] != "#":
+        de_piso = pat.startswith(PISOS)
+        sirve = [t for t in a["titulos"] if re.search(pat, t[0]) and (not de_piso or re.search(DE_PISO, t[0]) or re.search(pat[len(PISOS) + 1:] or "$^", t[0]))]
+        if sirve:
+            t = max(sirve, key=lambda t: t[3])
+            pag = f", página {t[2]}" if a["ext"] == "pdf" and t[2] > 1 else ""
+            res = (2 if t[3] else 1, f"Título: «{t[1][:90]}»{pag}")
+    if res[0] < 2:
+        for hojas, ent, rastro, minimo in RASTROS:
+            if i["hoja"] in hojas and re.search(ent, nombre):
+                v = [t for t in a["textos"] if len(t) < 90 and re.search(rastro, t)]
+                if len({re.search(rastro, t)[0] if not rastro.startswith("^") else t for t in v}) >= minimo:
+                    res = (1 if ent != "." else 0.7, f"Textos: {', '.join(v[:4])[:120]}")
+                    break
+    if not res[0] and pat and pat[0] != "#" and not pat.startswith(PISOS):
+        t = next((t for t in a["textos"] if re.search(pat, t)), None)
+        if t: res = (0.5, f"Lo menciona: «{t[:90]}»")
+    a["memo"][llave] = res
+    return res
+
+
+def piezas(a, pedidas, norma):
+    """De lo que el maestro pide en un modelo, qué trae el IFC: (halladas con cantidad, faltantes)."""
+    si, no = [], []
+    for p in pedidas:
+        n = norma(p)
+        regla = next(((t, w) for q, t, w in PIEZAS if re.search(q, n)), None)
+        if not regla: continue
+        tipos, palabras = regla
+        cuantos = sum(v for k, v in a["tipos"].items() if tipos and re.search(tipos, k) and not re.search(r"PROPERTIES|OPENING", k))
+        cita = "" if cuantos or not palabras else next((t for t in a["textos"] if re.search(palabras, t)), "")
+        if cuantos: si.append(f"{p} ({cuantos})")
+        elif cita: si.append(p)
+        else: no.append(p)
+    return si, no
+
+
+def tipo(a, norma):
+    """(qué tipo de información es, cómo se supo). Es para saber qué hay disponible; no juzga si está bien."""
+    por = lambda t: next((n for n, pat in TIPOS if re.search(pat, t)), None)
+    for n, ext in TIPO_EXT:
+        if re.fullmatch(ext, a["ext"]): return n, "formato"
+    nombre, l = a["texto"], a.get("lectura") or {}
+    carpetas = [norma(c) for c in a["ruta"].split("/")][::-1]
+    if a["ext"] in ("dwg", "dxf", "dwf") or l.get("grande") or a["ext"] == "pdf" and l.get("paginas", 1) < 3 and any("PLANO" in c for c in carpetas):
+        return "Plano", "formato" if a["ext"] != "pdf" else "tamaño de la hoja" if l.get("grande") else "carpeta"
+    hallado = por(nombre)
+    if hallado: return hallado, "nombre"
+    primeros = [norma(t[0]) for t in l.get("textos", []) if t[2] == 1]
+    for t in [x[0] for x in a["titulos"] if x[3]] + primeros[:25]:     # el primer renglón que lo diga
+        if len(t) < 90 and (hallado := por(t)): return hallado, "contenido"
+    for c in carpetas:
+        hallado = next((n for n, pat in TIPO_CARPETA if re.search(pat, c)), None)
+        if hallado: return hallado, "carpeta"
+    if any("PLANO" in c for c in carpetas) and a["ext"] == "pdf": return "Plano", "carpeta"
+    return "Sin identificar", ""
