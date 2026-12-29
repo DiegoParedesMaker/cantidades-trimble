@@ -224,7 +224,7 @@ RASTROS = [
     ({"EST"}, r"PLANO GENERAL", r"TRASLAPO|RECUBRIMIENTO|ESPECIFICACIONES|RESISTENCIA DEL? CONCRETO|\bF C\b", 2), ({"ESM"}, r".", r"\bIPE ?\d+|\bPTE ?\d+|\bHEA ?\d+|\bW ?\d+ ?X|PLANTA GENERAL|SECCION GENERAL|ESTRUCTURA METALICA", 2),
     ({"SSH"}, r"EXTINTOR", r"EXTINTOR|\bPQS\b|MULTIPROPOSITO|\bCO2\b", 1), ({"SSH"}, r"EVACUACION", r"EVACUACION|\bSALIDA\b|RECORRIDO|PUNTO DE ENCUENTRO", 2), (RED - {"HSA"}, r"ZONAS TECNICAS", r"\b(?:CTO|CUARTO)S? (?:DE )?(?:TECNICO|ELECTRICO|BASURAS?|TELECOM|BOMBAS)", 2),
     ({"EST"}, r"PLANO DE VIGAS DE CIMENTACION|DESPIECE DE FUNDACIONES", r"^V[CF] ?\d", 3), ({"EST"}, r"PLANO DE FUNDACIONES|PLANO DE DADOS|DESPIECE DE FUNDACIONES", r"^(?:PILAS?|PILOTE|CA|Z|DADO|ZAPATA) ?\d", 2),
-    ({"EST"}, r"UBICACION DE COLUMNAS O MUROS|DESPIECE DE MUROS", r"^M \d+", 3), ({"EST"}, r"UBICACION DE COLUMNAS O MUROS|DESPIECE DE COLUMNAS", r"^C(?:OL\w*)? \d+", 3),
+    ({"EST"}, r"UBICACION DE COLUMNAS O MUROS|DESPIECE DE MUROS", r"^M \d+", 3), ({"EST"}, r"UBICACION DE COLUMNAS O MUROS|DESPIECE DE COLUMNAS", r"^C(?:OL\w*)? \d+(?! [A-Z]{4})", 3),
     ({"EST"}, r"LOSAS AEREAS|LOSAS DE CUBIERTA|DESPIECE DE LOSAS", r"^V[A-Z]? ?\d|\bLOSA|\bPLACA|VIGUETA|NERVIO|GRAFIL|\bREF (?:INF|SUP)", 3), ({"EST"}, r"ESCALAS|ESCALERAS", r"ESCALERA|HUELLA|CONTRAHUELLA|DESCANSO", 2),
     ({"ELE"}, r".", r"TOMACORRIENTE|LUMINARIA|TABLERO|CIRCUITO|INTERRUPTOR|ACOMETIDA|TRANSFORMADOR|\bAWG\b|\bKVA\b", 3), ({"TEL"}, r".", r"\bTDT\b|CITOFON|\bUTP\b|\bVOZ\b|\bDATOS\b|COAXIAL|FIBRA|\bRACK\b|\bSTRIP\b", 2),
     ({"GAS"}, r".", r"CALENTADOR|REGULADOR|MEDIDOR|ESTUFA|\bGAS\b", 2), ({"SCI"}, r".", r"ROCIADOR|GABINETE|SIAMESA|MONTANTE|HIDRANTE|SPRINKLER", 2), ({"DET"}, r".", r"DETECTOR|SIRENA|ESTACION MANUAL|ESTROB|PANEL DE", 2),
@@ -293,8 +293,8 @@ TIPOS = [
     ("Índice o listado de planos", r"LISTADO DE PLANOS|INDICE DE PLANOS|\bLP \w+ V|\bINDICE\b"),
     ("Memoria de cálculo", r"MEMORIAS?\b|\bMEM\b|CAUDALES|\bMEM ?CALC\w*|CALCULOS?|CARGAS? (?:DE CIMENTACION|ELECTRICAS)|PROYECCION DE CARGAS|PREDIMENS|POTENCIAS|NARRATIVA|PARAMETROS DE DISENO"),
     ("Presupuesto o costos", r"PRESUPUESTO|\bPPTO\b|\bAPUS?\b|PARETO|COSTOS?|UNITARIOS|\bV UNITARIO\b|VALOR UNITARIO"),
-    ("Cantidades de obra", r"CANTIDAD(?:ES)?|CUANTIFIC|\bMATERIALES\b|ACCESORIOS RED|DESPIECE"),
-    ("Especificación o ficha técnica", r"ESPECIFICACI|FICHA|\bE T\b|SUBMITTAL|CATALOGO|MANUAL|LINEAMIENTOS|REQUERIMIENTOS?|PREMISAS|ACABADOS|\bSUBCJ\b|\bFT\b|TECHNICAL|SOLICITUD DE (?:TANQUE|EQUIPO)|SOL(?:I|ICI)? ?(?:TANQUE|EQUIPO)"),
+    ("Cantidades de obra", r"CANTIDAD(?:ES)?|CUANTIFIC|\bMATERIALES\b|\bMAT\b|ACCESORIOS RED|DESPIECE"),
+    ("Especificación o ficha técnica", r"ESPECIFICACI|FICHA|\bE T\b|SUBMITTAL|CATALOGO|MANUAL|LINEAMIENTOS|REQUERIMIENTOS?|PREMISAS|ACABADOS|\bSUBCJ\b|\bFT\b|TECHNICAL|SPECIFICATIONS?|DATA ?SHEET|SOLICITUD DE (?:TANQUE|EQUIPO)|SOL(?:I|ICI)? ?(?:TANQUE|EQUIPO)"),
     ("Estudio de suelos o geotecnia", r"ESTUDIO DE SUELOS|ESTUDIO SUELOS|GEOTECN|\bI?AUS\b|SONDEO|EXPLORACION (?:DEL SUBSUELO|INDIRECTA)"),
     ("Topografía", r"TOPOGRAF|ALTIMETR|LEVANTAMIENTO|RINEX|GEODES|POLIGONAL|NIVELACION"),
     ("Informe o estudio técnico", r"INFORMES?|ESTUDIO|DIAGNOSTICO|ANALISIS|BIOCLIMATIC|REPORTE|SEGURIDAD HUMANA|\bRI \d+ \d+"),
@@ -351,15 +351,28 @@ RECOMENDABLES = [
     ({"SCI"}, r"UNIFILAR", "El diagrama unifilar no aplica a la red contra incendios"),
     ({"ELE"}, r"EMERGENCIA ESPACIOS HABITACIONALES", "La iluminación de emergencia no aplica dentro de los espacios habitacionales"),
 ]
-# Filas que solo se exigen si el proyecto las menciona: (hoja, entregable, clase de archivo donde se busca, qué lo delata, cómo se dice)
+# Filas que solo se exigen si el proyecto las pide: (hoja, entregable, clase de archivo donde se busca, si basta un texto o debe ser un título, qué lo delata, cómo se dice)
 SI_SE_MENCIONA = [
-    ("GEO", r"DRENES", "documento", r"\bDREN(?:ES)?\b|LLORADERO", "drenes en el estudio de suelos"),
-    ("GEO", r"GEOFISICA", "documento", r"GEOFISIC|REFRACCION SISMICA|LINEAS? SISMICA|\bMASW\b", "geofísica en el estudio de suelos"),
-    ("EST", r"^PLANO DE DADOS", "plano", r"\bDADOS?\b|CABEZAL", "dados en los planos estructurales"),
-    ("EST", r"MUROS DE CONTENCION", "plano", r"CONTENCION", "muros de contención en los planos estructurales"),
-    ("EST", r"DESPIECE DE COLUMNAS", "plano", r"COLUMNA|\bCOL ?\d", "columnas en los planos estructurales"),
-    ("ARQ", r"CUARTOS UTILES", "plano", r"CUARTOS? UTIL|\bUTILES\b|\bDEPOSITOS?\b", "cuartos útiles en los planos de arquitectura"),
+    ("GEO", r"DRENES", "documento", "texto", r"(?:RECOMIEND|REQUIER|NECESARI|DEBE|DEBERA|REALIZAR|INSTALAR|CONSTRUIR|COLOCAR|PREVER|DISPONER|IMPLEMENTAR|PROYECTA)\w*\b.{0,80}\b(?:DREN(?:ES)?|LLORADEROS?)\b|\bDREN(?:ES)? (?:SUB)?HORIZONTAL|\b(?:DREN(?:ES)?|LLORADEROS?)\b.{0,60}(?:RECOMIEND|REQUIER|NECESARI|DEBE|DEBERA|REALIZAR|INSTALAR|CONSTRUIR|COLOCAR|PREVER|DISPONER|IMPLEMENTAR|PROYECTA)", "que el estudio de suelos pida drenes"),
+    ("GEO", r"GEOFISICA", "documento", "texto", r"(?:RECOMIEND|REQUIER|NECESARI|DEBE|DEBERA|REALIZAR|INSTALAR|CONSTRUIR|COLOCAR|PREVER|DISPONER|IMPLEMENTAR|PROYECTA)\w*\b.{0,80}(?:GEOFISIC|REFRACCION SISMICA|\bMASW\b)|(?:GEOFISIC|REFRACCION SISMICA|\bMASW\b).{0,60}(?:RECOMIEND|REQUIER|NECESARI|DEBE|DEBERA|REALIZAR|INSTALAR|CONSTRUIR|COLOCAR|PREVER|DISPONER|IMPLEMENTAR|PROYECTA)", "que el estudio de suelos pida geofísica"),
+    ("EST", r"^PLANO DE DADOS", "plano", "título", r"\bDADOS?\b|CABEZAL", "dados en los títulos de los planos estructurales"),
+    ("EST", r"MUROS DE CONTENCION", "plano", "título", r"CONTENCION", "muros de contención en los títulos de los planos estructurales"),
+    ("EST", r"DESPIECE DE COLUMNAS", "plano", "título", r"(?:DESPIECE|CUADRO|REFUERZO|LOCALIZACION|PLANTA|SECCION\w*|DETALLES?)(?: \w+){0,2} COLUMNAS?\b(?! O MURO)|^COLUMNAS?\b(?! (?:O|Y) MURO)", "planos de columnas: la torre parece ser de muros"),
+    ("ARQ", r"CUARTOS UTILES", "plano", "texto", r"CUARTOS? UTIL|\bUTILES\b|\bDEPOSITOS?\b", "cuartos útiles en los planos de arquitectura"),
 ]
+# Filas de detalle que se cumplen si el contenido de otro archivo lo trae: (hojas, entregable, nombre o tipo del archivo, textos que deben estar todos, cómo se dice)
+DENTRO = [
+    ({"ELE"}, r"INFORME DE APANTALLAMIENTO", r"MEMORIA|INFORME", (r"(?:CALCULO|DISENO).{0,30}PUESTA A TIERRA", r"RAYOS|APANTALLAMIENTO"), "La memoria trae puesta a tierra y protección contra rayos"),
+    ({"ELE"}, r"INFORME DE RETILAP", r"MEMORIA|INFORME", (r"(?:CALCULOS?|DISENO|ESTUDIO|INFORME)(?: \w+){0,3} (?:ILUMINACION|LUMINOTECNIC\w*|FOTOMETRIC\w*|RETILAP)",), "La memoria trae el cálculo de iluminación"),
+    ({"ELE"}, r"INFORME DE ALUMBRADO PUBLICO", r"MEMORIA|INFORME", (r"(?:CALCULOS?|DISENO|ESTUDIO|INFORME)(?: \w+){0,3} ALUMBRADO PUBLICO",), "La memoria trae el diseño de alumbrado público"),
+    ({"ELE"}, r"ANALISIS DE RIESGO CONTRA RAYOS", r"MEMORIA|INFORME", (r"RIESGO.{0,20}RAYOS", r"RIESGOS?.{0,20}ELECTRICO"), "La memoria trae los dos análisis de riesgo"),
+    ({"ELE"}, r"EMERGENCIA DE CUBIERTAS", r"CUBIERTA", (r"(?:LUMINARIA|LAMPARA|LUZ|ILUMINACION)\w*.{0,15}EMERGENCIA",), "El plano eléctrico de cubierta muestra luminarias de emergencia"),
+    ({"HSA"}, r"BOMBEO DE DESAGUES", r"MEMORIA|INFORME", (r"(?:BOMB|EYECTOR|EYECCION).{0,50}(?:RESIDUAL|DESAG|LLUVIA)|(?:RESIDUAL|DESAG|LLUVIA).{0,50}(?:BOMB|EYECTOR)",), "La memoria sustenta el bombeo de desagües"),
+]
+# Un PDF con uno de estos nombres es un documento, aunque la hoja sea grande
+DOC_NOMBRE = r"MEMORIA|INFORME|ESPECIFICACION|PRESUPUESTO|\bCANTIDADES\b|CATALOGO|FICHAS? TECNICA|\bCARTA\b|OFICIO|\bACTA\b|COTIZACION|CERTIFICA|MANUAL|DATA ?SHEET|BROCHURE"
+# La carpeta de fichas o ensayos manda sobre lo que se lea adentro
+CARPETA_MANDA = [("Especificación o ficha técnica", r"FICHAS? TECNICA|CATALOGO"), ("Ensayo o control de calidad", r"\bENSAYOS?\b|LABORATORIO")]
 SIN_ACABADOS = r"^DETALLES (?:DE COCINAS|DE ACABADOS DE CARPINTERIA|DE PASAMANOS.*HABITACIONAL|O RECOMENDACIONES DE NOMENCLATURAS.*HABITACIONAL)"
 VIS = r"RESIDENCIAL VI[SP]\b|(?:PROYECTO|VIVIENDA) VI[SP]\b|INTERES SOCIAL|OBRA GRIS|SIN ACABADOS"
 # Filas que dependen de que el proyecto tenga ese espacio: (hojas o None, entregable, qué lo delata en plantas y títulos, cómo se dice)

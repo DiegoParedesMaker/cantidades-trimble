@@ -6,7 +6,7 @@ from collections import defaultdict
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter as letra
 
-BASE = {"modelo": 40, "general": 30, "detalle": 20, "documento": 10, "complementos": False, "preliminares": True}
+BASE = {"modelo": 40, "general": 30, "detalle": 20, "documento": 10, "complementos": False, "predimensionar": False}
 NOMBRES = (("modelo", "Modelos"), ("general", "Planos generales"), ("detalle", "Planos de detalle o complemento"), ("documento", "Documentos"))
 DETALLE = (r"^(?:PLANOS? DE )?(?:UBICACION Y )?DETALLES?\b|Y DETALLE (?:DRENES|ANCLAJES)|^DESPIECE|^ISOMETRIC|^CORTE VERTICAL|RED VERTICAL|PREDIMENS|EMERGENCIA|^DISENO .*(?:ESCALAS|ESCALERAS|RAMPAS)|^SECCIONES|"
            r"NO ESTRUCTURALES|^DISENO (?:DE )?EQUIPOS|^CUADRO|TALLER|DESVIOS")
@@ -17,7 +17,7 @@ def validar(p):
     """Los cuatro pesos en porcentaje; cualquier valor raro vuelve a la propuesta."""
     p = {**BASE, **(p or {})}
     v = {k: float(p[k]) if isinstance(p[k], (int, float)) and 0 <= p[k] <= 100 else 0.0 for k, _ in NOMBRES}
-    return {**(v if sum(v.values()) > 0 else {k: float(BASE[k]) for k, _ in NOMBRES}), "complementos": bool(p["complementos"]), "preliminares": bool(p["preliminares"])}
+    return {**(v if sum(v.values()) > 0 else {k: float(BASE[k]) for k, _ in NOMBRES}), "complementos": bool(p["complementos"]), "predimensionar": bool(p["predimensionar"])}
 
 
 def repartir(wb, items, app, pesos, norma, complementos):

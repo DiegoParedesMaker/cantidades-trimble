@@ -1,7 +1,7 @@
 """Qué demuestra el contenido de un archivo: títulos de plano, rastros en sus textos u objetos de un modelo IFC."""
 import re
 from collections import Counter, defaultdict
-from catalogo import AJENAS, CALCULO, CLASES, COMPONENTES, CONCEDE, CUADROS, DE_PISO, DIBUJADO, FILA_DOC, PIEZAS, PISO_SOLO, PISOS, PROPUESTAS, RASTROS, SUELTO, TEMAS, TIPO_CARPETA, TIPO_EXT, TIPOS, TITULO, TRAMITES, VACIO
+from catalogo import CARPETA_MANDA, AJENAS, CALCULO, CLASES, COMPONENTES, CONCEDE, CUADROS, DE_PISO, DIBUJADO, FILA_DOC, PIEZAS, PISO_SOLO, PISOS, PROPUESTAS, RASTROS, SUELTO, TEMAS, TIPO_CARPETA, TIPO_EXT, TIPOS, TITULO, TRAMITES, VACIO
 
 SIGUE = r"(?:\b(?:DE|DEL|Y|EN|PARA|LA|LAS|EL|LOS|CON|A)|^(?:PLANTAS?|PLANO|DETALLES?|DESPIECES?|CUADRO)(?: (?:REFUERZO|GENERAL|TIPICA))?)$"
 MIN_TEXTOS = 5                                                     # con menos, el archivo casi no trae letras: es un escaneo o un dibujo sin textos
@@ -100,7 +100,7 @@ def documento_es(a, norma):
     if es.get("memoria"):
         for hoja, fila, pat in TEMAS:
             v = list(dict.fromkeys(t for t in capitulos + a["textos"][:12] if re.search(pat, t)))
-            if v: a["temas"].setdefault(hoja, {})[fila] = f"Capítulos: {'; '.join(re.sub(r'^[0-9 ]+', '', t).capitalize()[:55] for t in v[:3])}" if any(re.match(r"\d|ANEXO", t) for t in v) else f"?Lo nombra en la portada («{v[0].capitalize()[:60]}»), pero no hallé su capítulo ni su anexo de cálculo"
+            if v: a["temas"].setdefault(hoja, {})[fila] = f"Es la memoria de esta carpeta: «{v[0].capitalize()[:60]}»" if not fila and a["carpeta_disc"] and hoja in a["discs"] and re.search(r"MEMORIA|CALCULO", a["texto"]) else f"Capítulos: {'; '.join(re.sub(r'^[0-9 ]+', '', t).capitalize()[:55] for t in v[:3])}" if any(re.match(r"\d|ANEXO", t) for t in v) else f"?Lo nombra en la portada («{v[0].capitalize()[:60]}»), pero no hallé su capítulo ni su anexo de cálculo"
     return es
 
 
@@ -265,17 +265,20 @@ def tipo(a, norma):
         if re.fullmatch(ext, a["ext"]) and not a.get("foto_doc"): return n, "formato"
     nombre, l = a["texto"], a.get("lectura") or {}
     carpetas = [norma(c) for c in a["ruta"].split("/")][::-1]
-    if a["ext"] in ("dwg", "dxf", "dwf") or l.get("grande") or a["ext"] == "pdf" and l.get("paginas", 1) < 3 and any("PLANO" in c for c in carpetas):
-        return "Plano", "formato" if a["ext"] != "pdf" else "tamaño de la hoja" if l.get("grande") else "carpeta"
-    hallado = por(nombre)
+    if a["ext"] in ("dwg", "dxf", "dwf"): return "Plano", "formato"
+    hallado, en_planos = por(nombre), any("PLANO" in c for c in carpetas)
+    if a["ext"] == "pdf" and a["clase"] != {"documento"} and (l.get("grande") or l.get("paginas", 1) < 3 and en_planos): return "Plano", "tamaño de la hoja" if l.get("grande") else "carpeta"
+    if a["ext"] == "pdf" and l.get("grande") and not hallado and l.get("paginas", 1) < 3 and not l.get("porVer"): return "Plano", "tamaño de la hoja"      # una lámina guardada con los documentos; un escaneo no: su tamaño engaña
     if hallado: return hallado, "nombre"
+    for n, pat in CARPETA_MANDA:
+        if any(re.search(pat, c) for c in carpetas): return n, "carpeta"
     primeros = [norma(t[0]) for t in l.get("textos", []) if t[2] == 1]
     for t in [x[0] for x in a["titulos"] if x[3]] + primeros[:25]:     # el primer renglón que lo diga
         if len(t) < 90 and (hallado := por(t)): return hallado, "contenido"
     for c in carpetas:
         hallado = next((n for n, pat in TIPO_CARPETA if re.search(pat, c)), None)
         if hallado: return hallado, "carpeta"
-    if any("PLANO" in c for c in carpetas) and a["ext"] == "pdf": return "Plano", "carpeta"
+    if en_planos and a["ext"] == "pdf" and a["clase"] != {"documento"}: return "Plano", "carpeta"
     return ("Documento general" if a["motivo"] else "Documento técnico"), "descarte"
 
 
