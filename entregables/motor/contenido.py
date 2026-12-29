@@ -286,6 +286,7 @@ def clasificar(a, cubre, sugiere, norma):
     disc = ", ".join(sorted(discs)) or "General"
     ruta, tipo, leido = norma(a["ruta"]), a["tipo_info"], a["lee"] == "si"
     por = [f"Disciplina {disc} por {'la carpeta' if a['carpeta_disc'] else 'el nombre o el contenido'}" if discs else "Sin carpeta de disciplina", f"estado por la carpeta {a['ruta'].split('/')[0] or 'raíz'}"]
+    if a.get("fuera"): return "Fuera de lo que se evalúa", "Alta", disc, "; ".join(por + [a["motivo"]])
     if cubre:
         por.append("entregable confirmado por el contenido" if leido else "entregable asignado por una persona" if any(i.get("manual") for i in cubre) else "entregable por el nombre")
         return "Entregable", "Alta" if leido and not (a["lectura"] or {}).get("vistas") or any(i.get("manual") for i in cubre) else "Media", disc, "; ".join(por)

@@ -6,7 +6,7 @@ from openpyxl.formatting.rule import Rule
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter as letra
 from openpyxl.worksheet.datavalidation import DataValidation
-from catalogo import AJENAS, AJENOS, CARPETAS, COMPLEMENTOS, ESPACIOS, MENCIONES, MEP, OPCIONALES, RASGOS, REGLAS, ZONAS
+from catalogo import AJENAS, AJENOS, CARPETAS, COMPLEMENTOS, DE_URBANISMO, ESPACIOS, MENCIONES, MEP, OPCIONALES, RASGOS, REGLAS, ZONAS
 import contenido
 
 ESTADOS = ["Abierto", "En curso", "Completado"]
@@ -27,6 +27,7 @@ def norma(t):
     t = unicodedata.normalize("NFD", str(t or "").upper())
     t = re.sub(r"[_\-./\\#()+]+", " ", "".join(c for c in t if unicodedata.category(c) != "Mn"))
     t = re.sub(r"(?<=[A-Z])(?=\d)|(?<=\d)(?=[A-Z])", " ", t)
+    t = re.sub(r"\bSECI?C?IO?N(?=ES\b|\b)", "SECCION", t)             # 'SECIÓN', 'SECCIN': se escriben mal con frecuencia
     return re.sub(r"\b0+(?=\d)", "", re.sub(r"\s+", " ", t)).strip()
 
 
@@ -140,7 +141,7 @@ def ruta_partes(ruta):
 IGNORAR = r"HOJA DE VIDA|\bRUT\b|FINANCIERO|\bFACT(?:URA)?S?\b|\bPODER\b|CAMARA DE COMERCIO|PLANTILLA|\bPAGOS?\b|COTIZACION|CUENTA DE COBRO|CONTRATO|\bACTAS?\b|ENTREGABLES ?MINIMOS"
 
 
-def leer_archivo(a, espacios):
+def leer_archivo(a, espacios, fuera=(), urbanismo=True):
     """Estado, disciplina, clase y espacio de un archivo según dónde está y cómo se llama."""
     carpetas, nombre = ruta_partes(a["ruta"])
     nn, rutan = norma(re.sub(r"\.\w{2,4}$", "", nombre)), [norma(c) for c in carpetas]
@@ -184,7 +185,7 @@ def leer_archivo(a, espacios):
     nn_extra = "LEVANTAMIENTO TOPOGRAFICO" if "TOP" in rutan and "plano" in d["clase"] else ""
     utiles = [c for c in rutan[1:] if not re.fullmatch(r"(?:\d+ )?(?:PLANOS|MODELOS?|DOCUMENTOS|CAD|PDF|IFC|NWC|MEP|" + "|".join(sum(CARPETAS.values(), [])) + ")", c)]
     d["texto"], d["contexto"] = nn, " | ".join([nn, nn_extra] + utiles)
-    d["espacios"], d["dudosos"] = set(), set()
+    d["espacios"], d["dudosos"], espacios, dentro = set(), set(), [*espacios, *fuera], {e["nombre"] for e in espacios}
     for texto in [nn] + utiles[::-1]:                               # manda el nombre; si no dice, la carpeta más cercana
         d["espacios"] = {e["nombre"] for e in espacios if patron_espacio(e).search(texto)}
         if d["espacios"]: break
@@ -194,10 +195,14 @@ def leer_archivo(a, espacios):
                 d["dudosos" if len(iguales) > 1 else "espacios"] |= set(iguales)
         if d["dudosos"] or d["espacios"]: break
     d["urbano"] = bool(re.search(r"\bURB(?:AN\w*)?\b|IMPLANTACION|\bEXTERIOR", d["contexto"]))
+    otros = (d["espacios"] | d["dudosos"]) - dentro
+    d["espacios"] &= dentro; d["dudosos"] &= dentro
+    d["fuera"] = ", ".join(sorted(otros)) if otros and not (d["espacios"] or d["dudosos"]) else "urbanismo" if not urbanismo and d["urbano"] and not d["espacios"] and "GEO" not in d["discs"] else ""
+    if d["fuera"] and not d["motivo"]: d["motivo"] = f"No es de lo que se evalúa: es de {d['fuera']}"
     return d
 
 
-def detectar(archivos, textos=()):
+def detectar(archivos, textos=(), elige=None):
     """Espacios y rasgos que aparecen en los nombres de archivo y en los textos de los planos de arquitectura."""
     cuenta, libres = defaultdict(set), defaultdict(int)
     for a in archivos:
@@ -214,6 +219,13 @@ def detectar(archivos, textos=()):
     esp = [{"nombre": n, "tipo": t, "etapa": 1, "alias": "", "archivos": len(v)} for (t, n), v in sorted(cuenta.items(), key=lambda x: (orden.index(x[0][0]), x[0][1]))]
     if not any(e["tipo"] == "torre" for e in esp):
         esp.insert(0, {"nombre": "Edificio", "tipo": "torre", "etapa": 1, "alias": "", "archivos": 0})
+    elige = elige or {}
+    torres = [e for e in esp if e["tipo"] == "torre"]
+    mayor = max(torres, key=lambda e: e["archivos"])
+    sola = len(torres) > 2 and mayor["archivos"] >= 0.7 * sum(e["archivos"] for e in torres)      # una torre concentra los planos: se propone evaluar solo esa
+    for e in esp: e["evaluar"] = e["nombre"] in elige["evaluar"] if elige.get("evaluar") else e is mayor or not sola
+    if not any(e["evaluar"] for e in torres) and not elige.get("evaluar"): mayor["evaluar"] = True
+    urbanismo = elige["urbanismo"] if elige.get("urbanismo") is not None else not sola
     rasgos = []
     fuentes = [("plano", t["plano"], norma(x)) for t in textos for x in t["textos"]]
     fuentes += [("nombre", ruta_partes(a["ruta"])[1], norma(ruta_partes(a["ruta"])[1])) for a in archivos if "ARCHIVAD" not in norma(a["ruta"].split("/")[0])
@@ -224,10 +236,20 @@ def detectar(archivos, textos=()):
         else:
             hallado = sorted({f"{f} ({'texto del plano' if o == 'plano' else 'nombre'})" for o, f, t in fuentes if re.search(pat, t)})
         rasgos.append({"id": clave, "nombre": rotulo, "si": bool(hallado), "donde": hallado[:3]})
-    carpetas_con = {h for a in archivos for h, cs in CARPETAS.items() if h != "ESM" and any(norma(c) in cs for c in a["ruta"].split("/")[:-1])}
-    if any(re.search(r"METALIC|\bESTM\b", norma(a["ruta"])) for a in archivos): carpetas_con.add("ESM")
+    dentro, fuera, hay = [e for e in esp if e["evaluar"]], [e for e in esp if not e["evaluar"]], defaultdict(int)
+    for a in archivos:
+        d = leer_archivo({"ruta": a["ruta"]}, dentro, fuera, urbanismo)
+        if d["motivo"]: continue
+        for h in d["discs"] - {"ESM"} | ({"ESM"} if re.search(r"METALIC|\bESTM\b", norma(a["ruta"])) else set()): hay[h] += 1
+        for h, pat in (("AMB", r"FORESTAL|AMBIENTAL|VERTIMIENTO"), ("VIA", r"\bPMT\b|MANEJO DE TRANSITO|TRANSITO Y")):      # permisos sueltos en la carpeta de legales
+            if h not in d["discs"] and re.search(pat, norma(d["nombre"])): hay[h] += 1
+    hojas = []
+    for h, n in NOMBRES.items():
+        si = (hay[h] > 0 or h not in OPCIONALES) and (urbanismo or h not in DE_URBANISMO)
+        nota = "no aplica a un edificio solo: es de urbanismo o redes exteriores" if not urbanismo and h in DE_URBANISMO else f"{hay[h]} archivos" if hay[h] else "sin archivos en lo que se evalúa" if not si else "sin archivos: se exige y queda como faltante. Desmárcala si no aplica"
+        hojas.append({"id": h, "nombre": n, "archivos": hay[h], "si": (elige.get("hojas") or {}).get(h, si), "nota": nota})
     return {"espacios": esp, "rasgos": rasgos, "codigo": codigo_proyecto(archivos), "complementos": complementos_para(rasgos),
-            "tipos": [t for t, *_ in ESPACIOS] + ["otro"], "hojas": [{"id": h, "nombre": n, "si": h not in OPCIONALES or h in carpetas_con} for h, n in NOMBRES.items()]}
+            "tipos": [t for t, *_ in ESPACIOS] + ["otro"], "hojas": hojas, "urbanismo": urbanismo, "sola": mayor["nombre"] if sola else ""}
 
 
 def codigo_proyecto(archivos):
@@ -424,6 +446,7 @@ def armar_hoja(wb, ws, cfg):
     etapas = sorted({e["etapa"] for e in zonas})
     for b in bloques:
         k = b["clase"]
+        if k == "urbanismo" and not cfg.get("urbanismo", True) and any(x["clase"] == "torre" for x in bloques): continue      # se evalúa solo un edificio
         if k in ("torre", "plataforma") and h.titulo != "ESM":
             for e in [e for e in edif if e["tipo"] == k]:
                 bloque_simple(b, "torre", e["nombre"], e["etapa"], f"TOTAL {e['nombre'].upper()}", e["nombre"])
@@ -484,7 +507,7 @@ def armar_avance(wb, cfg):
     ws = wb.create_sheet("AVANCE", pos)
     est = lambda a, b: setattr(b, "_style", copy.copy(a._style))
     grupos = [(e["nombre"].upper(), e["nombre"]) for e in cfg["espacios"] if e["tipo"] not in ZONAS]
-    grupos += [(f"ZONAS COMUNES E{x:02d}", f"zonas{x}") for x in sorted({e["etapa"] for e in cfg["espacios"] if e["tipo"] in ZONAS})] + [("URBANISMO", "urbanismo")]
+    grupos += [(f"ZONAS COMUNES E{x:02d}", f"zonas{x}") for x in sorted({e["etapa"] for e in cfg["espacios"] if e["tipo"] in ZONAS})] + ([("URBANISMO", "urbanismo")] if any(("urbanismo", m) in filas_por_grupo(wb[h], cfg) for h in hojas for m in (True, False)) else [])
     col = 2
     est(old["A2"], ws["A2"]); ws["A2"] = "DISCIPLINA"; est(old["A1"], ws["A1"])
     lugares = []
@@ -548,7 +571,7 @@ def filas_por_grupo(ws, cfg):
                 elif e in tipo and tipo[e]["tipo"] not in ZONAS: clave = (e, i["modelo"])
                 elif e in tipo: clave = (f"zonas{tipo[e]['etapa']}", i["modelo"])
                 elif m: clave = (f"zonas{int(m[1])}", i["modelo"])
-                elif b["clase"] == "torre": clave = (next(n for n in tipo if tipo[n]["tipo"] == "torre"), i["modelo"])
+                elif b["clase"] == "torre": clave = (next((n for n in tipo if tipo[n]["tipo"] == "torre"), next(iter(tipo))), i["modelo"])
                 else: clave = ("urbanismo", i["modelo"])
                 g[clave].append(i["fila"])
     return g
@@ -563,7 +586,7 @@ def configurar(maestro, cfg, salida):
         raise Aviso("Ese Excel parece el de un proyecto y no el maestro: su nomenclatura no empieza por PRO-.")
     nombres = [e["nombre"] for e in cfg["espacios"]]
     if len(set(map(norma, nombres))) < len(nombres) or not all(nombres): raise Aviso("Hay espacios sin nombre o con el nombre repetido.")
-    if not any(e["tipo"] == "torre" for e in cfg["espacios"]): raise Aviso("Falta al menos un espacio de tipo torre o edificio.")
+    if not cfg["espacios"]: raise Aviso("Escoge al menos un espacio para evaluar.")
     if not re.fullmatch(r"[A-Z0-9]{2,8}", cfg["codigo"]): raise Aviso("El código del proyecto va en mayúsculas, sin espacios, de 2 a 8 caracteres.")
     for h in [h for h in wb.sheetnames if h in CARPETAS]:
         if h in cfg["hojas"]: armar_hoja(wb, wb[h], cfg)
@@ -576,7 +599,13 @@ def configurar(maestro, cfg, salida):
     ws.append([]); ws.append(["Complemento propuesto", "Hoja", "Sustento", "Estado"])
     for i, h, _, n, _, _, s, _, _ in COMPLEMENTOS:
         if i in cfg["complementos"] and h in cfg["hojas"]: ws.append([n, h, s, "Propuesto: lo confirma el profesional responsable"])
-    vestir(ws, {"A": 60, "B": 16, "C": 80, "D": 50}, {1, 4, 6 + len(nombres)})
+    titulos = {1, 4, 6 + len(nombres)}
+    if cfg.get("fuera") or not cfg.get("urbanismo", True) or cfg.get("descontadas"):
+        ws.append([]); ws.append(["No se evalúa", "Clase", "Motivo", None]); titulos.add(ws.max_row)
+        for e in cfg.get("fuera", []): ws.append([e["nombre"], "Espacio", "Fuera del alcance escogido", None])
+        if not cfg.get("urbanismo", True): ws.append(["Urbanismo", "Espacio", "Fuera del alcance escogido", None])
+        for h in cfg.get("descontadas", []): ws.append([f"{h['nombre']} ({h['id']})", "Disciplina", f"Descontada: {h['motivo']}", None])
+    vestir(ws, {"A": 60, "B": 16, "C": 80, "D": 50}, titulos)
     escribir_app(wb, {"cfg": cfg, "auto": {}})
     guardar(wb, salida)
 
@@ -875,8 +904,15 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None):
                 cel.value = f'=IF({m}{i["fila"]}="Abierto",0%,IF({m}{i["fila"]}="En curso",{p}{i["fila"]}*0.6,{p}{i["fila"]}))'
             if malas: cambios.append(f"{h}: {malas} fórmulas de la columna GRAL no usaban la columna ASIGNACIÓN")
         cambios += revisar_totales(wb, items) + revisar_avance(wb, items, cfg)
-    leidos = [leer_archivo(a, cfg["espacios"]) | {"dice": {}} for a in archivos]
+    leidos = [leer_archivo(a, cfg["espacios"], cfg.get("fuera", []), cfg.get("urbanismo", True)) | {"dice": {}} for a in archivos]
     contenido.preparar(leidos, norma)
+    for a in leidos:
+        if cfg.get("fuera") and not a["motivo"] and not a["espacios"] and a["titulos"]:      # el nombre no dice el edificio, pero el rótulo o los títulos sí
+            t = " | ".join(x[0] for x in a["titulos"][:20])
+            otros = [e["nombre"] for e in cfg["fuera"] if e["tipo"] in ("torre", "plataforma") and patron_espacio(e).search(t)]
+            if otros and not any(patron_espacio(e).search(t) for e in cfg["espacios"]): a["fuera"] = ", ".join(otros); a["motivo"] = f"No es de lo que se evalúa: su contenido es de {a['fuera']}"
+        faltan = a["discs"] and "descontadas" in cfg and not a["discs"] & set(wb.sheetnames)
+        if faltan and not a["motivo"]: a["fuera"], a["motivo"] = "disciplina", f"Su disciplina ({', '.join(sorted(a['discs']))}) se descontó de la evaluación"
     torres = [e["nombre"] for e in cfg["espacios"] if e["tipo"] == "torre"]
     for a in leidos:                                                # el proyecto completo en un archivo: cubre la torre aunque el nombre solo mencione una zona
         if len(torres) == 1 and a["espacios"] and {"Plantas", "Fachadas", "Cortes y secciones"} <= {c for c, _ in a["componentes"]}: a["espacios"].add(torres[0])
@@ -989,7 +1025,8 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None):
                           "sugiere": [[f"{i['hoja']} fila {i['fila']}", i["nombre"][:90], a["dice"].get(i["clave"], "")] for i in sugeridos[id(a)][:15]]} for a in leidos if not a["tipo_info"].startswith("Archivo del sistema")],
             "propuestas": [{"disc": d, "nombre": n, "archivos": sorted({a["nombre"] for a in v})} for (d, n), v in sorted(grupos.items())],
             "sin_archivos": [h for h in dict.fromkeys(i["hoja"] for i in items) if not any(h in a["discs"] and not a["motivo"] for a in leidos)],
-            "conteo": {"archivos": len(leidos), "usados": len(destinos), "sueltos": len(sueltos)}}
+            "conteo": {"archivos": len(leidos), "usados": len(destinos), "sueltos": len(sueltos), "fuera": sum(bool(a["fuera"]) for a in leidos)},
+            "alcance": {"espacios": [e["nombre"] for e in cfg["espacios"]], "fuera": [e["nombre"] for e in cfg.get("fuera", [])], "urbanismo": cfg.get("urbanismo", True), "descontadas": cfg.get("descontadas", [])}}
 
 
 def como(a, hubo):
@@ -1000,5 +1037,6 @@ def como(a, hubo):
 
 
 def seguro(t):
-    """Un nombre que empieza por = se escribiría como fórmula."""
+    """Un nombre que empieza por = se escribiría como fórmula, y Excel no admite caracteres de control."""
+    t = re.sub(r"[\x00-\x08\x0b-\x1f]", " ", t)
     return "'" + t if t[:1] in "=+@" else t

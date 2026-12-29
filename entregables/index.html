@@ -45,7 +45,16 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
   <div id="reading" hidden><p id="readtext"></p><progress id="readbar" aria-label="Archivos leídos"></progress> <button class="stop" id="stop">Detener lectura</button></div>
   <p><button class="b" id="readall">Leer el contenido de los archivos</button><button class="b" id="diag">Descargar diagnóstico</button></p>
   <p><small>El diagnóstico es un archivo para compartir: dice cómo se leyó cada archivo, qué información trae y por qué se clasificó o no. Incluye nombres, títulos y algunos textos de los planos. No incluye los planos, tu acceso a Trimble ni el texto de documentos legales, contratos o pagos.</small></p>
-  <h2>1. Excel de entregables</h2>
+  <h2>1. Qué se evalúa</h2>
+  <p>El proyecto puede tener información de varias torres o etapas. Escoge solo lo que se quiere validar: lo demás no suma ni resta en el avance.</p>
+  <p><label for="scope">Evaluar</label> <select id="scope"></select></p>
+  <p id="scopenote"></p>
+  <div class="checks" id="scopelist"></div>
+  <h3>Disciplinas que aplican</h3>
+  <p>Desmarca las que el proyecto no necesita: salen del Excel y del promedio, y quedan anotadas en la hoja CONFIGURACIÓN.</p>
+  <div class="checks" id="sheets"></div>
+  <p><button class="b main" id="evaluate">Evaluar con esta selección</button></p>
+  <h2>2. Excel de entregables</h2>
   <p id="origin"></p>
   <div id="have">
     <label for="book">Excel de entregables que ya existe en el proyecto</label>
@@ -72,8 +81,6 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
     <h3>Lo que tiene el proyecto</h3>
     <p>Cada marca activa entregables complementarios. Revisa lo que no se detectó: también se buscan en los textos de los planos de arquitectura, pero un plano sin leer no prueba que el espacio no exista.</p>
     <div class="checks" id="features"></div>
-    <h3>Disciplinas</h3>
-    <div class="checks" id="sheets"></div>
     <h3>Complementos propuestos</h3>
     <p>No están en el maestro. Son una propuesta por norma o práctica constructiva y la confirma el profesional de cada disciplina.</p>
     <div class="checks" id="extras"></div>
@@ -82,7 +89,8 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 </div>
 
 <div id="result" hidden>
-  <h2>2. Avance</h2>
+  <h2>3. Avance</h2>
+  <p id="scopeis"></p>
   <p id="big"></p><p id="bigtext"></p>
   <p class="online" id="target"><label>Carpeta de Trimble para guardar el Excel <select id="dest"></select></label></p>
   <p class="online" id="targetnote"></p>
@@ -91,12 +99,12 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
   <p>Un archivo en 01_COMPARTIDA o 03_GENERAL vale como <b>En curso</b> (60 %). En 02_PUBLICADA vale como <b>Completado</b>. El aplicativo abre cada archivo para saber qué información trae. Dice si está disponible: no revisa su calidad ni su coherencia.</p>
   <div class="scroll"><table><thead id="sumhead"></thead><tbody id="sumbody"></tbody></table></div>
   <div id="notes"></div>
-  <h2>3. Entregables por disciplina</h2>
+  <h2>4. Entregables por disciplina</h2>
   <p><label>Ver <select id="filter"><option value="">todos</option><option value="falta">los que no tienen archivo</option><option value="duda">los que tienen sugerencias por aceptar</option><option value="si">los que tienen archivo</option></select></label></p>
   <p id="pending" hidden><button class="b main" id="apply">Aplicar mis cambios y recalcular</button> <span id="pendingtext"></span></p>
   <datalist id="files"></datalist>
   <div id="list"></div>
-  <h2>4. Qué información hay en Trimble</h2>
+  <h2>5. Qué información hay en Trimble</h2>
   <p>Los PDF escaneados y las fotos de documentos también se leen, dentro de este navegador y sin enviarlos a ningún servidor; confirma sus números y fechas. Todos los archivos tienen una clasificación, y un mismo archivo puede cubrir varias filas si trae, por ejemplo, plantas, fachadas y cuadros. La carpeta de Trimble da el estado, la disciplina y el tipo; el contenido confirma o afina. Si el maestro no tiene fila para un documento, propongo una en la hoja FILAS PROPUESTAS del Excel, para que decidas si se incluye. Lo demás queda así: el plano es esencial, el modelo es parte integral y el documento es complemento. Eso no cambia el avance. La confianza dice qué tan seguro es el dato.</p>
   <p id="classes"></p>
   <div id="types"></div>
@@ -105,7 +113,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "10";
+const VERSION = "11";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -231,7 +239,7 @@ addEventListener("unhandledrejection", e => note("Error: " + (e.reason?.message 
 
 // ---------- Contenido de los archivos ----------
 // Tamaño máximo en MB por formato: más grandes pueden dejar sin memoria al navegador.
-const LIMIT = { pdf: 120, dwg: 60, ifc: 200, docx: 60, xlsx: 40, xlsm: 40, xlsb: 40, pptx: 120, doc: 40, xls: 40, jpg: 30, jpeg: 30, png: 30, webp: 30, bmp: 30 };
+const LIMIT = { pdf: 120, dwg: 60, ifc: 400, docx: 60, xlsx: 40, xlsm: 40, xlsb: 40, pptx: 120, doc: 40, xls: 40, jpg: 30, jpeg: 30, png: 30, webp: 30, bmp: 30 };
 const extOf = f => f.name.split(".").pop().toLowerCase();
 const reads = new Map();                                            // ruta: lo que dice el archivo
 let reader;                                                         // lectura en curso
@@ -361,19 +369,43 @@ async function openFolder(folder, at = trail.length) {
 }
 async function pick(file) { $("browser").hidden = true; await onPick(file); }
 
+// Lo que la persona escogió para este proyecto se recuerda en este navegador.
+const scopeKey = () => "entregables-alcance-" + (project?.id || files[0]?.ruta.split("/")[0]);
+let chosen;                                                         // { evaluar, urbanismo, hojas }; sin escoger, lo propone el motor
+const keepScope = () => { try { localStorage.setItem(scopeKey(), JSON.stringify(chosen)); } catch { /* sin espacio: vale mientras la página esté abierta */ } };
+const isOn = s => s.evaluar !== false;
+// Al cambiar lo que se evalúa se vuelven a contar los archivos de cada disciplina.
+const rescope = (evaluar, urbanismo) => task(async () => {
+  if (!evaluar.length) { drawScope(); return say("Escoge al menos un espacio para evaluar.", true); }
+  chosen = { evaluar, urbanismo };
+  const before = setup;
+  await detect();
+  setup = { ...before, hojas: setup.hojas, urbanismo: setup.urbanismo, espacios: before.espacios.map(s => ({ ...s, evaluar: evaluar.includes(s.nombre) })) };      // lo corregido a mano se conserva
+  drawSetup(); say("Revisa las disciplinas y pulsa «Evaluar con esta selección».");
+})();
+function drawScope() {
+  const on = setup.espacios.filter(isOn), all = on.length === setup.espacios.length && setup.urbanismo, only = on.length === 1 && !setup.urbanismo ? on[0].nombre : "";
+  $("scope").replaceChildren(el("option", { value: "*", textContent: "Todo el proyecto", selected: all }), ...setup.espacios.filter(s => s.tipo === "torre" || s.tipo === "plataforma").map(s => el("option", { value: s.nombre, textContent: `Solo ${s.nombre} (${s.archivos || 0} archivos)`, selected: s.nombre === only })),
+    ...(all || only ? [] : [el("option", { value: "", textContent: "Varios espacios, marcados abajo", selected: true })]));
+  $("scopenote").textContent = !setup.sola ? "" : only === setup.sola ? `${setup.sola} concentra casi todos los planos y modelos de torres, por eso se propone sola. Si no es así, cámbialo.` : `${setup.sola} concentra casi todos los planos y modelos de torres. Puedes evaluar solo esa.`;
+  const pick = change => { change(); rescope(setup.espacios.filter(isOn).map(s => s.nombre), setup.urbanismo); };
+  $("scopelist").replaceChildren(...setup.espacios.map(s => check({ si: isOn(s) }, s.nombre, `${s.archivos || 0} archivos`, v => pick(() => { s.evaluar = v; }))),
+    check({ si: setup.urbanismo }, "Urbanismo y redes exteriores", "", v => pick(() => { setup.urbanismo = v; })));
+}
 async function detect() {
   say("Reconociendo los espacios del proyecto. La primera vez puede tardar un minuto…");
-  setup = (await engine({ op: "detectar", archivos: listing(), textos: files.filter(f => /(^|\/)ARQ\//i.test(f.ruta) && /^(dwg|pdf)$/.test(extOf(f)) && reads.get(f.ruta)?.textos).map(f => ({ plano: f.name, textos: reads.get(f.ruta).textos.map(t => t[0]) })) })).res;
+  setup = (await engine({ op: "detectar", archivos: listing(), textos: files.filter(f => /(^|\/)ARQ\//i.test(f.ruta) && /^(dwg|pdf)$/.test(extOf(f)) && reads.get(f.ruta)?.textos).map(f => ({ plano: f.name, textos: reads.get(f.ruta).textos.map(t => t[0]) })), elige: chosen })).res;
 }
 function drawSetup() {
   $("code").value = setup.codigo;
+  drawScope();
   $("spaces").replaceChildren(...setup.espacios.map(spaceRow));
   $("features").replaceChildren(...setup.rasgos.map(r => check(r, r.nombre, r.donde.length ? `Detectado en ${r.donde.join("; ")}` : "No se detectó", on => {
     r.si = on;
     setup.complementos.filter(c => c.rasgo === r.id).forEach(c => c.aplica = on);
     drawExtras();
   })));
-  $("sheets").replaceChildren(...setup.hojas.map(h => check(h, `${h.id} · ${h.nombre}`, h.si ? "" : "Opcional: el proyecto no tiene archivos de esta disciplina", on => { h.si = on; drawExtras(); })));
+  $("sheets").replaceChildren(...setup.hojas.map(h => check(h, `${h.id} · ${h.nombre}`, h.nota, on => { h.si = on; chosen ??= { evaluar: setup.espacios.filter(isOn).map(s => s.nombre), urbanismo: setup.urbanismo }; chosen.hojas = { ...chosen.hojas, [h.id]: on }; drawExtras(); })));
   drawExtras();
 }
 const check = (o, title, note, change, key = "si") => el("label", {}, el("input", { type: "checkbox", checked: o[key], onchange: e => change(e.target.checked) }), ` ${title} `, el("small", { textContent: note }));
@@ -385,26 +417,33 @@ function spaceRow(s) {
   const input = (type, key, label) => el("input", { type, value: s[key], ariaLabel: label, ...(type === "number" ? { min: 1, max: 20 } : {}), oninput: e => { s[key] = type === "number" ? e.target.valueAsNumber : e.target.value; } });
   const kind = el("select", { ariaLabel: "Tipo", onchange: e => { s.tipo = e.target.value; } }, ...setup.tipos.map(t => el("option", { value: t, textContent: TYPES[t] || t, selected: t === s.tipo })));
   const row = el("tr", {}, el("td", {}, input("text", "nombre", "Nombre del espacio")), el("td", {}, kind), el("td", {}, input("number", "etapa", "Etapa")), el("td", {}, input("text", "alias", "Otros nombres en los archivos")),
-    el("td", { className: "n", textContent: s.archivos ?? "" }), el("td", {}, el("button", { className: "link", textContent: "Quitar", ariaLabel: `Quitar ${s.nombre}`, onclick: () => { proposal = false; setup.espacios = setup.espacios.filter(x => x !== s); row.remove(); } })));
+    el("td", { className: "n", textContent: s.archivos ?? "" }), el("td", {}, el("button", { className: "link", textContent: "Quitar", ariaLabel: `Quitar ${s.nombre}`, onclick: () => { proposal = false; setup.espacios = setup.espacios.filter(x => x !== s); row.remove(); drawScope(); } })));
   return row;
 }
 const TYPES = { torre: "Torre o edificio", plataforma: "Plataforma", comunal: "Edificio comunal", tecnico: "Cuartos técnicos", tanque: "Tanque", basuras: "Basuras", porteria: "Portería", salon: "Salón social", gimnasio: "Gimnasio", humedas: "Zonas húmedas", mascotas: "Mascotas", otro: "Otra zona común" };
 
+const plain = ({ nombre, tipo, etapa, alias }) => ({ nombre: nombre.trim(), tipo, etapa, alias });
+// Evaluar solo una torre deja un Excel propio: PRO_CRD_EntregablesMínimos_TORRE8.xlsx
+function bookName(code) {
+  const on = setup.espacios.filter(isOn), all = on.length === setup.espacios.length && setup.urbanismo;
+  return `${code}_CRD_EntregablesMínimos${all ? "" : "_" + (on.length === 1 ? on[0].nombre.normalize("NFD").replace(/[^a-z0-9]/gi, "").toUpperCase() : "PARCIAL")}`;
+}
 async function create(auto) {
-  const cfg = { codigo: $("code").value.trim().toUpperCase(), espacios: setup.espacios.map(({ nombre, tipo, etapa, alias }) => ({ nombre: nombre.trim(), tipo, etapa, alias })),
+  const cfg = { codigo: $("code").value.trim().toUpperCase(), espacios: setup.espacios.filter(isOn).map(plain), fuera: setup.espacios.filter(s => !isOn(s)).map(plain), urbanismo: setup.urbanismo, descontadas: setup.hojas.filter(h => !h.si).map(h => ({ id: h.id, nombre: h.nombre, motivo: /^\d|se exige/.test(h.nota) ? "la desmarcó quien configuró la evaluación" : h.nota })),
     hojas: setup.hojas.filter(h => h.si).map(h => h.id), complementos: setup.complementos.filter(c => c.aplica).map(c => c.id) };
   if (cfg.espacios.some(e => !Number.isInteger(e.etapa) || e.etapa < 1 || e.etapa > 20)) throw new Error("La etapa de cada espacio debe ser un número entre 1 y 20.");
   const m = await masterBytes(), { xlsx } = await engine({ op: "generar", excel: m.bytes, cfg });
   master.keep(m.name, m.bytes);
-  let name = `${cfg.codigo}_CRD_EntregablesMínimos.xlsx`;           // uno nuevo nunca toma el nombre de otro que ya está en el proyecto
-  for (let n = 2; files.some(f => f.name.normalize("NFC").toLowerCase() === name.toLowerCase()); n++) name = `${cfg.codigo}_CRD_EntregablesMínimos_${n}.xlsx`;
+  const stem = bookName(cfg.codigo); let name = `${stem}.xlsx`;           // uno nuevo nunca toma el nombre de otro que ya está en el proyecto
+  for (let n = 2; files.some(f => f.name.normalize("NFC").toLowerCase() === name.toLowerCase()); n++) name = `${stem}_${n}.xlsx`;
   proposal = auto === true;
   $("origin").textContent = `Propuesta para este proyecto a partir del maestro ${m.name}. Todavía no está guardada en Trimble.`;
   await fill(xlsx, name);
 }
 // Al abrir: actualiza el Excel que este aplicativo ya guardó en el proyecto; si no hay, propone uno desde el maestro.
 async function propose() {
-  for (const f of files.filter(f => isBook(f) && !isMaster(f)).slice(0, 5)) {
+  const mine = chosen && `${bookName($("code").value.trim().toUpperCase())}.xlsx`;      // con un alcance escogido solo sirve el Excel de ese alcance
+  for (const f of files.filter(f => isBook(f) && !isMaster(f) && (!mine || f.name.normalize("NFC") === mine)).slice(0, 5)) {
     say(`Revisando ${f.name}…`);
     const bytes = await bytesOf(f);
     if ((await engine({ op: "propio", excel: bytes })).res) { $("book").value = f.ruta; return useBook(f, bytes); }
@@ -415,6 +454,10 @@ async function useBook(f, bytes) {
   proposal = false;
   $("origin").textContent = `Excel del proyecto: ${f.ruta || f.name}.`;
   await fill(bytes, f.name, f.local ? undefined : f);
+  const { alcance: a, heredada } = out.res;
+  if (heredada) return;
+  chosen = { evaluar: a.espacios, urbanismo: a.urbanismo, hojas: Object.fromEntries(a.descontadas.map(h => [h.id, false])) };      // la pantalla muestra lo que ese Excel evalúa
+  await detect(); drawSetup(); drawResult();
 }
 
 async function fill(bytes, name, source) {
@@ -462,6 +505,8 @@ async function refill(alias) {
 
 function drawResult() {
   const r = out.res, s = r.resumen, cell = (v, cls = "") => el("td", { className: cls, textContent: v });
+  const a = r.alcance;
+  $("scopeis").textContent = `Se evalúa: ${a.espacios.join(", ")}${a.urbanismo ? " y urbanismo" : ""}.${a.fuera.length || !a.urbanismo ? ` Por fuera: ${[...a.fuera, ...(a.urbanismo ? [] : ["urbanismo"])].join(", ")} (${r.conteo.fuera} archivos).` : ""}${a.descontadas.length ? ` Disciplinas descontadas: ${a.descontadas.map(h => h.nombre).join(", ")}.` : ""}`;
   $("big").textContent = `${pct(s.total)} de avance`;
   $("bigtext").textContent = `${r.items.filter(i => i.archivos.length).length} de ${r.items.length} entregables tienen archivo en Trimble. ` +
     (Math.abs(s.total - r.respaldo) > 5e-4 ? `Solo con lo que está en línea el avance sería ${pct(r.respaldo)}: el resto son estados escritos a mano.` : "");
@@ -542,7 +587,7 @@ const PRIVATE = /^(Documento legal|Licencia|Servicios p|Pago|Contrato|Cotizaci|A
 function diagnose() {
   const sizes = new Map(files.map(f => [f.ruta, f.size])), r = out?.res, by = new Map((r?.lecturas || []).map(l => [l.ruta, l]));
   const data = { aplicativo: "Entregables mínimos", version: VERSION, fecha: new Date().toISOString(), navegador: navigator.userAgent, estado: $("status").textContent, lectura: reader ? "en curso" : "terminada o detenida", excel: input?.name, propuesta: proposal,
-    resumen: r?.resumen, respaldo: r?.respaldo, conteo: r?.conteo, clasificaciones: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.clasif)).map(([t, l]) => [t, l.length])), tipos: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.tipo)).map(([t, l]) => [t, l.length])), espacios: setup?.espacios, rasgos: setup?.rasgos, correcciones: r?.cambios,
+    resumen: r?.resumen, respaldo: r?.respaldo, conteo: r?.conteo, alcance: r?.alcance, disciplinas: setup?.hojas, clasificaciones: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.clasif)).map(([t, l]) => [t, l.length])), tipos: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.tipo)).map(([t, l]) => [t, l.length])), espacios: setup?.espacios, rasgos: setup?.rasgos, correcciones: r?.cambios,
     entregables: r?.items.map(i => ({ fila: `${i.hoja} ${i.fila}`, nombre: i.nombre, espacio: i.espacio, estado: i.estado, archivos: i.archivos.length, sugeridos: i.dudas.length, manual: i.manual })),
     archivos: files.map(f => {
       const l = by.get(f.ruta), c = reads.get(f.ruta), hide = l && PRIVATE.test(l.tipo) || !l && c;
@@ -563,11 +608,14 @@ $("save").onclick = () => {
 };
 $("filter").onchange = drawList;
 $("apply").onclick = task(() => refill());
+$("scope").onchange = e => { const v = e.target.value; if (v) rescope(v === "*" ? setup.espacios.map(s => s.nombre) : [v], v === "*"); };
+$("evaluate").onclick = task(async () => { chosen = { evaluar: setup.espacios.filter(isOn).map(s => s.nombre), urbanismo: setup.urbanismo, hojas: Object.fromEntries(setup.hojas.map(h => [h.id, h.si])) }; keepScope(); await create(proposal); });
 $("create").onclick = task(() => create(false));
 $("readall").onclick = () => readContents();
 $("stop").onclick = () => { if (reader) { reader.stop = true; $("stop").disabled = true; $("readtext").textContent = "Terminando los archivos que ya estaban abiertos…"; } };
 $("config").addEventListener("input", e => { if (e.target.type !== "file") proposal = false; });       // lo ajustado a mano no se vuelve a detectar
 $("diag").onclick = diagnose;
+$("spaces").addEventListener("change", drawScope);
 $("addspace").onclick = () => { proposal = false; const s = { nombre: "", tipo: "otro", etapa: 1, alias: "" }; setup.espacios.push(s); const r = spaceRow(s); $("spaces").append(r); r.querySelector("input").focus(); };
 $("fill").onclick = task(async () => { const f = files.find(f => f.ruta === $("book").value); say(`Descargando ${f.name}`);
   if (!f.local) f.versionId = (await listFolder(f.parentId)).find(i => i.id === f.id)?.versionId || f.versionId;      // siempre la última versión
@@ -597,6 +645,7 @@ async function start() {
   drawBooks();
   $("count").textContent = `${files.length} archivos ${project ? "encontrados en Trimble" : "encontrados en la carpeta"}, sin contar 00_ARCHIVADA.`;
   input = out = undefined; note(`${files.length} archivos, ${folders.length} carpetas`);
+  try { chosen = JSON.parse(localStorage.getItem(scopeKey())) || undefined; } catch { chosen = undefined; }
   await detect(); drawSetup(); await findMaster(); drawMaster();
   $("work").hidden = false;
   setTimeout(readContents);                                          // sigue sola mientras se arma la propuesta por nombres

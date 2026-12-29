@@ -25,7 +25,7 @@ const correr = (py, codigo, entrada) => { py.globals.set("entrada", JSON.stringi
 onmessage = async ({ data }) => {
   try {
     const py = await (motor ??= preparar());
-    if (data.op === "detectar") return postMessage({ res: correr(py, `entregables.detectar(e["archivos"], e["textos"])`, data) });
+    if (data.op === "detectar") return postMessage({ res: correr(py, `entregables.detectar(e["archivos"], e["textos"], e.get("elige"))`, data) });
     if (data.op !== "propio") postMessage({ aviso: data.op === "generar" ? "Armando el Excel del proyecto…" : "Buscando los archivos que cubren cada entregable…" });
     const { excel, ...entrada } = data;
     py.FS.writeFile("/tmp/e.xlsx", excel);

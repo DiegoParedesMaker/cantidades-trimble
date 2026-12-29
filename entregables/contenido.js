@@ -1,7 +1,7 @@
 // Abre cada archivo dentro del navegador y saca lo que dice: textos con su tamaño y página, y objetos si es un modelo.
 const CDN = "https://cdn.jsdelivr.net/npm/";
 const LIBREDWG = CDN + "@mlightcad/libredwg-web@0.10.2/", PDFJS = CDN + "pdfjs-dist@6.5.438/build/", FFLATE = CDN + "fflate@0.8.4/esm/browser.js";      // LibreDWG es GPL-3.0
-const TESSERACT = CDN + "tesseract.js@7.0.0/dist/", NUCLEO = CDN + "tesseract.js-core@6.1.2", IDIOMA = CDN + "@tesseract.js-data/spa@1.0.0/4.0.0_best_int";      // Apache-2.0
+const TESSERACT = CDN + "tesseract.js@7.0.0/dist/", NUCLEO = CDN + "tesseract.js-core@7.0.0", IDIOMA = CDN + "@tesseract.js-data/spa@1.0.0/4.0.0_best_int";      // Apache-2.0
 const MAX_VISTAS = 12, TIEMPO_VISTAS = 70000;                       // páginas escaneadas que se leen por archivo, y hasta cuándo
 const MAX_PAGINAS = 250, MAX_TEXTOS = 2500;
 
@@ -16,6 +16,7 @@ class Bolsa {
     const k = pagina + "|" + t, v = this.m.get(k);
     if (v) { v[1] = Math.max(v[1], alto); v[3]++; } else this.m.set(k, [t, alto, pagina, 1]);
   }
+  de(p) { return [...this.m.values()].filter(v => v[2] === p).map(v => v[0]); }
   // Si hay demasiados, se quedan los más grandes, que son los títulos, y luego los primeros.
   lista() {
     let v = [...this.m.values()];
@@ -113,7 +114,9 @@ async function pdf(bytes) {
       }
       cerrar();
       for (const a of await pag.getAnnotations().catch(() => [])) b.pon(a.contentsObj?.str, 0, p);   // AutoCAD guarda ahí las letras de línea (SHX)
-      if (b.total - antes < 4) { porVer.push(p); if (b.total === antes) vacias++; }      // un sello digital no es el texto de la página
+      if (b.total === antes) vacias++;
+      const hoy = b.de(p), raros = hoy.filter(t => /[\x00-\x1f]|[\u00c0-\u024f&+*\\][A-Z&+*\\]{3}/.test(t)).length;      // letras con la codificación dañada
+      if (b.total - antes < (Math.max(...pag.view.slice(2)) > 1000 ? 25 : 4) || raros > hoy.length * 0.25) porVer.push(p);      // un sello, o un plano con las letras dibujadas
       pag.cleanup();
     }
     const tope = Date.now() + TIEMPO_VISTAS;
@@ -135,7 +138,7 @@ let cad;
 async function dwg(bytes) {
   if (!/^AC10\d\d/.test(String.fromCharCode(...bytes.subarray(0, 6)))) throw new Error("está dañado o no es un DWG");
   const { LibreDwg, Dwg_File_Type } = await import(LIBREDWG + "dist/libredwg-web.js");
-  const lib = await (cad ??= LibreDwg.create(LIBREDWG + "wasm/"));
+  const lib = await (cad ??= LibreDwg.create(LIBREDWG + "wasm"));
   let db;
   try {
     const d = lib.dwg_read_data(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), Dwg_File_Type.DWG);
@@ -261,7 +264,9 @@ async function oficina(bytes, ext) {
   return { clase: ext, paginas: Math.max(1, nombres.length || partes.length), hojas: nombres, tablas, textos: b.lista(), total: b.total };
 }
 
-export async function contenido(nombre, bytes) {
+// Un plano puede traer caracteres de control escondidos y Excel no los admite.
+export const contenido = async (nombre, bytes) => JSON.parse(JSON.stringify(await abrir(nombre, bytes)), (k, v) => typeof v === "string" ? v.replace(/[\x00-\x1f\x7f\ufffe\uffff]/g, " ") : v);
+async function abrir(nombre, bytes) {
   const ext = nombre.split(".").pop().toLowerCase();
   if (ext === "pdf") return pdf(bytes);
   if (/^(jpe?g|png|webp|bmp)$/.test(ext)) return imagen(bytes);
