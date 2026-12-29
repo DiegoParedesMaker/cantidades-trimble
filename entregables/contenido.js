@@ -1,7 +1,7 @@
 // Abre cada archivo dentro del navegador y saca lo que dice: textos con su tamaño y página, y objetos si es un modelo.
 const CDN = "https://cdn.jsdelivr.net/npm/";
 const LIBREDWG = CDN + "@mlightcad/libredwg-web@0.10.2/", PDFJS = CDN + "pdfjs-dist@6.5.438/build/", FFLATE = CDN + "fflate@0.8.4/esm/browser.js";      // LibreDWG es GPL-3.0
-const MAX_PAGINAS = 80, MAX_TEXTOS = 2500;
+const MAX_PAGINAS = 250, MAX_TEXTOS = 2500;
 
 const limpio = t => String(t || "").replace(/\s+/g, " ").trim();
 // Junta textos iguales de una misma página: importa qué dice y de qué tamaño, no cuántas veces.
@@ -22,19 +22,45 @@ class Bolsa {
   }
 }
 
+// Rótulo: qué valor acompaña a "CONTIENE", "PLANO N°", "VERSIÓN" y "FECHA". Cada texto trae posición, alto y giro.
+const CAMPOS = { contiene: /^(?:CONTIENE|CONTENIDO(?: DEL PLANO)?|(?:NOMBRE|T[IÍ]TULO)(?: DEL PLANO)?) ?:?$/i, plano: /^(?:(?:N[UÚ]MERO DE )?PLANO(?: ?N[°ºO]?\.?)?|PLANCHA(?: N[°ºO]?\.?)?|HOJA(?: N[UÚ]MERO)?) ?:?$/i, version: /^(?:VERSI[OÓ]N|REV(?:ISI[OÓ]N)?\.?) ?:?$/i, fecha: /^FECHA ?:?$/i };
+const ETIQUETA = /:$|^(?:CONTIENE|CONTENIDO|PLANO( N.{0,2})?|PLANCHA|HOJA|VERSI[OÓ]N|REV\.?|FECHA|ESCALA|ARCHIVO|DIBUJ[OÓ]|DISE[NÑ][OÓ]|REVIS[OÓ]|APROB[OÓ]|PROYECTO|PROPIETARIO|UBICACI.N|DIRECCI[OÓ]N|DESCRIPCI.N|MODIFICACIONES|ACTUALIZACIONES|LAYERS.*|VIEW.*|VoBo.*|N[°º]\.?|OBSERVACIONES|CONVENCIONES|NOTAS.*|ETAPA|FASE|DE|FIRMA|MATR[IÍ]CULA|LOCALIZACI[OÓ]N)$/i;
+function rotulos(v) {
+  const salida = new Map();
+  const cerca = (e, o) => { const dx = o.x - e.x, dy = o.y - e.y, c = Math.cos(e.g), s = Math.sin(e.g); return [dx * c + dy * s, dx * s - dy * c]; };      // cuánto a la derecha y cuánto abajo, según se lee
+  const guia = v.filter(o => CAMPOS.contiene.test(o.t)).slice(0, 150);
+  for (const e of guia) {
+    const par = v.filter(o => o !== e && o.p === e.p && Math.abs(Math.sin(o.g - e.g)) < 0.1 && Math.abs(o.x - e.x) + Math.abs(o.y - e.y) < 260 * e.h);
+    const valor = (et, ok, lejos = 1) => {
+      const c = par.filter(o => o !== et && !ETIQUETA.test(o.t) && ok(o)).map(o => [o, ...cerca(et, o)]).filter(([o, r, d]) => o.h >= et.h * 0.6 && r > -4 * et.h && r < 40 * et.h && d > -0.9 * Math.max(et.h, o.h) && d < 9 * lejos * et.h && (d > 0.5 * et.h || r > et.h));
+      return c.sort((a, b) => Math.abs(a[2]) + 0.15 * Math.abs(a[1]) - Math.abs(b[2]) - 0.15 * Math.abs(b[1]))[0]?.[0];
+    };
+    const lineas = [];
+    for (let o = valor(e, o => /\p{L}{2}/u.test(o.t)); o && lineas.length < 6;) {   // y los renglones que le siguen, del mismo tamaño
+      lineas.push(o);
+      o = par.filter(q => !lineas.includes(q) && !ETIQUETA.test(q.t) && /\p{L}{2}/u.test(q.t) && Math.abs(q.h - o.h) < 0.15 * o.h).map(q => [q, ...cerca(o, q)]).filter(([, r, d]) => d > 0.4 * o.h && d < 2.6 * o.h && Math.abs(r) < 25 * o.h).sort((a, b) => a[2] - b[2])[0]?.[0];
+    }
+    if (!lineas.length) continue;
+    const campo = k => { const et = par.filter(o => CAMPOS[k].test(o.t)).sort((a, b) => Math.hypot(a.x - e.x, a.y - e.y) - Math.hypot(b.x - e.x, b.y - e.y))[0]; return et && valor(et, o => k === "fecha" ? /\d/.test(o.t) : /\d/.test(o.t) && o.t.length < 40)?.t; };
+    const f = { contiene: lineas.map(o => limpio(o.t).slice(0, 120)), plano: campo("plano"), version: campo("version"), fecha: campo("fecha") };
+    salida.set(f.contiene.join("|") + f.plano, f);
+  }
+  return [...salida.values()].slice(0, 80);
+}
+
 let pdfjs;
 async function pdf(bytes) {
   pdfjs ??= (async () => { globalThis.pdfjsWorker = await import(PDFJS + "pdf.worker.min.mjs"); return import(PDFJS + "pdf.min.mjs"); })();
   const doc = await (await pdfjs).getDocument({ data: bytes, disableFontFace: true, useSystemFonts: false, verbosity: 0 }).promise;
-  const b = new Bolsa(), n = doc.numPages;
+  const b = new Bolsa(), n = doc.numPages, sitio = [];
   let vacias = 0, ancho = 0;
   try {
     for (let p = 1; p <= Math.min(n, MAX_PAGINAS); p++) {
       const pag = await doc.getPage(p), antes = b.total;
       ancho = Math.max(ancho, ...pag.view.slice(2));
       const { items } = await pag.getTextContent();
-      let linea = "", alto = 0, prev;
-      const cerrar = () => { b.pon(linea, alto, p); linea = ""; alto = 0; };
+      let linea = "", alto = 0, prev, desde;
+      const cerrar = () => { b.pon(linea, alto, p); if (linea.trim() && linea.length < 150) sitio.push({ t: limpio(linea), h: alto, p, ...desde }); linea = ""; alto = 0; };
       for (const i of items) {
         if (i.str === undefined) continue;
         const [a, c, , , x, y] = i.transform, h = Math.hypot(i.transform[2], i.transform[3]), u = Math.hypot(a, c) || 1;
@@ -43,6 +69,7 @@ async function pdf(bytes) {
           if (salto > h * 0.5 || avance > h * 2.5 || avance < -h * 2 || Math.abs(h - prev.h) > h * 0.4) cerrar();
           else if (avance > h * 0.18 && !linea.endsWith(" ")) linea += " ";
         }
+        if (!linea.trim()) desde = { x, y, g: Math.atan2(c, a) };
         linea += i.str; alto = Math.max(alto, h);
         prev = { x, y, w: i.width, h };
         if (i.hasEOL) { cerrar(); prev = undefined; }
@@ -53,7 +80,7 @@ async function pdf(bytes) {
       pag.cleanup();
     }
   } finally { await doc.loadingTask.destroy(); }
-  return { clase: "pdf", paginas: n, leidas: Math.min(n, MAX_PAGINAS), vacias, grande: ancho > 1000, textos: b.lista(), total: b.total };
+  return { clase: "pdf", paginas: n, leidas: Math.min(n, MAX_PAGINAS), vacias, grande: ancho > 1000, rotulo: ancho > 1000 ? rotulos(sitio) : [], textos: b.lista(), total: b.total };
 }
 
 let cad;
@@ -69,19 +96,36 @@ async function dwg(bytes) {
   } catch (e) { cad = undefined; throw e; }
   const b = new Bolsa(), sin = t => t.replace(/\\P/g, " ").replace(/\\S([^;\\{}]*);/g, (_, x) => x.replace("^", "")).replace(/\\[ACcFfHLlOoQTWpK][^;\\{}]*;/g, "").replace(/\\[LlOoKk]/g, "").replace(/%%[uUoOcCdDpP]/g, "").replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/[{}]/g, "");
   let objetos = 0, pagina = 1;
+  const sitio = [], delRotulo = [], puestos = new Map();
   const uso = {}, insertos = {}, suma = (o, k) => { if (k) o[k] = (o[k] || 0) + 1; }, mas = o => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 150));
   const tomar = e => {
     objetos++; suma(uso, e.layer);
     if (e.type === "INSERT" && !/^(\*|A\$|_)/.test(e.name || "_")) suma(insertos, e.name.replace(/-\d{5,}.*$/, "").slice(0, 80));      // lo dibujado: capas usadas y bloques puestos
     const t = typeof e.text === "string" ? e.text : e.text?.text ?? e.textContent?.text ?? (typeof e.textContent === "string" ? e.textContent : "");
-    if (/TEXT|ATTRIB|LEADER|TABLE/.test(e.type) && t) b.pon(sin(t), e.textHeight || e.height || e.text?.textHeight || 0, pagina);
+    if (/TEXT|ATTRIB|LEADER|TABLE/.test(e.type) && t) {
+      const h = e.textHeight || e.height || e.text?.textHeight || 0, o = e.insertionPoint || e.startPoint || e.text?.startPoint;
+      b.pon(sin(t), h, pagina);
+      if (o && h && t.length < 150) sitio.push({ t: limpio(sin(t)), h, p: pagina, x: o.x, y: o.y, g: e.rotation || e.text?.rotation || 0 });
+    }
+    if (e.type === "INSERT" && e.name && e.insertionPoint) (puestos.get(e.name) || puestos.set(e.name, []).get(e.name)).push([e, pagina]);
+    const dato = p => (e.attribs || []).filter(a => p.test(a.tag || "")).map(a => limpio(sin(typeof a.text === "string" ? a.text : a.text?.text || ""))).filter(x => /[\p{L}\d]/u.test(x));
+    const dice = dato(/^(CONTIENE|CONTENIDO|T[IÍ]TULO|NOMBRE_?(DEL_?)?PLANO)/i);      // el rótulo como bloque con atributos
+    if (dice.length) delRotulo.push({ contiene: dice, plano: dato(/^(PLANO|PLANCHA|HOJA|N[UÚ]M)/i)[0], version: dato(/^(VERSI|REV)/i)[0], fecha: dato(/^FECHA/i)[0] });
     for (const a of e.attribs || []) tomar(a);
   };
   const bloques = db.tables?.BLOCK_RECORD?.entries || [];           // cada bloque cuenta como una página: sus alturas solo se comparan entre sí
   bloques.forEach((r, i) => { pagina = i + 1; (r.entities || []).forEach(tomar); });
   if (!b.total) { pagina = 1; db.entities.forEach(tomar); }
+  const conRotulo = new Set(sitio.filter(o => CAMPOS.contiene.test(o.t)).map(o => o.p)), enHoja = p => /^\*(Paper|Model)_Space/i.test(bloques[p - 1]?.name || "");
+  for (const p of conRotulo) if (!enHoja(p)) {                      // las etiquetas viven en un bloque y los valores en la hoja: se llevan al sitio donde está puesto
+    const suyos = sitio.filter(o => o.p === p);
+    for (const [e, q] of (puestos.get(bloques[p - 1].name) || []).slice(0, 120)) {
+      const k = e.xScale || 1, g = e.rotation || 0, c = Math.cos(g) * k, s = Math.sin(g) * k, { x, y } = e.insertionPoint;
+      for (const o of suyos) sitio.push({ ...o, x: x + o.x * c - o.y * s, y: y + o.x * s + o.y * c, h: o.h * Math.abs(k), g: o.g + g, p: q });
+    }
+  }
   const capas = (db.tables?.LAYER?.entries || []).map(l => l.name).filter(Boolean).slice(0, 300), hojas = Object.values(db.objects?.LAYOUT || {}).map(l => l.layoutName).filter(t => t && !/^(model|layout\d+|presentaci[oó]n\d+)$/i.test(t));
-  return { clase: "dwg", paginas: Math.max(1, hojas.length), objetos, capas, hojas, uso: mas(uso), insertos: mas(insertos), externas: bloques.filter(r => r.xrefPath).map(r => r.name).slice(0, 20), textos: b.lista(), total: b.total };
+  return { clase: "dwg", paginas: Math.max(1, hojas.length), objetos, capas, hojas, uso: mas(uso), insertos: mas(insertos), rotulo: [...delRotulo.slice(0, 80), ...rotulos(sitio.filter(o => enHoja(o.p)))], externas: bloques.filter(r => r.xrefPath).map(r => r.name).slice(0, 20), textos: b.lista(), total: b.total };
 }
 
 const unicode = s => s.replace(/\\X2\\([0-9A-F]+)\\X0\\/g, (_, h) => h.match(/.{4}/g).map(x => String.fromCharCode(parseInt(x, 16))).join("")).replace(/\\X\\([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
@@ -130,19 +174,43 @@ async function xlsb(bytes) {
   return { clase: "xlsb", paginas: 1, rescatado: true, textos: b.lista(), total: b.total };
 }
 
+// De cada hoja de Excel: título, encabezado y cuántos renglones traen cantidades o precios de verdad.
+const COLUMNA = { cantidad: /^(CANT|TOTALES|TOTAL$|COUNT|LONGITUD|QUANTITY|N[°º] ?DE )/i, precio: /(V\w*\.? ?UNIT|PRECIO|COSTO|VR\.? ?|VALOR)/i, carga: /CONSUMO|VOLTAJE|AMPERAJE|POTENCIA|\bKVA\b|\bKW\b|CARGA/i, unidad: /^(UND?|UNIDAD|UN)\.?$/i };
+function tabla(xml, textos, plano) {
+  const filas = [];
+  for (const [, f] of xml.matchAll(/<(?:\w+:)?row\b[^>]*>(.*?)<\/(?:\w+:)?row>/gs)) {
+    const celdas = {};
+    for (const [, at, d] of f.matchAll(/<(?:\w+:)?c\b([^>]*?)(?:\/>|>(.*?)<\/(?:\w+:)?c>)/gs)) {
+      if (!d) continue;
+      const col = /r="([A-Z]+)/.exec(at)?.[1], v = /<(?:\w+:)?v>(.*?)<\/(?:\w+:)?v>/s.exec(d)?.[1], t = /\bt="s"/.test(at) ? textos[+v] : /inlineStr/.test(at) ? plano(d) : v;
+      if (col && t) celdas[col] = limpio(plano(t));
+    }
+    if (Object.keys(celdas).length) filas.push(celdas);
+    if (filas.length > 4000) break;
+  }
+  const es = (c, k) => Object.entries(c).filter(([, t]) => t.length < 40 && COLUMNA[k].test(t)).map(([col]) => col);
+  const n = filas.findIndex(c => Object.keys(c).length > 1 && (es(c, "cantidad").length || es(c, "precio").length || es(c, "carga").length > 1));
+  if (n < 0) return null;
+  const cuenta = k => { const cs = es(filas[n], k); return filas.slice(n + 1).filter(c => cs.some(x => parseFloat(c[x]) > 0)).length; };
+  return { titulo: Object.values(filas[0])[0].slice(0, 100), cabeza: Object.values(filas[n]).map(t => t.slice(0, 40)).slice(0, 12), filas: filas.length - n - 1, cantidades: cuenta("cantidad"), precios: cuenta("precio"), cargas: es(filas[n], "carga").length > 1 ? cuenta("carga") : 0 };
+}
+
 async function oficina(bytes, ext) {
   const { unzipSync, strFromU8 } = await import(FFLATE), b = new Bolsa();
   const zip = unzipSync(bytes, { filter: f => f.originalSize < 6e7 && /^(word\/document|xl\/sharedStrings|xl\/workbook|xl\/worksheets\/sheet\d+|ppt\/slides\/slide\d+)\.xml$/.test(f.name) });
   const plano = x => x.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
-  const partes = Object.entries(zip), nombres = [];
+  const partes = Object.entries(zip), nombres = [], tablas = [];
+  const comunes = zip["xl/sharedStrings.xml"] ? [...strFromU8(zip["xl/sharedStrings.xml"]).matchAll(/<(?:\w+:)?si>(.*?)<\/(?:\w+:)?si>/gs)].map(m => plano(m[1])) : [];
   if (!partes.length) throw new Error("no es un archivo de Office que se pueda abrir");
   for (const [f, d] of partes) {
     const x = strFromU8(d);
     if (f === "xl/workbook.xml") { for (const m of x.matchAll(/<(?:\w+:)?sheet [^>]*name="([^"]+)"/g)) { nombres.push(plano(m[1])); b.pon(plano(m[1]), 1); } continue; }
-    if (f.startsWith("xl/worksheets/")) { for (const m of x.matchAll(/<(?:\w+:)?is>(.*?)<\/(?:\w+:)?is>/gs)) b.pon(plano(m[1])); continue; }      // textos escritos en la propia hoja
+    if (f.startsWith("xl/worksheets/")) {
+      const hoja = tabla(x, comunes, plano); if (hoja) tablas.push(hoja);
+      for (const m of x.matchAll(/<(?:\w+:)?is>(.*?)<\/(?:\w+:)?is>/gs)) b.pon(plano(m[1])); continue; }      // textos escritos en la propia hoja
     for (const p of x.split(/<\/(?:w:p|a:p|(?:\w+:)?si)>/)) b.pon(plano(p), /w:val="(?:Heading|T[ií]tulo|Title)/i.test(p) ? 1 : 0, +(f.match(/slide(\d+)/)?.[1] || 1));
   }
-  return { clase: ext, paginas: Math.max(1, nombres.length || partes.length), hojas: nombres, textos: b.lista(), total: b.total };
+  return { clase: ext, paginas: Math.max(1, nombres.length || partes.length), hojas: nombres, tablas, textos: b.lista(), total: b.total };
 }
 
 export async function contenido(nombre, bytes) {

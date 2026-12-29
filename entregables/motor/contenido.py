@@ -1,7 +1,7 @@
 """Qué demuestra el contenido de un archivo: títulos de plano, rastros en sus textos u objetos de un modelo IFC."""
 import re
 from collections import Counter, defaultdict
-from catalogo import AJENAS, CLASES, COMPONENTES, CUADROS, DE_PISO, DIBUJADO, PIEZAS, PISO_SOLO, PISOS, RASTROS, SUELTO, TIPO_CARPETA, TIPO_EXT, TIPOS, TITULO, VACIO
+from catalogo import AJENAS, CALCULO, CLASES, COMPONENTES, CUADROS, DE_PISO, DIBUJADO, FILA_DOC, PIEZAS, PISO_SOLO, PISOS, PROPUESTAS, RASTROS, SUELTO, TEMAS, TIPO_CARPETA, TIPO_EXT, TIPOS, TITULO, VACIO
 
 SIGUE = r"(?:\b(?:DE|DEL|Y|EN|PARA|LA|LAS|EL|LOS|CON|A)|^(?:PLANTAS?|PLANO|DETALLES?|DESPIECES?|CUADRO)(?: (?:REFUERZO|GENERAL|TIPICA))?)$"
 MIN_TEXTOS = 5                                                     # con menos, el archivo casi no trae letras: es un escaneo o un dibujo sin textos
@@ -67,12 +67,83 @@ def titulos(textos, norma, documento, pdf):
     return list(salida.values())
 
 
+NO_CONTIENE = r"^(?:HOTEL|EDIFICIO|PROYECTO|ESCALA|INDICAD|ING\b|ARQ\b|CARRERA|CALLE|TRANSVERSAL)|\bS ?A ?S?\b$|\bLTDA\b|^(?:ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)\b"
+DICE_PLANO = TITULO[1:] + r"|CIMENTACION|LOSA|VIGAS|COLUMNAS|MUROS|FUNDACIONES|HABITACIONES|ALIMENTADORES|PREDISENO|SENALIZACION|ESCALERAS?|TERRAZA|CUBIERTA|ACABADOS|DESAGUES|ABASTOS"
+
+
+def del_rotulo(l, norma):
+    """[(título, original, 1, True)]: lo que el rótulo dice que contiene el plano; descarta cuando el valor es el proyecto, la empresa o una persona."""
+    salida = {}
+    for r in l.get("rotulo", []):
+        t = re.sub(r"\s+", " ", " ".join(r["contiene"])).strip(" -")
+        for parte in [t] + [p for p in re.split(r" - (?=[A-Z])", t) if len(p) > 5]:
+            n = norma(parte)
+            if 5 < len(n) < 140 and not re.search(NO_CONTIENE, n) and re.search(r"\b" + DICE_PLANO.replace("^", ""), n) and len(n.split()) + bool(re.search(r"^[A-Z]{8,}$", n)) > 1: salida.setdefault(n, (n, parte, 1, True))
+    return list(salida.values())
+
+
+def documento_es(a, norma):
+    """{clase de documento: evidencia} según tablas, capítulos y títulos; y a['temas'], los capítulos por disciplina."""
+    l, es, a["temas"] = a["lectura"] or {}, {}, {}
+    if a["lee"] != "si" or "documento" not in a["clase"]: return es
+    tablas = l.get("tablas", [])
+    suma = lambda k: sum(t[k] for t in tablas)
+    if suma("precios") > 2: es["presupuesto"] = f"Tabla con {suma('precios')} renglones con precio" + ("" if any(re.search(r"\bAPUS?\b|PRECIOS? UNITARIOS?\b.*ANALISIS|ANALISIS.*UNITARIO", t) for t in a["textos"]) else "; no trae los APU")
+    if suma("cargas") > 2: es["predimensionamiento"] = f"Tabla de cargas con {suma('cargas')} renglones: {tablas[0]['titulo'][:60]}"
+    elif suma("cantidades") > 2: es["cantidades"] = f"{len(tablas)} {'tabla' if len(tablas) == 1 else 'tablas'} con {suma('cantidades')} renglones de cantidad: {tablas[0]['titulo'][:60]}"
+    if tablas: return es
+    lineas = [t for t in a["textos"] if len(t) < 110]
+    capitulos = [t for t in lineas if re.match(r"(?:\d+ ){1,4}[A-Z]{3}|ANEXO \d", t)] + [t[0] for t in a["titulos"] if t[3]]
+    calculos = [t for t in capitulos + a["textos"][:60] if re.search(CALCULO, t)]
+    if len(set(calculos)) >= 4 and l.get("paginas", 1) > 5: es["memoria"] = f"Capítulos de cálculo: {'; '.join(re.sub(r'^[0-9 ]+', '', t).capitalize()[:50] for t in dict.fromkeys(calculos[:3]))}"
+    elif len({t for t in a["textos"] if re.search(r"CARGA INSTALADA|FACTOR DE (?:DEMANDA|COINCIDENCIA)|POTENCIA TOTAL", t)}) > 1: es["predimensionamiento"] = "Trae carga instalada, factores y potencia total"
+    if es.get("memoria"):
+        for hoja, fila, pat in TEMAS:
+            v = list(dict.fromkeys(t for t in capitulos + a["textos"][:12] if re.search(pat, t)))
+            if v: a["temas"].setdefault(hoja, {})[fila] = f"Capítulos: {'; '.join(re.sub(r'^[0-9 ]+', '', t).capitalize()[:55] for t in v[:3])}" if any(re.match(r"\d|ANEXO", t) for t in v) else f"?Lo nombra en la portada («{v[0].capitalize()[:60]}»), pero no hallé su capítulo ni su anexo de cálculo"
+    return es
+
+
+def propuesta(a):
+    """Fila complementaria para lo que el maestro no pide."""
+    primeros = [a["texto"]] + [t[0] for t in a["titulos"] if t[3] and t[2] == 1][:8] + (a["textos"][:4] if "plano" not in a["clase"] else [])
+    return next((n for n, pat, plano in PROPUESTAS if plano == (a["clase"] == {"plano"}) and any(re.search(pat, t) for t in primeros)), "")
+
+
+def ficha(a):
+    """Todo lo que se encontró en un archivo, en renglones cortos para leer."""
+    l, r = a["lectura"] or {}, []
+    if a["lee"] == "no": return r
+    n = lambda k, uno, varios: f"{k} {uno if k == 1 else varios}"
+    medidas = [n(l["paginas"], "página", "páginas")] if l.get("clase") in ("pdf", "pptx") else [n(len(l["hojas"]), "presentación", "presentaciones")] if l.get("clase") == "dwg" and l.get("hojas") else [n(len(l["hojas"]), "hoja", "hojas")] if l.get("hojas") else []
+    if l.get("leidas", 0) < l.get("paginas", 0) and "leidas" in l: medidas.append(f"leí las primeras {l['leidas']}")
+    if l.get("vacias"): medidas.append(f"{n(l['vacias'], 'página', 'páginas')} sin texto (imagen)")
+    if l.get("objetos"): medidas.append(f"{l['objetos']} objetos")
+    if medidas: r.append("Tamaño: " + ", ".join(medidas))
+    rot = [" · ".join(x for x in [" ".join(x["contiene"])[:110], x.get("plano") and f"plano {x['plano']}", x.get("version") and f"versión {x['version']}", re.search(r"\d.*\d", x.get("fecha") or "") and f"fecha {x['fecha']}"] if x) for x in l.get("rotulo", []) if a["norma"](" ".join(x["contiene"])) in {t[0] for t in a["rotulo"]}]
+    if rot: r.append("Rótulo: " + "; ".join(dict.fromkeys(rot[:12])) + (f"; y {len(rot) - 12} más" if len(rot) > 12 else ""))
+    if l.get("tablas"): r.append("Tablas: " + "; ".join(f"{t['titulo']} ({t['filas']} renglones, columnas {', '.join(t['cabeza'][:6])})" for t in l["tablas"][:8]))
+    elif l.get("clase") == "xlsx" and l.get("hojas"): r.append("Hojas: " + ", ".join(l["hojas"][:12]))
+    if a["es"]: r.append("Es: " + "; ".join(f"{k} ({v})" for k, v in a["es"].items()))
+    if a["temas"]: r.append("Disciplinas que reúne: " + ", ".join(sorted(a["temas"])))
+    if a["componentes"]: r.append("Trae: " + "; ".join(f"{c} ({len(v)})" for c, v in a["componentes"]))
+    t = [t[1][:80] for t in sorted(a["titulos"], key=lambda t: not t[3]) if t not in a["rotulo"]][:10]
+    if t: r.append("Títulos: " + "; ".join(t))
+    elif a["textos"] and not l.get("tablas"): r.append("Primeros textos: " + "; ".join(x[0][:80] for x in l.get("textos", [])[:8]))
+    if l.get("tipos"): r.append("Objetos del modelo: " + ", ".join(f"{k.replace('IFC', '').capitalize()} {v}" for k, v in sorted(l["tipos"].items(), key=lambda x: -x[1])[:12]))
+    if l.get("externas"): r.append("Depende de archivos externos que no están dentro: " + ", ".join(l["externas"][:6]))
+    return r
+
+
+def fila_doc(nombre): return next((k for k, pat in FILA_DOC if re.search(pat, nombre)), "")
+
+
 def preparar(leidos, norma):
     """Agrega a cada archivo lo que dice su contenido. a['lee']: 'si', 'poco' (casi sin textos), 'no'."""
     grupos = defaultdict(list)
     for a in leidos:
         l = a["lectura"] or {}
-        a |= {"titulos": [], "textos": [], "lee": "no", "memo": {}, "norma": norma, "falla": l.get("error", "")}
+        a |= {"titulos": [], "textos": [], "lee": "no", "memo": {}, "norma": norma, "rotulo": [], "es": {}, "temas": {}, "propuesta": "", "falla": l.get("error", "")}
         if "clase" not in l: continue
         if l["clase"] == "ifc":
             a["lee"], a["tipos"], a["textos"] = "si", l.get("tipos", {}), [norma(t[0]) for t in l["textos"]]
@@ -91,6 +162,10 @@ def preparar(leidos, norma):
         veces = Counter(n for a in g for n in {t[0] for t in a["titulos"]})
         for a in g: a["titulos"] = [t for t in a["titulos"] if veces[t[0]] < max(4, 0.4 * len(g))]
     for a in leidos:
+        if "clase" in (a["lectura"] or {}):
+            a["rotulo"] = del_rotulo(a["lectura"], norma)
+            a["titulos"] = a["rotulo"] + [t for t in a["titulos"] if t[0] not in {r[0] for r in a["rotulo"]}]
+        a["es"], a["propuesta"] = documento_es(a, norma), propuesta(a)
         a["componentes"] = componentes(a, norma)
         a["ajenas"] = {h for h, pat in AJENAS.items() if a["discs"] == {"ARQ"} and "plano" in a["clase"] and any(t[3] and re.search(pat, t[0]) for t in a["titulos"])}
 
@@ -102,11 +177,12 @@ def prueba(i, a, pat, nombre):
     res = (0, "")
     if pat and pat[0] != "#":
         de_piso = pat.startswith(PISOS)
-        sirve = [t for t in a["titulos"] if re.search(pat, t[0]) and (not de_piso or re.search(DE_PISO, t[0]) or re.search(pat[len(PISOS) + 1:] or "$^", t[0]))]
+        red = i["hoja"] not in ("ARQ", "EST", "GEO")                # 'RED DE AIRE - NIVEL 1' también es la planta de ese piso
+        sirve = [t for t in a["titulos"] if re.search(pat, t[0]) and (not de_piso or red and t[3] and not re.search(r"CORTE|DETALLE|SECCION|ISOMETR|CUADRO|DIAGRAMA|RUTA", t[0]) or re.search(DE_PISO, t[0]) or re.search(pat[len(PISOS) + 1:] or "$^", t[0]))]
         if sirve:
             t = max(sirve, key=lambda t: t[3])
             pag = f", página {t[2]}" if a["ext"] == "pdf" and t[2] > 1 else ""
-            res = (2 if t[3] else 1, f"Título: «{t[1][:90]}»{pag}" + (f" y {len(sirve) - 1} más" if len(sirve) > 1 else ""))
+            res = (2 if t[3] else 1, f"{'Rótulo' if t in a['rotulo'] else 'Título'}: «{t[1][:90]}»{pag}" + (f" y {len(sirve) - 1} más" if len(sirve) > 1 else ""))
             if "PARQUEADEROS" in nombre and "PARQUEAD" not in t[0] and not any(re.search(r"PARQUEAD|\bCELDAS?\b|MOTOS|VEHICUL", x) for x in a["textos"]): res = (1, res[1] + ", pero no menciona parqueaderos")
     if res[0] < 2:
         for hojas, ent, rastro, minimo in RASTROS:
@@ -172,6 +248,7 @@ def clasificar(a, cubre, sugiere, norma):
     if cubre:
         por.append("entregable confirmado por el contenido" if leido else "entregable asignado por una persona" if any(i.get("manual") for i in cubre) else "entregable por el nombre")
         return "Entregable", "Alta" if leido or any(i.get("manual") for i in cubre) else "Media", disc, "; ".join(por)
+    if a["propuesta"] and leido: return "Fila complementaria propuesta", "Alta", disc, "; ".join(por + [f"por el contenido: {a['propuesta']}"])
     clase = next((c for c, tipos in CLASES.items() if tipo in tipos), None)
     if not clase and re.search(r"\bOBRA\b", ruta): clase = "Documento de obra"
     if not clase and "administrativo" in a["motivo"]: clase = "Administrativo"

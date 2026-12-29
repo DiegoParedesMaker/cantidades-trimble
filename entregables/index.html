@@ -97,7 +97,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
   <datalist id="files"></datalist>
   <div id="list"></div>
   <h2>4. Qué información hay en Trimble</h2>
-  <p>Todos los archivos tienen una clasificación, y un mismo archivo puede cubrir varias filas si trae, por ejemplo, plantas, fachadas y cuadros. La carpeta de Trimble da el estado, la disciplina y el tipo; el contenido confirma o afina. Lo que no corresponde a una fila del Excel queda así: el plano es esencial, el modelo es parte integral y el documento es complemento. Eso no cambia el avance. La confianza dice qué tan seguro es el dato.</p>
+  <p>Todos los archivos tienen una clasificación, y un mismo archivo puede cubrir varias filas si trae, por ejemplo, plantas, fachadas y cuadros. La carpeta de Trimble da el estado, la disciplina y el tipo; el contenido confirma o afina. Si el maestro no tiene fila para un documento, propongo una en la hoja FILAS PROPUESTAS del Excel, para que decidas si se incluye. Lo demás queda así: el plano es esencial, el modelo es parte integral y el documento es complemento. Eso no cambia el avance. La confianza dice qué tan seguro es el dato.</p>
   <p id="classes"></p>
   <div id="types"></div>
 </div>
@@ -106,7 +106,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script src="../acceso.js?v=2"></script>
 <script>
-const VERSION = "7";
+const VERSION = "8";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -531,9 +531,9 @@ function drawTypes() {
   $("classes").textContent = Object.entries(Object.groupBy(out.res.lecturas, l => l.clasif)).sort((a, b) => b[1].length - a[1].length).map(([c, l]) => `${c}: ${l.length}`).join(" · ");
   $("types").replaceChildren(...groups.map(([t, list]) => {
     const box = el("details", {}, el("summary", { textContent: `${t} (${list.length})` }));
-    box.addEventListener("toggle", () => { if (box.open && box.children.length === 1) box.append(el("div", { className: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Archivo", "Clasificación", "De dónde sale", "Qué trae por dentro", "Entregables que cubre"].map(textContent => el("th", { textContent })))),
+    box.addEventListener("toggle", () => { if (box.open && box.children.length === 1) box.append(el("div", { className: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Archivo", "Clasificación", "De dónde sale", "Todo lo que encontré", "Entregables que cubre"].map(textContent => el("th", { textContent })))),
       el("tbody", {}, ...list.map(l => el("tr", {}, el("td", {}, l.nombre, el("br"), el("small", { textContent: l.ruta.slice(0, -l.nombre.length - 1) })), el("td", {}, l.clasif, el("br"), el("small", { textContent: `${l.disc} · confianza ${l.confianza.toLowerCase()}` })), el("td", {}, l.base, ...(l.como ? [el("br"), el("small", { textContent: l.como })] : [])),
-        el("td", { textContent: l.componentes.length ? l.componentes.map(([c, v]) => `${c} (${v.length}): ${v[0]}`).join("; ") : l.titulos.slice(0, 3).map(x => x[0]).join("; ") }), el("td", { textContent: l.cubre.map(c => `${c[0]}: ${c[1]}`).join("; ") || l.motivo || "" }))))))); });
+        el("td", {}, ...(l.ficha.length ? [el("details", {}, el("summary", { textContent: l.ficha.find(x => /^(Rótulo|Es|Trae|Títulos)/.test(x))?.slice(0, 140) || l.ficha[0].slice(0, 140) }), el("ul", {}, ...l.ficha.map(x => el("li", { textContent: x }))))] : ["Sin lectura del contenido"])), el("td", { textContent: l.cubre.map(c => `${c[0]}: ${c[1]}`).join("; ") || l.motivo || "" }))))))); });
     return box;
   }));
 }
@@ -548,7 +548,7 @@ function diagnose() {
     archivos: files.map(f => {
       const l = by.get(f.ruta), c = reads.get(f.ruta), hide = l && PRIVATE.test(l.tipo) || !l && c;
       return { ruta: f.ruta, bytes: sizes.get(f.ruta), clasificacion: l?.clasif || "Gestión del proyecto", confianza: l?.confianza || "Alta", base: l?.base, disciplina: l?.disc || "General", tipo: l?.tipo, tipo_por: l?.tipo_por, como: l?.como, disciplinas: l?.discs, espacios: l?.espacios, motivo: l?.motivo, cubre: l?.cubre.map(x => x[0] + ": " + x[1] + (x[2] && !hide ? " | " + x[2] : "")), sugiere: l?.sugiere.map(x => x[0] + ": " + x[1] + (x[2] && !hide ? " | " + x[2] : "")),
-        lectura: c && { error: c.error, clase: c.clase, paginas: c.paginas, sin_texto: c.vacias, textos: c.total, objetos: c.objetos, elementos: c.tipos, presentaciones: c.hojas, capas_usadas: c.uso && Object.fromEntries(Object.entries(c.uso).slice(0, 25)), externas: c.externas, ms: c.ms }, componentes: hide ? undefined : l?.componentes, titulos: hide ? undefined : l?.titulos.map(t => t[0]), muestra: hide || l?.cubre.length ? undefined : c?.textos?.slice(0, 40).map(t => t[0]) };
+        lectura: c && { error: c.error, clase: c.clase, paginas: c.paginas, sin_texto: c.vacias, textos: c.total, objetos: c.objetos, elementos: c.tipos, presentaciones: c.hojas, capas_usadas: c.uso && Object.fromEntries(Object.entries(c.uso).slice(0, 25)), externas: c.externas, ms: c.ms }, propuesta: l?.propuesta || undefined, ficha: hide ? undefined : l?.ficha, titulos: hide ? undefined : l?.titulos.map(t => t[0]), muestra: hide || l?.cubre.length ? undefined : c?.textos?.slice(0, 40).map(t => t[0]) };
     }), registro: log };
   download(new Blob([JSON.stringify(data)], { type: "application/json" }), `Diagnostico_Entregables_${($("code").value || "proyecto").replace(/[^\w-]/g, "")}.json`);
 }
