@@ -1,7 +1,7 @@
 """Qué demuestra el contenido de un archivo: títulos de plano, rastros en sus textos u objetos de un modelo IFC."""
 import re
 from collections import Counter, defaultdict
-from catalogo import DE_PISO, PIEZAS, PISO_SOLO, PISOS, RASTROS, SUELTO, TIPO_CARPETA, TIPO_EXT, TIPOS, TITULO, VACIO
+from catalogo import CLASES, DE_PISO, PIEZAS, PISO_SOLO, PISOS, RASTROS, SUELTO, TIPO_CARPETA, TIPO_EXT, TIPOS, TITULO, VACIO
 
 SIGUE = r"(?:\b(?:DE|DEL|Y|EN|PARA|LA|LAS|EL|LOS|CON|A)|^(?:PLANTAS?|PLANO|DETALLES?|DESPIECES?|CUADRO)(?: (?:REFUERZO|GENERAL|TIPICA))?)$"
 MIN_TEXTOS = 5                                                     # con menos, el archivo casi no trae letras: es un escaneo o un dibujo sin textos
@@ -115,4 +115,27 @@ def tipo(a, norma):
         hallado = next((n for n, pat in TIPO_CARPETA if re.search(pat, c)), None)
         if hallado: return hallado, "carpeta"
     if any("PLANO" in c for c in carpetas) and a["ext"] == "pdf": return "Plano", "carpeta"
-    return "Sin identificar", ""
+    return ("Documento general" if a["motivo"] else "Documento técnico"), "descarte"
+
+
+def clasificar(a, cubre, sugiere, norma):
+    """(clasificación, confianza, disciplina, de dónde sale). Siempre hay una: la carpeta es la base y el contenido afina.
+    Lo que no cubre una fila: plano = esencial, modelo = parte integral, documento = complemento."""
+    discs = a["discs"] - ({"ESM"} if {"EST", "ESM"} <= a["discs"] else set())
+    disc = ", ".join(sorted(discs)) or "General"
+    ruta, tipo, leido = norma(a["ruta"]), a["tipo_info"], a["lee"] == "si"
+    por = [f"Disciplina {disc} por {'la carpeta' if a['carpeta_disc'] else 'el nombre o el contenido'}" if discs else "Sin carpeta de disciplina", f"estado por la carpeta {a['ruta'].split('/')[0] or 'raíz'}"]
+    if cubre:
+        por.append("entregable confirmado por el contenido" if leido else "entregable asignado por una persona" if any(i.get("manual") for i in cubre) else "entregable por el nombre")
+        return "Entregable", "Alta" if leido or any(i.get("manual") for i in cubre) else "Media", disc, "; ".join(por)
+    clase = next((c for c, tipos in CLASES.items() if tipo in tipos), None)
+    if not clase and re.search(r"\bOBRA\b", ruta): clase = "Documento de obra"
+    if not clase and "administrativo" in a["motivo"]: clase = "Administrativo"
+    en_planos = re.search(r"\bPLANOS\b", ruta) and a["ext"] == "pdf"
+    if a["clase"] == {"modelo"} or tipo.startswith("Modelo"): clase, dice = "Modelo: parte integral del diseño", "por el formato"
+    elif not clase and (tipo == "Plano" or en_planos): clase, dice = "Plano: esencial de diseño", "por la carpeta de planos" if en_planos else "por el formato"
+    else: dice = f"por {'la carpeta' if a['tipo_por'] in ('carpeta', 'descarte') else 'el ' + a['tipo_por'] if a['tipo_por'] != 'tamaño de la hoja' else 'el tamaño de la hoja'}"
+    por.append(f"tipo {dice}" + ("; contenido leído" if leido else ""))
+    if sugiere: por.append("hay una fila probable por confirmar")
+    confianza = "Baja" if not discs and not a["tipo_por"] == "formato" or a["tipo_por"] == "descarte" else "Alta" if leido or a["tipo_por"] == "formato" and a["carpeta_disc"] else "Media"
+    return clase or "Documento: complemento de diseño", confianza, disc, "; ".join(por)

@@ -256,6 +256,11 @@ TIPOS = [
 # No son entregables de diseño: se dice qué son, no se piden clasificar y sus títulos no prueban nada
 AJENOS = {"Pago, factura o anticipo", "Contrato u orden de compra", "Cotización u oferta", "Acta o bitácora", "Documento legal o de la empresa", "Programación o cronograma", "Comunicación, carta o remisión",
           "Foto o imagen", "Correo", "Material comercial o de referencia", "Formato de entregables o seguimiento", "Plantilla o familia"}
+# Lo que no cubre un entregable también queda clasificado. Lo que no esté aquí es plano (esencial), modelo (parte integral) o documento (complemento).
+CLASES = {"Administrativo": {"Pago, factura o anticipo", "Contrato u orden de compra", "Cotización u oferta", "Acta o bitácora", "Documento legal o de la empresa", "Comunicación, carta o remisión", "Correo"},
+          "Documento de obra": {"Ensayo o control de calidad", "Programación o cronograma"}, "Licencia o trámite": {"Licencia o trámite", "Servicios públicos: disponibilidad o aprobación"},
+          "Referencia": {"Foto o imagen", "Video", "Material comercial o de referencia"},
+          "Gestión del proyecto": {"Formato de entregables o seguimiento", "Plantilla o familia", "Índice o listado de planos", "Paquete comprimido, sin abrir", "Archivo del sistema, sin información"}}
 TIPO_CARPETA = [("Acta o bitácora", r"\bACTAS?\b"), ("Contrato u orden de compra", r"CONTRATOS?"), ("Presupuesto o costos", r"PRESUPUESTO|\bPPTO\b|CONTROL DE COSTOS"), ("Cotización u oferta", r"COTIZACION"), ("Programación o cronograma", r"CRONOGRAMA|PROGRAMACION"),
     ("Ensayo o control de calidad", r"\bCALIDAD\b"), ("Memoria de cálculo", r"MEMORIAS?"), ("Cantidades de obra", r"CANTIDADES"), ("Especificación o ficha técnica", r"ESPECIFICACION|FICHAS? TECNICA|RETILAP"), ("Comunicación, carta o remisión", r"REMISION"),
     ("Cuadro de áreas", r"\bAREAS\b"), ("Estudio de suelos o geotecnia", r"SUELOS|\bGEO\b"), ("Topografía", r"\bTOP\b|TOPOGRAF"), ("Licencia o trámite", r"LICENCIA|CURADURIA"), ("Documento legal o de la empresa", r"LEGALES"), ("Material comercial o de referencia", r"REFERENTES|RENDERS|IMAGENES")]

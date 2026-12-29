@@ -901,7 +901,7 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None):
         i |= {"estado": nuevo, "antes": antes, "nota": nota}
     if HOJA_ARCHIVOS in wb.sheetnames: del wb[HOJA_ARCHIVOS]
     ws = wb.create_sheet(HOJA_ARCHIVOS)
-    ws.append(["ARCHIVO", "CARPETA EN TRIMBLE", "ESTADO SEGÚN CARPETA", "ESPACIO", "ENTREGABLES QUE CUBRE", "OBSERVACIÓN", "CÓMO SE LEYÓ", "QUÉ DICE EL ARCHIVO", "TIPO DE INFORMACIÓN"])
+    ws.append(["ARCHIVO", "CARPETA EN TRIMBLE", "ESTADO SEGÚN CARPETA", "ESPACIO", "ENTREGABLES QUE CUBRE", "OBSERVACIÓN", "CÓMO SE LEYÓ", "QUÉ DICE EL ARCHIVO", "TIPO DE INFORMACIÓN", "CLASIFICACIÓN", "CONFIANZA", "DISCIPLINA", "DE DÓNDE SALE"])
     sueltos, sugeridos = [], defaultdict(list)
     for i in items:
         for a in i["dudas"]: sugeridos[id(a)].append(i)
@@ -909,15 +909,16 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None):
         ds = destinos.get(id(a), [])
         obs = a["motivo"] if not ds else ""
         if not ds and not a["motivo"]:
-            obs = "Con sugerencias por aceptar" if sugeridos[id(a)] else "Sin clasificar: ni el nombre ni sus títulos corresponden a un entregable" if a["lee"] == "si" else "Sin clasificar: el nombre no dice a qué entregable corresponde"
+            obs = "Con sugerencias por aceptar" if sugeridos[id(a)] else "Ni el nombre ni sus títulos corresponden a una fila de la lista" if a["lee"] == "si" else "El nombre no corresponde a una fila de la lista"
             if a["tipo_info"] in AJENOS and not sugeridos[id(a)]: obs = f"{a['tipo_info']}: no es un entregable de diseño"
             else: sueltos.append(a)
         a["obs"] = obs
+        a["clasif"], a["confianza"], a["disc"], a["base"] = contenido.clasificar(a, ds, sugeridos[id(a)], norma)
         if a["tipo_info"].startswith("Archivo del sistema"): continue
         ws.append([seguro(a["nombre"]), seguro(a["ruta"]), a["estado"] or "Archivado", ", ".join(sorted(a["espacios"])) or None, "\n".join(f"{i['hoja']} fila {i['fila']}: {i['nombre'][:90]}" for i in ds[:12]) or None, obs or None,
-                   como(a, hubo_lectura), seguro("\n".join(t[1][:100] for t in sorted(a["titulos"], key=lambda t: not t[3])[:6])) or None, a["tipo_info"]])
-    vestir(ws, {"A": 60, "B": 60, "C": 22, "D": 26, "E": 80, "F": 50, "G": 34, "H": 60, "I": 34}, {1})
-    ws.auto_filter.ref, ws.freeze_panes = f"A1:I{ws.max_row}", "A2"
+                   como(a, hubo_lectura), seguro("\n".join(t[1][:100] for t in sorted(a["titulos"], key=lambda t: not t[3])[:6])) or None, a["tipo_info"], a["clasif"], a["confianza"], a["disc"], a["base"]])
+    vestir(ws, {"A": 60, "B": 60, "C": 22, "D": 26, "E": 80, "F": 50, "G": 34, "H": 60, "I": 34, "J": 28, "K": 14, "L": 18, "M": 60}, {1})
+    ws.auto_filter.ref, ws.freeze_panes = f"A1:M{ws.max_row}", "A2"
     escribir_app(wb, {"cfg": cfg, "auto": auto, "manual": manual})
     guardar(wb, salida)
     res = resumen(wb, items)
@@ -933,8 +934,8 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None):
                        "estado": i["estado"], "antes": i["antes"], "nota": i["nota"], "manual": bool(i.get("manual")), "complemento": norma(i["nombre"]) in COMP_FILE,
                        "archivos": [con(a, i) for a in i["hallados"]], "dudas": [con(a, i) for a in i["dudas"][:12]]} for i in items],
             "sin_respaldo": [f"{i['hoja']} fila {i['fila']}: {i['nombre']} ({i['estado']})" for i in sin_respaldo],
-            "sueltos": [{**ver(a), "discs": sorted(a["discs"]), "sugerido": bool(sugeridos[id(a)]), "dice": "; ".join(t[1][:60] for t in a["titulos"][:3]), "como": como(a, hubo_lectura) or ""} for a in sueltos],
-            "lecturas": [{**ver(a), "discs": sorted(a["discs"]), "tipo": a["tipo_info"], "tipo_por": a["tipo_por"], "clase": sorted(a["clase"]), "espacios": sorted(a["espacios"]), "lee": a["lee"], "como": como(a, True), "motivo": a["motivo"] or a["obs"], "titulos": [[t[1][:100], t[2], t[3]] for t in a["titulos"][:15]],
+            "sueltos": [{**ver(a), "clasif": a["clasif"], "confianza": a["confianza"], "disc": a["disc"], "discs": sorted(a["discs"]), "sugerido": bool(sugeridos[id(a)]), "dice": "; ".join(t[1][:60] for t in a["titulos"][:3]), "como": como(a, hubo_lectura) or ""} for a in sueltos],
+            "lecturas": [{**ver(a), "discs": sorted(a["discs"]), "clasif": a["clasif"], "confianza": a["confianza"], "disc": a["disc"], "base": a["base"], "tipo": a["tipo_info"], "tipo_por": a["tipo_por"], "clase": sorted(a["clase"]), "espacios": sorted(a["espacios"]), "lee": a["lee"], "como": como(a, True), "motivo": a["motivo"] or a["obs"], "titulos": [[t[1][:100], t[2], t[3]] for t in a["titulos"][:15]],
                           "cubre": [[f"{i['hoja']} fila {i['fila']}", i["nombre"][:90], a["dice"].get(i["clave"], "")] for i in destinos.get(id(a), [])[:15]],
                           "sugiere": [[f"{i['hoja']} fila {i['fila']}", i["nombre"][:90], a["dice"].get(i["clave"], "")] for i in sugeridos[id(a)][:15]]} for a in leidos if not a["tipo_info"].startswith("Archivo del sistema")],
             "sin_archivos": [h for h in dict.fromkeys(i["hoja"] for i in items) if not any(h in a["discs"] and not a["motivo"] for a in leidos)],

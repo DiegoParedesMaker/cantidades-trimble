@@ -97,7 +97,8 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
   <datalist id="files"></datalist>
   <div id="list"></div>
   <h2>4. Qué información hay en Trimble</h2>
-  <p>Todos los archivos, agrupados por el tipo de información que traen.</p>
+  <p>Todos los archivos tienen una clasificación. La carpeta de Trimble da el estado, la disciplina y el tipo; el contenido confirma o afina. Lo que no corresponde a una fila del Excel queda así: el plano es esencial, el modelo es parte integral y el documento es complemento. Eso no cambia el avance. La confianza dice qué tan seguro es el dato.</p>
+  <p id="classes"></p>
   <div id="types"></div>
 </div>
 <p id="version"></p>
@@ -105,7 +106,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script src="../acceso.js?v=2"></script>
 <script>
-const VERSION = "5";
+const VERSION = "6";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -472,12 +473,12 @@ function drawResult() {
     ...block("Disciplinas sin ningún archivo en Trimble", r.sin_archivos, true),
     ...block("Correcciones hechas a las fórmulas del Excel", r.cambios),
     ...block("Estados escritos a mano sin archivo que los respalde", r.sin_respaldo),
-    ...block("Archivos sin clasificar: asígnalos abajo al entregable que corresponda", r.sueltos.map(f => `${f.discs.join(", ")} · ${f.ruta}${f.dice ? ` · Dice: ${f.dice}` : f.como ? ` · ${f.como}` : ""}`)),
+    ...[[true, "Con una fila probable: acéptala abajo para que sume al avance"], [false, "Planos, modelos y documentos sin una fila en el Excel: están clasificados y no cambian el avance"]].flatMap(([c, title]) => block(title, r.sueltos.filter(f => f.sugerido === c).map(f => `${f.disc} · ${f.clasif} · confianza ${f.confianza.toLowerCase()} · ${f.ruta}${f.dice ? ` · Dice: ${f.dice}` : f.como ? ` · ${f.como}` : ""}`))),
     aliasBlock(r.espacios));
   $("files").replaceChildren(...files.filter(f => /\.(pdf|dwg|dxf|rvt|ifc|nwc|nwd|docx?|xlsx?)$/i.test(f.name)).map(f => el("option", { value: f.ruta })));
   drawList(); drawTypes();
   $("result").hidden = false;
-  say(`Listo: ${pct(s.total)} de avance con ${r.conteo.usados} archivos clasificados y ${r.conteo.sueltos} por clasificar.`);
+  say(`Listo: ${pct(s.total)} de avance con ${r.conteo.usados} archivos que cubren entregables. Todos los archivos quedaron clasificados.`);
 }
 
 function aliasBlock(spaces) {
@@ -527,10 +528,11 @@ function drawList() {
 // Qué hay disponible, por tipo de información, esté o no en la lista de entregables.
 function drawTypes() {
   const groups = Object.entries(Object.groupBy(out.res.lecturas, l => l.tipo)).sort((a, b) => b[1].length - a[1].length);
+  $("classes").textContent = Object.entries(Object.groupBy(out.res.lecturas, l => l.clasif)).sort((a, b) => b[1].length - a[1].length).map(([c, l]) => `${c}: ${l.length}`).join(" · ");
   $("types").replaceChildren(...groups.map(([t, list]) => {
     const box = el("details", {}, el("summary", { textContent: `${t} (${list.length})` }));
-    box.addEventListener("toggle", () => { if (box.open && box.children.length === 1) box.append(el("div", { className: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Archivo", "Cómo se supo", "Qué dice", "Entregables que cubre"].map(textContent => el("th", { textContent })))),
-      el("tbody", {}, ...list.map(l => el("tr", {}, el("td", {}, l.nombre, el("br"), el("small", { textContent: l.ruta.slice(0, -l.nombre.length - 1) })), el("td", {}, l.tipo_por ? `Por ${{ formato: "el formato", nombre: "el nombre", contenido: "el contenido", carpeta: "la carpeta" }[l.tipo_por] || "el " + l.tipo_por}` : "", ...(l.como ? [el("br"), el("small", { textContent: l.como })] : [])),
+    box.addEventListener("toggle", () => { if (box.open && box.children.length === 1) box.append(el("div", { className: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Archivo", "Clasificación", "De dónde sale", "Qué dice", "Entregables que cubre"].map(textContent => el("th", { textContent })))),
+      el("tbody", {}, ...list.map(l => el("tr", {}, el("td", {}, l.nombre, el("br"), el("small", { textContent: l.ruta.slice(0, -l.nombre.length - 1) })), el("td", {}, l.clasif, el("br"), el("small", { textContent: `${l.disc} · confianza ${l.confianza.toLowerCase()}` })), el("td", {}, l.base, ...(l.como ? [el("br"), el("small", { textContent: l.como })] : [])),
         el("td", { textContent: l.titulos.slice(0, 3).map(x => x[0]).join("; ") }), el("td", { textContent: l.cubre.map(c => `${c[0]}: ${c[1]}`).join("; ") || l.motivo || "" }))))))); });
     return box;
   }));
@@ -541,11 +543,11 @@ const PRIVATE = /^(Documento legal|Pago|Contrato|Cotizaci|Acta|Comunicaci|Presup
 function diagnose() {
   const sizes = new Map(files.map(f => [f.ruta, f.size])), r = out?.res, by = new Map((r?.lecturas || []).map(l => [l.ruta, l]));
   const data = { aplicativo: "Entregables mínimos", version: VERSION, fecha: new Date().toISOString(), navegador: navigator.userAgent, estado: $("status").textContent, lectura: reader ? "en curso" : "terminada o detenida", excel: input?.name, propuesta: proposal,
-    resumen: r?.resumen, respaldo: r?.respaldo, conteo: r?.conteo, tipos: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.tipo)).map(([t, l]) => [t, l.length])), espacios: setup?.espacios, rasgos: setup?.rasgos, correcciones: r?.cambios,
+    resumen: r?.resumen, respaldo: r?.respaldo, conteo: r?.conteo, clasificaciones: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.clasif)).map(([t, l]) => [t, l.length])), tipos: r && Object.fromEntries(Object.entries(Object.groupBy(r.lecturas, l => l.tipo)).map(([t, l]) => [t, l.length])), espacios: setup?.espacios, rasgos: setup?.rasgos, correcciones: r?.cambios,
     entregables: r?.items.map(i => ({ fila: `${i.hoja} ${i.fila}`, nombre: i.nombre, espacio: i.espacio, estado: i.estado, archivos: i.archivos.length, sugeridos: i.dudas.length, manual: i.manual })),
     archivos: files.map(f => {
       const l = by.get(f.ruta), c = reads.get(f.ruta), hide = l && PRIVATE.test(l.tipo) || !l && c;
-      return { ruta: f.ruta, bytes: sizes.get(f.ruta), tipo: l?.tipo, tipo_por: l?.tipo_por, como: l?.como, disciplinas: l?.discs, espacios: l?.espacios, motivo: l?.motivo, cubre: l?.cubre.map(x => x[0] + ": " + x[1] + (x[2] && !hide ? " | " + x[2] : "")), sugiere: l?.sugiere.map(x => x[0] + ": " + x[1] + (x[2] && !hide ? " | " + x[2] : "")),
+      return { ruta: f.ruta, bytes: sizes.get(f.ruta), clasificacion: l?.clasif || "Gestión del proyecto", confianza: l?.confianza || "Alta", base: l?.base, disciplina: l?.disc || "General", tipo: l?.tipo, tipo_por: l?.tipo_por, como: l?.como, disciplinas: l?.discs, espacios: l?.espacios, motivo: l?.motivo, cubre: l?.cubre.map(x => x[0] + ": " + x[1] + (x[2] && !hide ? " | " + x[2] : "")), sugiere: l?.sugiere.map(x => x[0] + ": " + x[1] + (x[2] && !hide ? " | " + x[2] : "")),
         lectura: c && { error: c.error, clase: c.clase, paginas: c.paginas, sin_texto: c.vacias, textos: c.total, objetos: c.objetos, elementos: c.tipos, ms: c.ms }, titulos: hide ? undefined : l?.titulos.map(t => t[0]), muestra: hide || l?.cubre.length ? undefined : c?.textos?.slice(0, 40).map(t => t[0]) };
     }), registro: log };
   download(new Blob([JSON.stringify(data)], { type: "application/json" }), `Diagnostico_Entregables_${($("code").value || "proyecto").replace(/[^\w-]/g, "")}.json`);
