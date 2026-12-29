@@ -9,6 +9,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from catalogo import AJENAS, AJENOS, CARPETAS, COMPLEMENTOS, DE_URBANISMO, ESPACIOS, MENCIONES, MEP, OPCIONALES, RASGOS, REGLAS, ZONAS
 import contenido
 import coordinador
+import pesos as ponderacion
 
 ESTADOS = ["Abierto", "En curso", "Completado"]
 VALOR = {"Abierto": 0, "En curso": 0.6, "Completado": 1}
@@ -862,7 +863,7 @@ def revisar_avance(wb, items, cfg):
     return cambios
 
 
-def resumen(wb, items):
+def resumen(wb, items, pesos=None):
     """Los porcentajes de AVANCE calculados con sus propias fórmulas, para mostrarlos sin abrir Excel."""
     ws, por = wb["AVANCE"], {(i["hoja"], i["fila"]): i for i in items}
     cab, actual, filas, tot = [], None, [], totales_de(items)
@@ -880,7 +881,9 @@ def resumen(wb, items):
             den = sum(i["peso"] for i in its)
             vals.append(sum(i["peso"] * VALOR[i["estado"]] for i in its) / den if den else None)
         reales = [v for v in vals if v is not None]
-        filas.append({"hoja": m[1], "nombre": str(ws.cell(r, 1).value), "celdas": vals, "total": sum(reales) / len(reales) if reales else None})
+        total = sum(reales) / len(reales) if reales else None
+        if pesos: total = ponderacion.ponderar(dict(zip(cols, vals)), ponderacion.columnas(ws, norma), pesos)
+        filas.append({"hoja": m[1], "nombre": str(ws.cell(r, 1).value), "celdas": vals, "total": total})
     con = [f["total"] for f in filas if f["total"] is not None]
     return {"columnas": cab, "filas": filas, "total": sum(con) / len(con) if con else 0}
 
@@ -896,15 +899,15 @@ def leer_coordinador(ruta, items):
     return {"declarado": coordinador.declarado(ruta), "recalculado": resumen(wb, suyos)["total"], "filas": len(suyos), "marcadas": sum(i["estado"] != "Abierto" for i in suyos), "unidas": sum(bool(i["coord"]) for i in items)}
 
 
-def hoja_coordinador(wb, suyo, items):
+def hoja_coordinador(wb, suyo, items, pesos):
     """Compara y deja la hoja COORDINADOR. Los estados del Excel no cambian por lo declarado."""
     difs = suyo["diferencias"] = coordinador.comparar(items, ESTADOS)
     juntas = [i for i in items if i["coord"]]
     guard = [(i, i["estado"]) for i in items]
     for i in items: i["estado"] = max((a["estado"] for a in i["hallados"]), key=ESTADOS.index, default="Abierto")
-    suyo["mismas_archivos"] = resumen(wb, juntas)["total"]           # las dos cifras sobre las mismas filas: las que él maneja
+    suyo["mismas_archivos"] = resumen(wb, juntas, pesos)["total"]           # las dos cifras sobre las mismas filas: las que él maneja
     for i in juntas: i["estado"] = i["coord"]["estado"]
-    suyo["mismas_coordinador"] = resumen(wb, juntas)["total"]
+    suyo["mismas_coordinador"] = resumen(wb, juntas, pesos)["total"]
     for i, e in guard: i["estado"] = e
     suyo["por_coord"] = sum(bool(i.get("por_coord")) for i in items)
     ws = wb.create_sheet(HOJA_COORD)
@@ -921,7 +924,7 @@ def hoja_coordinador(wb, suyo, items):
     if difs: ws.auto_filter.ref = f"A{cab}:J{ws.max_row}"
 
 
-def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None):
+def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None, pesos=None):
     """Asigna a cada entregable los archivos que lo cubren, pone el estado y recalcula el avance."""
     wb, manual = abrir(excel), manual or {}
     if "AVANCE" not in wb.sheetnames or not any(h in CARPETAS and es_hoja(wb[h]) for h in wb.sheetnames):
@@ -963,6 +966,11 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None):
     destinos, sin_respaldo = defaultdict(list), []
     suyo = leer_coordinador(coord, items) if coord else None
     buscar = coordinador.buscador(leidos, norma) if suyo else None
+    if cfg.get("heredada"): pesos = None                            # un Excel hecho a mano conserva sus pesos y su promedio
+    else:
+        pesos = cfg["pesos"] = ponderacion.validar(pesos or cfg.get("pesos"))
+        ponderacion.repartir(wb, items, app, pesos, norma, COMP_FILE)
+        ponderacion.formulas(wb["AVANCE"], pesos, norma)
     for i in items:
         juicio = [(cubre(i, a, edificios), a) for a in leidos]
         i["dudas"] = [a for j, a in juicio if j == "duda"]
@@ -1046,20 +1054,20 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None):
             ws.append([d, n, max((a["estado"] for a in v), key=ESTADOS.index), seguro("\n".join(dict.fromkeys(a["nombre"] for a in v))), seguro("\n".join(dict.fromkeys(a["ruta"] for a in v))), respuestas.get((d, n))])
         vestir(ws, {"A": 18, "B": 50, "C": 24, "D": 80, "E": 60, "F": 34}, {1})
     if HOJA_COORD in wb.sheetnames: del wb[HOJA_COORD]
-    if suyo: hoja_coordinador(wb, suyo, items)
-    escribir_app(wb, {"cfg": cfg, "auto": auto, "manual": manual})
+    if suyo: hoja_coordinador(wb, suyo, items, pesos)
+    escribir_app(wb, {**{k: app[k] for k in ("base", "puesto", "mano") if k in app}, "cfg": cfg, "auto": auto, "manual": manual})
     guardar(wb, salida)
-    res = resumen(wb, items)
+    res = resumen(wb, items, pesos)
     guard = [(i, i["estado"]) for i in items]
     for i in items: i["estado"] = max((a["estado"] for a in i["hallados"]), key=ESTADOS.index, default="Abierto")
-    respaldo = resumen(wb, items)["total"]
+    respaldo = resumen(wb, items, pesos)["total"]
     for i, e in guard: i["estado"] = e
     ver = lambda a: {"ruta": f"{a['ruta']}/{a['nombre']}", "nombre": a["nombre"]}
     titulos = lambda a: "Títulos: " + "; ".join(t[1][:60] for t in a["titulos"][:3]) if a["titulos"] else ""
     con = lambda a, i: ver(a) | {"dice": a["dice"].get(i["clave"], "") or titulos(a) or ("" if a["lee"] == "si" or not hubo_lectura else como(a, True))}
-    return {"coordinador": suyo, "resumen": res, "respaldo": respaldo, "cambios": cambios, "heredada": bool(cfg.get("heredada")), "espacios": cfg["espacios"],
+    return {"coordinador": suyo, "pesos": pesos, "resumen": res, "respaldo": respaldo, "cambios": cambios, "heredada": bool(cfg.get("heredada")), "espacios": cfg["espacios"],
             "items": [{"clave": i["clave"], "hoja": i["hoja"], "fila": i["fila"], "nombre": (i["seccion"] or "Modelo") if i["modelo"] else i["nombre"], "seccion": i["seccion"], "espacio": i["espacio"] or {"urbanismo": "Urbanismo", "documentos": "Documentos"}.get(i["grupo"], "General"), "clase": i["clase"], "tipo": i["tipo"],
-                       "estado": i["estado"], "antes": i["antes"], "nota": i["nota"], "manual": bool(i.get("manual")), "complemento": norma(i["nombre"]) in COMP_FILE,
+                       "estado": i["estado"], "antes": i["antes"], "nota": i["nota"], "peso": i["peso"], "nivel": i.get("nivel"), "manual": bool(i.get("manual")), "complemento": norma(i["nombre"]) in COMP_FILE,
                        "archivos": [con(a, i) for a in i["hallados"]], "dudas": [con(a, i) for a in i["dudas"][:12]]} for i in items],
             "sin_respaldo": [f"{i['hoja']} fila {i['fila']}: {i['nombre']} ({i['estado']})" for i in sin_respaldo],
             "sueltos": [{**ver(a), "clasif": a["clasif"], "confianza": a["confianza"], "disc": a["disc"], "discs": sorted(a["discs"]), "sugerido": bool(sugeridos[id(a)]), "dice": "; ".join(t[1][:60] for t in a["titulos"][:3]), "como": como(a, hubo_lectura) or ""} for a in sueltos],

@@ -11,7 +11,7 @@ async function preparar() {
   const py = await loadPyodide();
   await py.loadPackage(PAQUETES.map(p => WHL + p));
   py.FS.mkdirTree("/motor");
-  for (const f of ["catalogo", "contenido", "coordinador", "entregables"]) {
+  for (const f of ["catalogo", "contenido", "coordinador", "pesos", "entregables"]) {
     const r = await fetch(new URL(`motor/${f}.py${self.location.search}`, self.location));
     if (!r.ok) throw new Error(`no se pudo cargar ${f}.py`);
     py.FS.writeFile(`/motor/${f}.py`, await r.text());
@@ -35,7 +35,7 @@ onmessage = async ({ data }) => {
       return postMessage({ xlsx: py.FS.readFile("/tmp/g.xlsx") });
     }
     if (coord) py.FS.writeFile("/tmp/c.xlsx", coord);
-    const res = correr(py, `entregables.diligenciar("/tmp/e.xlsx", e["archivos"], "/tmp/s.xlsx", e["manual"], e.get("alias"), ${coord ? '"/tmp/c.xlsx"' : "None"})`, entrada);
+    const res = correr(py, `entregables.diligenciar("/tmp/e.xlsx", e["archivos"], "/tmp/s.xlsx", e["manual"], e.get("alias"), ${coord ? '"/tmp/c.xlsx"' : "None"}, e.get("pesos"))`, entrada);
     postMessage({ res, xlsx: py.FS.readFile("/tmp/s.xlsx") });
   } catch (e) {
     if (!(await Promise.resolve(motor).catch(() => null))) motor = undefined;   // si falló la carga, el próximo intento empieza de nuevo
