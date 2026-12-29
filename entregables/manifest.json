@@ -1,0 +1,7 @@
+{
+  "title": "Entregables mínimos",
+  "description": "Arma el Excel de entregables mínimos del proyecto, busca en Trimble los archivos que ya están y calcula el avance por disciplina.",
+  "url": "https://diegoparedesmaker.github.io/cantidades-trimble/entregables/index.html",
+  "icon": "https://diegoparedesmaker.github.io/cantidades-trimble/entregables/icon.svg",
+  "extensionType": ["project"]
+}
