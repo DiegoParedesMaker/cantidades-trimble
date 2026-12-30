@@ -78,8 +78,9 @@ td small{color:#585c65}[aria-invalid=true]{border-color:#ab1f26!important;outlin
 <p id="version"></p>
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
+<script src="../acceso.js?v=2"></script>
 <script>
-const VERSION = "1";
+const VERSION = "2";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { note("mensaje", text); $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -341,6 +342,7 @@ task(async () => {
   ws = await TrimbleConnectWorkspace.connect(window.parent, (event, arg) => {
     if (event === "extension.accessToken" && arg.data !== "pending") { tokenWaiters.forEach(done => done(arg.data)); tokenWaiters = []; }
   }, 30000);
+  if (!await autorizado(ws)) return;
   await ws.ui.setMenu({ title: "MOD EST", icon: new URL("icon.svg", location.href).href, command: "modelador" });
   project = await ws.project.getCurrentProject();
   base = "https://app.connect.trimble.com/tc/api/2.0/";
