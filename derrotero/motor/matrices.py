@@ -57,17 +57,20 @@ def tabla(ws, fila, cab, filas, anchos, color=None):
     ws.freeze_panes = f"A{fila + 1}"
     if filas: ws.auto_filter.ref = f"A{fila}:{L(len(cab))}{fila + len(filas)}"
 
-def faltan(e):
-    """Qué se espera en este tipo de espacio y nadie ha definido."""
+def faltan(e, oferta):
+    """Qué se espera en este tipo de espacio, según lo que el proyecto ofrece, y nadie ha definido."""
     a = e.get("arq", {})
     hay = lambda g: (g in a and a[g].get("estado") != "F") or (g == "puertas" and ({"madera", "metalica", "especial"} & {k for k in a if a[k].get("estado") != "F"}))
     if e.get("sin_puerta"): hay = (lambda h: lambda g: g == "puertas" or h(g))(hay)
-    return [g for g in [*GRUPOS, "puertas"] if g in E.espera(e["tipo"]) and not hay(g)]
+    return [g for g in [*GRUPOS, "puertas"] if g in E.espera(e["tipo"], oferta.get("entrega", "terminado"), oferta.get("sin", ())) and not hay(g)]
 
 PESO = {"Alta": 0, "Media": 1, "Baja": 2}
-def libro(proyecto, lista, advertencias, operador="Otro", base=None, avisos=()):
+def libro(proyecto, lista, advertencias, operador="", base=None, avisos=(), oferta=None, prestadores=(), pisos=(), huecos=()):
     """lista: [{piso, cod, nombre, area, tipo, arq: {grupo: {material, modulacion, acabado, nota, plano, estado}}, tec: {disc: (nota, plano)}, nuevo}]
-    advertencias: [{prioridad, clase, piso, espacio, tema, que, fuentes, accion, responde}]"""
+    advertencias: [{prioridad, clase, piso, espacio, tema, que, fuentes, accion, responde}]
+    oferta: {entrega, sin: [grupos], dice: [(qué, lo ofrecido, lo que muestran planos o modelo, fuente)]}; prestadores: [(servicio, nombre, municipio o departamento)]
+    pisos: [(piso, área del contorno, muros, fuente)]; huecos: [(piso, nombre, m², cómo se halló)]. El espacio puede traer metodo, confianza y area_plano."""
+    oferta = oferta or {}
     wb = load_workbook(io.BytesIO(base)) if base else Workbook()
     if base and not {ARQ, TEC} <= set(wb.sheetnames): raise ValueError("El Excel base no trae las hojas de especificaciones esperadas")
     if not base: wb.active.title = ARQ; wb.create_sheet(TEC)
@@ -103,7 +106,7 @@ def libro(proyecto, lista, advertencias, operador="Otro", base=None, avisos=()):
             d = e.get("arq", {}).get(g, {})
             for j, k in enumerate(CAMPOS[n]):
                 pon(arq, f"{L(N(col) + j)}{f}", d.get(k), COLOR.get(d.get("estado", "P")) if d.get(k) else None)
-        falta = faltan(e); e["falta"] = falta
+        falta = faltan(e, oferta); e["falta"] = falta
         for g in falta:
             if g in GRUPOS: arq[f"{GRUPOS[g][0]}{f}"].fill = relleno(COLOR["F"])
         pon(arq, f"{FALTA_COL}{f}", ", ".join(TITULO[g] for g in falta) or None)
@@ -121,6 +124,10 @@ def libro(proyecto, lista, advertencias, operador="Otro", base=None, avisos=()):
         largo = max([1] + [-(-len(str(arq.cell(f, c).value or "")) // max(8, int((arq.column_dimensions[L(c)].width or 10) * 1.05))) for c in range(3, N(ADV_COL) + 1)])
         arq.row_dimensions[f].height = min(400, max(30, 13.5 * largo))
         pon(tec, f"AD{f}", E.NOMBRE[e["tipo"]], COLOR["F"] if e["tipo"] == "otro" else None); pon(tec, f"AE{f}", "Pendiente", centro=True); pon(tec, f"AF{f}", None)
+    # el esquema es una referencia: el grupo que este proyecto no usa ni espera se oculta, no se borra
+    usados = {g for e in lista for g in (*e.get("arq", {}), *e["falta"])}; ocultos = [g for g in GRUPOS if g not in usados]
+    for g in ocultos:
+        for j in range(GRUPOS[g][2]): arq.column_dimensions[L(N(GRUPOS[g][0]) + j)].hidden = True
     if f > 8:
         arq.auto_filter.ref = f"A7:{ADV_COL}{f}"; tec.auto_filter.ref = f"A7:AF{f}"
         dv = DataValidation(type="list", formula1='"Pendiente,Conforme,No aplica,Ajustar"'); tec.add_data_validation(dv); dv.add(f"AE9:AE{f}")
@@ -143,7 +150,44 @@ def libro(proyecto, lista, advertencias, operador="Otro", base=None, avisos=()):
         pon(ws, f"B{i}", f"=SUMPRODUCT(--({R('E')}=A{i}))", letra="formula"); pon(ws, f"C{i}", f"=SUMPRODUCT(--({R('E')}=A{i}),{R('D')})", letra="formula").number_format = "#,##0.0"
     n = 5 + len(mats)
     pon(ws, f"A{n}", "Total con acabado definido", negrita=True)
-    for c in "BC": pon(ws, f"{c}{n}", f"=SUM({c}5:{c}{max(5, n - 1)})", negrita=True, letra="formula").number_format = "#,##0.0" if c == "C" else "0"
+    for c in "BC": pon(ws, f"{c}{n}", f"=SUM({c}5:{c}{n - 1})" if mats else "=0", negrita=True, letra="formula").number_format = "#,##0.0" if c == "C" else "0"
+
+    if pisos:
+        ws = wb.create_sheet("ÁREAS POR PISO"); n = 4 + len(pisos)
+        titulo(ws, "A1", "Cómo se reparte el área de cada piso")
+        titulo(ws, "A2", "Área útil = contorno menos vacíos, fosos y muros. «Sin nombre» es lo que ningún espacio de la matriz reclama; un valor negativo indica espacios contados de más.", 10)
+        fh = f"$A${n + 7}:$A${n + 6 + max(1, len(huecos))}", f"$C${n + 7}:$C${n + 6 + max(1, len(huecos))}"
+        tabla(ws, 4, ["PISO", "CONTORNO DEL PISO (m2)", "VACÍOS, FOSOS Y DUCTOS (m2)", "MUROS Y COLUMNAS (m2)", "ÁREA ÚTIL (m2)", "ESPACIOS CON ÁREA (m2)", "SIN NOMBRE (m2)", "% ASIGNADO", "FUENTE"], [[x[0], x[1], None, x[2], None, None, None, None, x[3]] for x in pisos], [16, 44, 18, 18, 14, 18, 14, 14, 70])
+        for i in range(5, n + 1):
+            for c, v, m in (("C", f"=SUMIF({fh[0]},A{i},{fh[1]})", 0), ("E", f"=B{i}-C{i}-D{i}", 0), ("F", f"=SUMIF('{ARQ}'!$A$9:$A${f},A{i},'{ARQ}'!$D$9:$D${f})", 0), ("G", f"=E{i}-F{i}", 0), ("H", f'=IF(E{i}>0,F{i}/E{i},"")', 1)): pon(ws, f"{c}{i}", v, letra="formula").number_format = "0.0%" if m else "#,##0.0"
+            for c in "BD": ws[f"{c}{i}"].number_format = "#,##0.0"
+        titulo(ws, f"A{n + 4}", "Lo que se descontó")
+        for j, c in enumerate(["PISO", "HUECO", "ÁREA (m2)", "CÓMO SE HALLÓ"]): pon(ws, f"{L(j + 1)}{n + 6}", c, AZUL, True, True, "FFFFFF")
+        for i, h in enumerate(huecos, n + 7):
+            for j, v in enumerate(h): pon(ws, f"{L(j + 1)}{i}", v).number_format = "#,##0.0" if j == 2 else "General"
+            ws.merge_cells(f"D{i}:I{i}")
+        ws.merge_cells(f"D{n + 6}:I{n + 6}")
+        ws = wb.create_sheet("ÁREAS POR ESPACIO")
+        titulo(ws, "A1", "Área de cada espacio y porcentaje del piso")
+        titulo(ws, "A2", "El porcentaje se calcula sobre el contorno del piso menos vacíos y fosos. El área se edita en la matriz de arquitectura; aquí se actualiza sola.", 10)
+        con = [e for e in lista if e.get("area")]; idx = {x[0]: i for i, x in enumerate(pisos, 5)}
+        tabla(ws, 4, ["PISO", "ESPACIO", "ÁREA (m2)", "% DEL PISO", "CÓMO SE MIDIÓ", "CONFIANZA", "ÁREA EN EL PLANO (m2)", "DIFERENCIA"], [[e["piso"], e["nombre"], None, None, e.get("metodo"), e.get("confianza"), e.get("area_plano"), None] for e in con], [14, 40, 12, 12, 58, 13, 16, 13])
+        for i, e in enumerate(con, 5):
+            pon(ws, f"C{i}", f"='{ARQ}'!D{e['fila']}", letra="formula").number_format = "#,##0.0"
+            if e["piso"] in idx: k = idx[e["piso"]]; pon(ws, f"D{i}", f"=IF('ÁREAS POR PISO'!B{k}>'ÁREAS POR PISO'!C{k},C{i}/('ÁREAS POR PISO'!B{k}-'ÁREAS POR PISO'!C{k}),\"\")", letra="formula").number_format = "0.0%"
+            if e.get("area_plano"): ws[f"G{i}"].number_format = "#,##0.0"; pon(ws, f"H{i}", f'=IF(C{i}>0,G{i}/C{i}-1,"")', letra="formula").number_format = "0%"
+            if e.get("confianza"): ws[f"F{i}"].fill = relleno({"Alta": "C6E0B4", "Media": "FFE699", "Baja": "F8CBAD"}[e["confianza"]])
+    if oferta:
+        ws = wb.create_sheet("QUÉ SE ENTREGA")
+        titulo(ws, "A1", "Qué se ofrece en la unidad privada, frente a lo que muestran planos y modelo")
+        titulo(ws, "A2", f"Nivel de entrega usado: {E.ENTREGA[oferta.get('entrega', 'terminado')][0]}. Lo que no se ofrece no se marca como faltante en la matriz.", 10)
+        tabla(ws, 4, ["ELEMENTO", "QUÉ SE OFRECE", "QUÉ MUESTRAN PLANOS Y MODELO", "FUENTE", "CONCLUSIÓN"], [list(x) for x in oferta.get("dice", ())], [30, 52, 58, 44, 34])
+        for i, x in enumerate(oferta.get("dice", ()), 5): ws[f"E{i}"].fill = relleno({"Coincide": "C6E0B4", "No se ofrece": "D9D9D9"}.get(x[4], "FFE699" if x[4].startswith("Por") else "F8CBAD"))
+    if any(p[1] for p in prestadores):
+        ws = wb.create_sheet("PRESTADORES")
+        titulo(ws, "A1", "Prestadores de servicios públicos del proyecto")
+        reg, d = E.regla(operador), {p[0]: p for p in prestadores}
+        tabla(ws, 3, ["SERVICIO", "PRESTADOR", "UBICACIÓN", "REGLA APLICADA EN LA MATRIZ TÉCNICA", "QUÉ PEDIRLE", "RESPUESTA"], [[t, d.get(k, ("", "", ""))[1] or "Por definir", d.get(k, ("", "", ""))[2], (f"Norma {E.OPERADOR[reg][0]} del operador" if reg != "Otro" else "RETIE. No se leyó la norma propia de este prestador: solicitarla") if k == "energia" else "Norma nacional. Solicitar la propia del prestador", q, None] for k, t, q in E.SERVICIOS], [20, 46, 24, 50, 62, 40])
 
     ws = wb.create_sheet("NORMAS")
     titulo(ws, "A1", "Normas citadas y cómo se verificaron")
@@ -155,7 +199,7 @@ def libro(proyecto, lista, advertencias, operador="Otro", base=None, avisos=()):
     for a, b, color in [("Qué es", "Una fila por espacio con sus acabados (arquitectura) y lo que puede requerir por norma (técnica). Es un prediligenciamiento para revisión profesional, no una especificación aprobada.", None),
         *[(f"Color del dato: {'sin color' if not COLOR[k] else 'este'}", t, COLOR[k]) for k, t in ESTADO], ("Espacio en naranja", "No estaba en la matriz original o no aparece en el plano vigente.", "FCE4D6"),
         ("Matriz técnica", "«Mínimo» viene de una norma citada. «Recomendado» es práctica de diseño. «Proyecto» es lo que dicen los planos o memorias. El diseñador llena REVISIÓN y OBSERVACIÓN.", None),
-        ("Operador de red usado", operador + ". Cambia lo que se pide en subestación y celdas.", None), ("Cómo trabajar", "Resuelve primero las ADVERTENCIAS de prioridad alta. Después completa lo amarillo y filtra por la columna FALTA DEFINIR.", None), *[("Límite", t, None) for t in avisos]]:
+        ("Operador de red usado", (operador or "Sin definir: se aplicó la regla general del RETIE") + ". Cambia lo que se pide en subestación y celdas.", None), *([("Columnas ocultas", "Este proyecto no trae ni requiere: " + ", ".join(TITULO[g] for g in ocultos) + ". Siguen en la hoja; se muestran con clic derecho, Mostrar.", None)] if ocultos else []), ("Cómo trabajar", "Resuelve primero las ADVERTENCIAS de prioridad alta. Después completa lo amarillo y filtra por la columna FALTA DEFINIR.", None), *[("Límite", t, None) for t in avisos]]:
         pon(ws, f"A{r}", a, color, True); pon(ws, f"B{r}", b); ws.row_dimensions[r].height = 15 * (1 + len(b) // 105); r += 1
     r += 1
     for a, b in [("Espacios", f"=COUNTA('{ARQ}'!C9:C{max(f, 9)})"), ("Espacios con algo por definir", f"=COUNTA('{ARQ}'!{FALTA_COL}9:{FALTA_COL}{max(f, 9)})"), ("Advertencias abiertas", f'=COUNTIF(ADVERTENCIAS!K4:K{max(4, 3 + len(adv))},"Abierta")'), ("De prioridad alta", f'=COUNTIFS(ADVERTENCIAS!K4:K{max(4, 3 + len(adv))},"Abierta",ADVERTENCIAS!B4:B{max(4, 3 + len(adv))},"Alta")'), ("Espacios revisados por el diseñador", f"=COUNTIF('{TEC}'!AE9:AE{max(f, 9)},\"Conforme\")+COUNTIF('{TEC}'!AE9:AE{max(f, 9)},\"No aplica\")")]:

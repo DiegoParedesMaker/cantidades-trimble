@@ -9,7 +9,7 @@ const PUENTE = `
 import json, sys
 sys.path.insert(0, "/motor")
 import arquitectura, derrotero, espacios, matrices
-archivos, hecho = [], ([], [], [])
+archivos, hecho = [], ([], [], [], {})
 def bytes_de(r):
     with open(r, "rb") as f: return f.read()
 def guarda(b):
@@ -17,16 +17,19 @@ def guarda(b):
 def lecturas(e): archivos[:] = e["archivos"]; return arquitectura.detectar(archivos)
 def lista(e):
     global hecho
-    hecho = arquitectura.espacios(archivos) if archivos else ([], [], [])
-    return dict(espacios=[dict(i=i, piso=x["piso"], nombre=x["nombre"], tipo=x["tipo"], area=x["area"], acabados=len(x["arq"]), origen=x["origen"]) for i, x in enumerate(hecho[0])], advertencias=[{k: v for k, v in a.items() if k != "aplica"} for a in hecho[1]], bloques=len(hecho[2]), tipos=espacios.NOMBRE, operadores=[*espacios.OPERADOR])
+    hecho = arquitectura.espacios(archivos) if archivos else ([], [], [], {})
+    return dict(espacios=[dict(i=i, piso=x["piso"], nombre=x["nombre"], tipo=x["tipo"], area=x["area"], acabados=len(x["arq"]), origen=x["origen"]) for i, x in enumerate(hecho[0])], advertencias=[{k: v for k, v in a.items() if k != "aplica"} for a in hecho[1]], bloques=len(hecho[2]), tipos=espacios.NOMBRE, servicios=[s[:2] for s in espacios.SERVICIOS], entregas={k: v[0] for k, v in espacios.ENTREGA.items()}, grupos={k: matrices.TITULO[k] for k in ("madera", "mueble", "zocalo", "cielo", "enchape", "electricos", "especial", "fachada", "luz_ext")}, medidos=sum(x.get("metodo", "").startswith("Medida") for x in hecho[0]), pisos=[p[0] for p in hecho[3].get("pisos", ())])
 def libro(e):
     filas, antes = [], {}
     for x in e["filas"]:
         o = dict(hecho[0][x["i"]]) if x.get("i") is not None else dict(cod="Nuevo", area=None, arq={}, tec={}, nuevo=True)
         antes[(o.get("piso"), o.get("nombre"))] = (x["piso"], x["nombre"]); o.update(piso=x["piso"], nombre=x["nombre"], tipo=x["tipo"]); filas.append(o)
     vivas = set(antes.values()); adv = [dict(a, aplica={antes[k] for k in a["aplica"] if k in antes} & vivas) for a in hecho[1]]
-    avisos = ["Los espacios salen de los textos de las plantas y de los espacios del modelo. Un recinto sin nombre en el dibujo no aparece aquí.", "El área solo se llena si está escrita junto al nombre o si el modelo trae el espacio con su área.", "Los acabados salen del cuadro de acabados. Lo que la planta contradice queda en ADVERTENCIAS.", "Un número entre paréntesis dice cuántas veces aparece ese nombre en la planta."]
-    guarda(matrices.libro(e["proyecto"], filas, adv, e["operador"], bytes_de("/tmp/b.xlsx") if e["base"] else None, avisos)); return dict(filas=len(filas), advertencias=len(adv))
+    avisos = ["Los espacios salen de los textos de las plantas y de los espacios del modelo. Un recinto sin nombre en el dibujo no aparece aquí.", "El área escrita en el plano o en el modelo manda. Si no está, se mide en la planta PDF con la escala que trae, hasta los muros que cierran el recinto. Es aproximada. En DWG no se mide.", "Queda sin área lo que no cierra con muros: zonas abiertas, parqueaderos y circulaciones. Un piso solo aparece en ÁREAS POR PISO si su planta cerró bien.", "Los acabados salen del cuadro de acabados. Lo que la planta contradice queda en ADVERTENCIAS.", "Un número entre paréntesis dice cuántas veces aparece ese nombre en la planta."]
+    of = e["oferta"]; quita = [g for g in of["sin"] if g in matrices.GRUPOS]
+    dice = [(matrices.TITULO[g], "No, según lo marcado en el aplicativo", "Aparece en " + ", ".join(sorted({x["arq"][g].get("plano") or "" for x in filas if g in x["arq"]})) if any(g in x["arq"] for x in filas) else "No aparece", "Respuesta en el aplicativo", "Por aclarar: el plano lo muestra" if any(g in x["arq"] for x in filas) else "No se ofrece") for g in quita]
+    oferta = dict(entrega=of["entrega"], sin=quita, dice=dice) if of["entrega"] != "terminado" or quita else None
+    guarda(matrices.libro(e["proyecto"], filas, adv, e["operador"], bytes_de("/tmp/b.xlsx") if e["base"] else None, avisos, oferta, [tuple(p) for p in e["prestadores"]], hecho[3].get("pisos", ()), hecho[3].get("huecos", ()))); return dict(filas=len(filas), advertencias=len(adv))
 def ruta(e): return derrotero.vista(bytes_de("/tmp/p.xlsx"), e["resp"], e["disc"], e["grupos"], e["pisos"])
 def excel(e): guarda(derrotero.diligenciar(bytes_de("/tmp/p.xlsx"), e["resp"], e["disc"], e["grupos"], e["pisos"], e["fuentes"])); return {}
 def plantilla(e): return derrotero.leer(bytes_de("/tmp/p.xlsx"), e.get("tipo"))

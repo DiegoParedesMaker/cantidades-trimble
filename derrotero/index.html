@@ -82,7 +82,15 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
   <p>Un solo Excel con dos matrices: la de arquitectura (pisos, muros, enchapes, zócalos, cielos, puertas) y la técnica, con lo que cada espacio puede requerir por norma. Trae las advertencias de lo que falta o no coincide. Es un prediligenciamiento: lo revisa cada diseñador.</p>
   <p id="specnote">Primero lee la arquitectura.</p>
   <div id="specs" hidden>
-    <p><label>Operador de red eléctrica <select id="operator"></select></label> <label>Formato <select id="format"></select></label></p>
+    <h3>Prestadores de servicios públicos</h3>
+    <p><label>Departamento <select id="dept"></select></label></p>
+    <div id="providers"></div>
+    <p><small id="provnote"></small></p>
+    <h3>Qué se entrega</h3>
+    <p><label>Unidad privada <select id="delivery"></select></label> <label>Formato <select id="format"></select></label></p>
+    <p>Marca lo que este proyecto no lleva. Así no aparece como faltante.</p>
+    <div class="opts" id="without" role="group" aria-label="Lo que el proyecto no lleva"></div>
+    <p id="areanote"></p>
     <div id="warnings"></div>
     <details id="spacesbox"><summary id="spacessum"></summary>
       <p>Corrige el nombre o el tipo de cada espacio: el tipo decide los requisitos técnicos. Quita lo que no sea un recinto y agrega lo que falte.</p>
@@ -97,7 +105,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "1", READER = "1";      // READER cambia solo si cambia la lectura: así no se vuelve a abrir todo
+const VERSION = "2", READER = "2";      // READER cambia solo si cambia la lectura: así no se vuelve a abrir todo
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -301,10 +309,10 @@ const isTemplate = n => /DERROTERO ?_?DISENO.*\.XLSX$/.test(plain(n)) && !n.star
 const kindOf = n => Object.keys(TYPES).find(k => plain(n).includes("_" + TYPES[k][1])) || (/GENERICO/.test(plain(n)) ? "G" : null);
 let answers = {}, mine = new Set(), disc = {}, groups = {}, floors = {}, template, setup, view;      // mine: lo que la persona tocó
 const keyOf = () => "derrotero-" + (project?.id || title);
-const keep = () => { try { localStorage.setItem(keyOf(), JSON.stringify({ answers, mine: [...mine], disc, groups, floors })); } catch { /* vale mientras la página esté abierta */ } };
+const keep = () => { try { localStorage.setItem(keyOf(), JSON.stringify({ answers, mine: [...mine], disc, groups, floors, spec })); } catch { /* vale mientras la página esté abierta */ } };
 function remember() {
   let s; try { s = JSON.parse(localStorage.getItem(keyOf())); } catch { /* nada guardado */ }
-  answers = s?.answers || {}; mine = new Set(s?.mine); disc = s?.disc || {}; groups = s?.groups || {}; floors = s?.floors || {};
+  answers = s?.answers || {}; mine = new Set(s?.mine); disc = s?.disc || {}; groups = s?.groups || {}; floors = s?.floors || {}; spec = { dept: "", prov: {}, entrega: "", sin: [], ...s?.spec };
 }
 // Las plantillas son de la empresa y no se publican con el aplicativo: se toman de Trimble y quedan en este navegador.
 let hunted = false;
@@ -353,7 +361,7 @@ function fill() {
   for (const p of setup.parametros) if (!mine.has(p.cod)) { const d = found?.datos[p.cod]; answers[p.cod] = d && (!p.opciones.length || p.opciones.includes(d.valor)) ? d.valor : p.cod === "NOMBRE" && title ? title : p.valor ?? ""; }
 }
 const given = p => found?.datos[p.cod] && !mine.has(p.cod);
-function answer(p, v) { mine.add(p.cod); answers[p.cod] = v; keep(); soon(); }
+function answer(p, v) { mine.add(p.cod); answers[p.cod] = v; keep(); soon(); if (p.cod === "VIS") $("delivery").value = delivery(); }
 let clock;
 function soon() { clearTimeout(clock); clock = setTimeout(() => { if (busy) return soon(); task(async () => { await route(); drawBim(); })(); }, 500); }
 function field(p) {
@@ -407,12 +415,42 @@ async function routeBook() {
 }
 
 // ---------- 4. Especificaciones ----------
-let spaces, rows = [];
+let spaces, rows = [], spec = { dept: "", prov: {}, entrega: "", sin: [] };
+const delivery = () => spec.entrega || (/^VI[SP]$/.test(answers.VIS) ? "vis" : "terminado");      // lo escogido manda; si no, la categoría de vivienda
+// Operadores de red por departamento, con su nombre de uso. Los demás prestadores salen del registro oficial (RUPS); siempre se puede escribir otro.
+const GRID = { AMAZONAS: "Empresa de Energía del Amazonas", ANTIOQUIA: "EPM", ARAUCA: "Enelar", ATLANTICO: "Air-e", "BOGOTA, D.C.": "Enel Colombia", BOLIVAR: "Afinia", BOYACA: "EBSA", CALDAS: "CHEC", CAQUETA: "Electrocaquetá", CASANARE: "Enerca", CAUCA: "CEO", CESAR: "Afinia", CHOCO: "Dispac", CORDOBA: "Afinia", CUNDINAMARCA: "Enel Colombia", HUILA: "ElectroHuila", "LA GUAJIRA": "Air-e", MAGDALENA: "Air-e", META: "EMSA", NARINO: "Cedenar", "NORTE DE SANTANDER": "CENS", PUTUMAYO: "Empresa de Energía del Putumayo|Empresa de Energía del Bajo Putumayo", QUINDIO: "EDEQ", RISARALDA: "Empresa de Energía de Pereira|CHEC", SANTANDER: "ESSA|Ruitoque", SUCRE: "Afinia", TOLIMA: "Celsia", "VALLE DEL CAUCA": "Celsia|Emcali|Emcartago|Cetsa" };
+const DEPTS = [...new Set([...Object.keys(GRID), "ARCHIPIELAGO DE SAN ANDRES, PROVIDENCIA Y SANTA CATALINA", "GUAINIA", "GUAVIARE", "VAUPES", "VICHADA"])].sort();
+const RUPS = { "ENERGIA ELECTRICA": "energia", "GAS NATURAL": "gas", "GAS LICUADO DEL PETROLEO": "gas", ACUEDUCTO: "acueducto", ALCANTARILLADO: "alcantarillado", ASEO: "aseo" };
+const registry = new Map();
+// Al registro solo se le envía el departamento. Nunca un dato del proyecto.
+async function drawProviders() {
+  const d = spec.dept, own = (d ? [GRID[d] || ""] : Object.values(GRID)).join("|").split("|").filter(Boolean);
+  const fill = list => { for (const [k] of spaces.servicios) $("list-" + k)?.replaceChildren(...[...new Set([...(k === "energia" ? own : []), ...list.filter(x => RUPS[x.servicio] === k).map(x => x.nombre)])].map(v => el("option", { value: v }))); };
+  fill(registry.get(d) || []);
+  if (registry.has(d)) return;
+  $("provnote").textContent = "Consultando el registro oficial de prestadores…";
+  try {
+    const q = new URLSearchParams({ $select: "servicio,nombre", $group: "servicio,nombre", $order: "nombre", $limit: "20000", ...d && { $where: `departamento_domicilio='${d}'` } });
+    const r = await fetch("https://www.datos.gov.co/resource/4qkq-csdn.json?" + q, { signal: AbortSignal.timeout(20000), referrerPolicy: "no-referrer", credentials: "omit" });
+    if (!r.ok) throw new Error("respondió " + r.status);
+    registry.set(d, (await r.json()).filter(x => typeof x.nombre === "string"));
+    if (d !== spec.dept || !spaces) return;
+    fill(registry.get(d)); $("provnote").textContent = `${registry.get(d).length} registros del RUPS de la Superservicios${d ? " con sede en ese departamento. Si el prestador tiene sede en otro, escoge Todo el país" : ""}. También puedes escribir el nombre.`;
+  } catch (e) { note("RUPS: " + e.message); if (d === spec.dept) $("provnote").textContent = "No pude consultar el registro oficial de prestadores. Escribe el nombre; para energía quedan los operadores de red más conocidos."; }
+}
+function drawOffer() {
+  $("dept").replaceChildren(el("option", { value: "", textContent: "Todo el país" }), ...DEPTS.map(d => el("option", { value: d, textContent: d.toLowerCase().replace(/(^|[ ,.])(?!de\b|del\b|la\b|y\b)([a-z])/g, m => m.toUpperCase()), selected: d === spec.dept })));
+  $("providers").replaceChildren(...spaces.servicios.map(([k, name]) => { const input = el("input", { id: "p-" + k, type: "text", value: spec.prov[k] || "", placeholder: "Escoge o escribe el nombre", maxLength: 120, onchange: e => { spec.prov[k] = e.target.value.trim(); keep(); } }); input.setAttribute("list", "list-" + k); return el("div", { className: "q" }, el("label", { htmlFor: "p-" + k, textContent: name }), el("div", {}, input, el("datalist", { id: "list-" + k }))); }));
+  $("delivery").replaceChildren(...Object.entries(spaces.entregas).map(([k, t]) => el("option", { value: k, textContent: t, selected: k === delivery() })));
+  $("without").replaceChildren(...Object.entries(spaces.grupos).map(([k, t]) => el("button", { className: "o", textContent: t, ariaPressed: String(spec.sin.includes(k)), onclick: e => { const on = !spec.sin.includes(k); spec.sin = on ? [...spec.sin, k] : spec.sin.filter(x => x !== k); e.currentTarget.ariaPressed = String(on); keep(); } })));
+  $("areanote").textContent = `${rows.filter(r => r.area).length} de ${rows.length} espacios tienen área${spaces.medidos ? `; ${spaces.medidos} se midieron en las plantas PDF, de forma aproximada` : ""}. ${spaces.pisos.length ? `El área total cerró en: ${spaces.pisos.join(", ")}.` : "Ninguna planta cerró lo suficiente para dar el área total del piso."}`;
+  drawProviders();
+}
 const isSpec = f => /ESPECIFICACIONES.*\.XLSX$/.test(plain(f.name)) && !f.name.startsWith("~$");
 function drawSpecs() {
   $("specs").hidden = !spaces; if (!spaces) { $("specnote").textContent = "Primero lee la arquitectura."; return; }
-  const old = $("operator").value || localStorage.getItem("derrotero-operador") || "Otro", books = files.filter(isSpec);
-  $("operator").replaceChildren(...spaces.operadores.map(o => el("option", { value: o, textContent: o, selected: o === old })));
+  const books = files.filter(isSpec);
+  drawOffer();
   $("format").replaceChildren(el("option", { value: "", textContent: "El del aplicativo" }), ...books.map(f => el("option", { value: f.ruta, textContent: `Encabezados de ${f.name}` })));
   $("specnote").textContent = rows.length ? `Encontré ${rows.length} espacios; ${rows.filter(r => r.acabados).length} con acabados en ${spaces.bloques} bloques del cuadro de acabados.${books.length ? ` El proyecto ya tiene ${books.length === 1 ? books[0].name : books.length + " Excel de especificaciones"}: no se modifica y lo escrito allí no se copia.` : ""}` : "No encontré nombres de espacios en las plantas ni en el modelo. Puedes agregarlos a mano.";
   const list = spaces.advertencias, n = p => list.filter(a => a.prioridad === p).length;
@@ -429,7 +467,7 @@ function drawSpaces() {
 async function specBook() {
   if (!rows.length) throw new Error("Agrega al menos un espacio.");
   say("Armando las especificaciones…");
-  const f = files.find(f => f.ruta === $("format").value), message = { proyecto: (mine.has("NOMBRE") && answers.NOMBRE) || title || "Proyecto", operador: $("operator").value, filas: rows.map(({ i, piso, nombre, tipo }) => ({ i, piso, nombre, tipo })) };
+  const f = files.find(f => f.ruta === $("format").value), message = { proyecto: (mine.has("NOMBRE") && answers.NOMBRE) || title || "Proyecto", operador: spec.prov.energia || "", prestadores: spaces.servicios.map(([k]) => [k, spec.prov[k] || "", spec.prov[k] ? spec.dept : ""]), oferta: { entrega: delivery(), sin: spec.sin }, filas: rows.map(({ i, piso, nombre, tipo }) => ({ i, piso, nombre, tipo })) };
   if (f) message.base = await bytesOf(f);
   return { name: `${today()}_${code()}_CRD_Especificaciones_v01.xlsx`, bytes: (await engine("libro", message)).xlsx };
 }
@@ -464,8 +502,8 @@ const upload = make => task(async () => {
 });
 function diagnose() {
   const data = { aplicativo: "Derrotero de diseño", version: VERSION, fecha: new Date().toISOString(), navegador: navigator.userAgent, estado: $("status").textContent, lectura: reader ? "en curso" : "terminada o detenida", plantilla: template?.name, detectado: found, respuestas: answers, cambiado_a_mano: [...mine], disciplinas: disc, grupos: groups, pisos: floors, ruta: view && { actividades: view.actividades, fases: view.fases, grupos: view.grupos },
-    espacios: rows.map(r => [r.piso, r.nombre, r.tipo, r.area, r.acabados, r.origen]), detectados: spaces?.espacios.length, bloques_de_acabados: spaces?.bloques, advertencias: spaces?.advertencias, operador: $("operator").value,
-    archivos: architecture().map(f => { const c = reads.get(f.ruta); return { ruta: f.ruta, bytes: f.size, lectura: c && { error: c.error, clase: c.clase, paginas: c.paginas, sin_texto: c.vacias, por_imagen: c.vistas, textos: c.total, objetos: c.objetos, ms: c.ms, rotulo: c.rotulo?.slice(0, 2), presentaciones: c.hojas, niveles: c.niveles?.map(n => ({ nombre: n.nombre, nivel: n.nivel, tipos: Object.keys(n.elementos).length, muestra: Object.entries(n.elementos).slice(0, 25), espacios: n.espacios.slice(0, 60) })), muestra: c.textos?.slice(0, 60).map(t => t[0]) } }; }),
+    espacios: rows.map(r => [r.piso, r.nombre, r.tipo, r.area, r.acabados, r.origen]), detectados: spaces?.espacios.length, bloques_de_acabados: spaces?.bloques, advertencias: spaces?.advertencias, prestadores: spec, medidos: spaces?.medidos, pisos_medidos: spaces?.pisos,
+    archivos: architecture().map(f => { const c = reads.get(f.ruta); return { ruta: f.ruta, bytes: f.size, lectura: c && { error: c.error, clase: c.clase, paginas: c.paginas, sin_texto: c.vacias, por_imagen: c.vistas, textos: c.total, objetos: c.objetos, ms: c.ms, escala: c.escala, sin_areas: c.sinAreas, areas: c.areas?.map(({ lista, ...o }) => ({ ...o, lista: lista.map(x => [c.sitio?.[x.i]?.[0], x.m2, x.cierre, x.calle, x.vacio]) })), rotulo: c.rotulo?.slice(0, 2), presentaciones: c.hojas, niveles: c.niveles?.map(n => ({ nombre: n.nombre, nivel: n.nivel, tipos: Object.keys(n.elementos).length, muestra: Object.entries(n.elementos).slice(0, 25), espacios: n.espacios.slice(0, 60) })), muestra: c.textos?.slice(0, 60).map(t => t[0]) } }; }),
     otros_archivos: files.length, registro: log };
   download(new Blob([JSON.stringify(data)], { type: "application/json" }), `Diagnostico_Derrotero_${code()}.json`);
 }
@@ -476,7 +514,8 @@ $("readall").onclick = () => readContents();
 $("stop").onclick = () => { if (reader) { reader.stop = true; $("stop").disabled = true; $("readtext").textContent = "Terminando los archivos que ya estaban abiertos…"; } };
 $("getroute").onclick = save(routeBook); $("putroute").onclick = upload(routeBook); $("getspecs").onclick = save(specBook); $("putspecs").onclick = upload(specBook);
 $("floorpick").onchange = drawSpaces;
-$("operator").onchange = e => { try { localStorage.setItem("derrotero-operador", e.target.value); } catch { /* vale mientras la página esté abierta */ } };
+$("dept").onchange = e => { spec.dept = e.target.value; keep(); drawProviders(); };
+$("delivery").onchange = e => { spec.entrega = e.target.value; keep(); };
 $("addspace").onclick = () => { const r = { piso: $("floorpick").value, nombre: "Espacio nuevo", tipo: "otro", area: null, acabados: 0 }; rows.splice(rows.findLastIndex(x => x.piso === r.piso) + 1, 0, r); drawSpaces(); $("spaces").lastElementChild.querySelector("input").select(); };
 $("templates").onchange = e => { const list = [...e.target.files]; e.target.value = ""; if (list.length) task(async () => {
   const bad = [];

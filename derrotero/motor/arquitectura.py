@@ -147,24 +147,49 @@ def nombra(t):
 CONJ = re.compile(r"^(APTO|APARTAMENTO|CASA|LOCAL|OFICINA|BODEGA|HABITACION|PARQUEADERO)\.?\s*([A-Z]?-?[X\d]{1,2}\d*)$")
 def bonito(t): return re.sub(r"\s+", " ", t).strip(" .-").capitalize() if t.isupper() else re.sub(r"\s+", " ", t).strip()
 
+# Área máxima creíble por tipo. Si el recinto da más, es un corredor o zona sin nombre que quedó pegada: se deja en blanco.
+TOPE = dict(tableros=30, lavanderia=60, bano=12, bano_apto=10, bano_pmr=12, aseo=12, ascensor=12, telecom=25, celdas=30, escalera=60, balcon=40, basuras=80)
+SECTOR = lambda r: " ".join(sorted(" ".join(x) for x in re.findall(r"\b(ETAPA|TORRE|BLOQUE|SECTOR|ZONA)[ _-]*(\d{1,2}|[A-Z])\b", n0(nombre(r)))))
+def medidas(l):
+    """{texto: (m², cierre)} de los recintos que el lector midió en la planta, sin los que no cierran, y la lista de huecos."""
+    s, out, huecos = l.get("sitio") or [], {}, []
+    for pag in l.get("areas") or []:
+        juntos = defaultdict(list)
+        for x in pag["lista"]: juntos[x.get("con", x["i"])].append(x)
+        for i, v in juntos.items():
+            j = next((x for x in v if x["i"] == i), None)
+            if not j or j["m2"] < .5: continue
+            if j["vacio"] or E.clasificar(s[i][0]) == "ascensor":
+                if j["vacio"] or j["cierre"] >= .72: huecos.append((bonito(s[i][0]), j["m2"], "Dos diagonales cruzadas en la planta" if j["vacio"] else "Recinto cerrado con ese nombre"))
+                continue
+            if j["cierre"] < (.85 if j["calle"] else .72): continue
+            suyos = [x["i"] for x in v if nombra(s[x["i"]][0])]; dueno = next((x for x in suyos if CONJ.match(n0(s[x][0]).strip(" .-"))), suyos[0] if suyos else None)      # «Apto 501» manda sobre «Sala/comedor»
+            if dueno is not None and j["m2"] < .5 * pag["piso"] and j["m2"] <= TOPE.get(E.clasificar(s[dueno][0]), 9e9): out[dueno] = (j["m2"], j["cierre"])
+    return out, huecos
+
 def espacios(archivos):
-    """Lista de espacios por piso para las matrices, con advertencias automáticas."""
+    """Lista de espacios por piso para las matrices, con advertencias automáticas y el reparto del área de cada piso."""
     todos, arq = vigentes(archivos); pl = plantas(arq); cq = cuadros(arq); modelos = [a for a in arq if a["lectura"]["clase"] == "ifc"]; adv = []; filas = {}
     def avisa(pri, clase, piso, esp, tema, que, fu, acc, resp="Arquitectura", aplica=()): adv.append(dict(prioridad=pri, clase=clase, piso=piso, espacio=esp, tema=tema, que=que, fuentes=fu, accion=acc, responde=resp, aplica=set(aplica)))
     def suma(k, nom, tipo, fuente, area=None, n=1, estado="P"):
-        f = filas.setdefault((k, "ASCENSOR" if tipo == "ascensor" else re.sub(r"[_ ]+", " ", re.sub(r"S\b", "", n0(nom)))), dict(nivel=k, nombre=nom, tipo=tipo, area=None, n=0, planos=[], estados=set()))
+        f = filas.setdefault((k, "ASCENSOR" if tipo == "ascensor" else re.sub(r"[_ ]+", " ", re.sub(r"S\b", "", n0(nom)))), dict(nivel=k, nombre=nom, tipo=tipo, area=None, n=0, planos=[], estados=set(), med={}, sec={}))
         f["n"] = max(f["n"], n); f["estados"].add(estado); f["area"] = f["area"] or area
         if fuente not in f["planos"]: f["planos"].append(fuente)
     pisos_plano = defaultdict(set)      # acabados de piso rotulados en cada planta
+    contorno, tajos = defaultdict(dict), defaultdict(dict)      # piso: {sector: (m², muros, cierra)} y sus huecos
     for a, ks in pl:
-        l = a["lectura"]; s = l.get("sitio") or [[t[0], None, None, t[1], t[2], 0] for t in l["textos"]]; ref = corto(a["ruta"])
+        l = a["lectura"]; med, hue = medidas(l); sec = SECTOR(a["ruta"]); s = l.get("sitio") or [[t[0], None, None, t[1], t[2], 0] for t in l["textos"]]; ref = corto(a["ruta"])
         titulos = [(t, niveles(t[0])) for t in s if re.search(r"\b(PLANTA|PISO|NIVEL|SOTANO|CUBIERTA)\b", n0(t[0])) and len(t[0]) < 60 and not MUDO.search(n0(t[0]))] if l["clase"] == "dwg" else []
         alto = max((t[3] for t, k in titulos if k), default=0); titulos = [(t, k) for t, k in titulos if k and t[3] >= alto * .6]
         varios = len({tuple(sorted(map(str, k))) for _, k in titulos}) > 1
         if not ks and not titulos: avisa("Media", "Falta información", "Varios", nombre(a["ruta"]), "Piso sin identificar", "El dibujo no trae un título que diga a qué piso corresponde.", ref, "Escribir el título de cada planta."); continue
         if l["clase"] == "dwg": avisa("Media", "Por aclarar", "Varios", nombre(a["ruta"]), "Dibujo sin plano publicado", "Los espacios salen de un DWG, que puede ser preliminar." + (" Como tiene varias plantas en el mismo dibujo, cada texto se asignó al título más cercano." if varios else ""), ref, "Confirmar la asignación de espacios y cargar el PDF vigente.")
-        cuenta = Counter()
-        for t in s:
+        cuenta = Counter(); parcial = defaultdict(list)
+        if l.get("areas"):
+            for k in ks:
+                c = sum(p["piso"] + p["vacio"] for p in l["areas"])
+                if c > contorno[k].get(sec, (0,))[0]: contorno[k][sec] = (c, sum(p["muros"] for p in l["areas"]), min(p["nota"] for p in l["areas"]) >= .75, ref, l["escala"]); tajos[k][sec] = hue
+        for it, t in enumerate(s):
             u = n0(t[0]); m = re.match(r"PISO (?!TIPO|\d)(?:EN |DE )?(.{4,50})", u)
             kk = min(titulos, key=lambda q: abs(q[0][1] - t[1]) + abs(q[0][2] - t[2]))[1] if varios and t[1] is not None else ks or (titulos[0][1] if titulos else set())
             if m and not re.search(r"FINO|TERMINAD", u):
@@ -175,12 +200,22 @@ def espacios(archivos):
             for k in kk:
                 nom = bonito(t[0])
                 if c: nom = f"{c[1].capitalize()} {(str(k) + c[2][-2:]) if isinstance(k, int) and k > 0 and c[1] in ('APTO', 'APARTAMENTO') and (c[2].startswith('X') or len(kk) > 1) else c[2]}"
-                cuenta[k, nom] += 1; suma(k, nom, E.clasificar(u), ref, area, cuenta[k, nom])
+                cuenta[k, nom] += 1; suma(k, nom, E.clasificar(u), ref, area, cuenta[k, nom]); parcial[k, nom].append(med.get(it))
+        for (k, nom), v in parcial.items():      # el total solo vale si se midieron todos los que llevan ese nombre
+            g = next((f for f in filas.values() if f["nivel"] == k and f["nombre"] == nom), None)
+            if g: g["sec"][sec] = max(g["sec"].get(sec, 0), len(v))
+            f = g if all(v) else None
+            m = sorted(x[0] for x in v if x)
+            if f and len(m) > 2 and m[-1] > 2 * m[len(m) // 2]: f = None      # uno se desbordó: el total no sirve
+            if f and sum(x[0] for x in v) > f["med"].get(sec, (0,))[0]: f["med"][sec] = (round(sum(x[0] for x in v), 1), min(x[1] for x in v))
     for m in modelos:
         for nv in m["lectura"]["niveles"]:
             for k in niveles(nv["nombre"]):
                 for num, nom, area in nv["espacios"]:
                     if len(nom) > 2: suma(k, bonito(nom), E.clasificar(nom), "Modelo", area, 1, "M")
+    for f in filas.values():      # etapas o torres en planos distintos se suman; el plano general, si además existe, no
+        if len(f["sec"]) > 1: f["sec"].pop("", None); f["med"].pop("", None)
+        if f["sec"] and not CONJ.match(n0(f["nombre"])): f["n"] = sum(f["sec"].values())
     # lo que se repite sin número se deja en una sola fila, con la cantidad
     con_aptos = {f["nivel"] for f in filas.values() if f["tipo"] == "apto"}
     for f in filas.values():
@@ -190,7 +225,7 @@ def espacios(archivos):
     lista = []
     for f in sorted(filas.values(), key=lambda f: (orden(f["nivel"]), f["tipo"] in ("apto", "bano_apto"), f["nombre"])):
         k = f["nivel"]; nom = f["nombre"] + (f" ({f['n']})" if f["n"] > 1 else "")
-        e = dict(piso=rotulo(k), cod="", nombre=nom, area=round(f["area"], 1) if f["area"] else None, tipo=f["tipo"], arq={}, tec={}, _k=k, _n=n0(f["nombre"]), _p=", ".join(f["planos"][:3]))
+        e = dict(piso=rotulo(k), cod="", nombre=nom, **superficie(f), tipo=f["tipo"], arq={}, tec={}, _k=k, _n=n0(f["nombre"]), _p=", ".join(f["planos"][:3]))
         q = emparejar(e, cq)
         if q:
             for g in ("piso", "muro", "enchape", "cielo"):
@@ -200,6 +235,23 @@ def espacios(archivos):
             if "puerta" in q: e["arq"]["metalica" if re.search("METAL|LAMINA|GALVAN|ALUMIN", n0(q["puerta"])) else "madera"] = dict(nota=q["puerta"], plano=q["plano"], estado="P")
         lista.append(e)
     for i, e in enumerate(lista): e["cod"] = f"{'S' if e['piso'][0] == 'S' else 'P'}{'cub' if e['_k'] == 'C' else 'tipo' if e['_k'] == 'T' else f'{abs(e["_k"]):02d}'}-{1 + sum(x['piso'] == e['piso'] for x in lista[:i]):02d}"
+    # los apartamentos que se repiten en altura deben medir lo mismo
+    pilas = defaultdict(list)
+    for e in lista:
+        m = re.search(r"\d(\d\d)$", e["_n"])
+        if e["tipo"] == "apto" and e["area"] and m: pilas[m[1]].append(e)
+    raros = []
+    for v in pilas.values():
+        if len(v) < 3: continue
+        md = sorted(e["area"] for e in v)[len(v) // 2]
+        for e in v:
+            if abs(e["area"] / md - 1) > .15: e["confianza"] = "Baja"; raros.append((e, md))
+            elif e["metodo"].startswith("Medida"): e["confianza"] = "Alta"
+    pisos, huecos = [], []
+    for k, v in sorted(contorno.items(), key=lambda x: orden(x[0])):
+        v = {q: x for q, x in v.items() if q or len(v) == 1}      # con planos por etapa o torre no se suma el general
+        if not all(x[2] for x in v.values()): continue             # si una parte no cierra, el total del piso engaña
+        pisos.append((rotulo(k), round(sum(x[0] for x in v.values()), 1), round(sum(x[1] for x in v.values()), 1), "Medido en " + ", ".join(f"{x[3]} (1:{x[4]})" for x in v.values()))); huecos += [(rotulo(k), *h) for q in v for h in tajos[k].get(q, ())]
     de = lambda f: [(e["piso"], e["nombre"]) for e in lista if f(e)]
     # advertencias que se pueden sacar sin criterio de diseño
     if not cq: avisa("Alta", "Falta información", "Todos", "Todos", "Cuadro de acabados", "No se encontró un cuadro de acabados que se pueda leer.", "Planos de arquitectura leídos", "Cargar el cuadro o diligenciar la matriz a mano.")
@@ -213,6 +265,9 @@ def espacios(archivos):
         for nv in m["lectura"]["niveles"]:
             for k in niveles(nv["nombre"]):
                 if isinstance(k, int) and pl and not any(k in q for _, q in pl): avisa("Media", "Inconsistencia", rotulo(k), "Todo el piso", "Nivel solo en el modelo", f"El modelo tiene {nv['nombre']} y no se encontró su planta.", nombre(m["ruta"]), "Cargar la planta o confirmar el nivel.")
+    if raros: avisa("Media", "Por aclarar", "Varios", f"{len(raros)} apartamentos", "Área atípica", "Miden distinto a los que tienen encima o debajo: " + "; ".join(f"{e['nombre']} ({e['area']} contra {m} m2)" for e, m in raros[:12]) + ".", "Medición sobre las plantas", "Revisar si el plano cambia o si la medición falló por un muro sin cerrar.", aplica=[(e["piso"], e["nombre"]) for e, _ in raros])
+    mudas = [(corto(a["ruta"]), a["lectura"]["sinAreas"]) for a, _ in pl if a["lectura"].get("sinAreas")]
+    if mudas: avisa("Baja", "Por aclarar", "Varios", "Áreas", "Plantas sin medir", "; ".join(f"{r}: {q}" for r, q in mudas[:10]) + ".", "Plantas de arquitectura", "Escribir la escala junto al título o el área junto al nombre.")
     # planos citados que no están, solo para códigos con la misma forma que los nombres de archivo
     tengo = {f"{a}-{b}" for x in archivos for a, b in re.findall(r"\b([A-Z]{2,3})[- ]?(\d{3})\b", n0(nombre(x["ruta"])))}; series = {t.split("-")[0] for t in tengo}; cita = defaultdict(set)
     for a, _ in pl:
@@ -223,7 +278,15 @@ def espacios(archivos):
     for e in lista:
         if not e["arq"]: e["arq"] = {}
         e["origen"] = e.pop("_p"); e.pop("_k"); e.pop("_n")
-    return lista, adv, cq
+    return lista, adv, cq, dict(pisos=pisos, huecos=huecos)
+
+def superficie(f):
+    """Lo escrito en plano o modelo manda; si no, lo medido, sumando etapas o torres del mismo piso."""
+    med = f["med"] if len(f["med"]) == len(f["sec"]) else {}; c = min((x[1] for x in med.values()), default=0); m = round(sum(x[0] for x in med.values()), 1) if med else None
+    if med and CONJ.match(n0(f["nombre"])): m = max(x[0] for x in med.values())
+    if f["area"]: return dict(area=round(f["area"], 1), metodo="Escrita en el plano o en el modelo", confianza="Alta", area_plano=m)
+    if not m: return dict(area=None)
+    return dict(area=m, metodo="Medida en la planta: recinto cerrado por muros, a la escala del plano", confianza="Media" if c >= .85 else "Baja")
 
 def emparejar(e, cq):
     """El bloque del cuadro que describe este espacio: mismo piso si lo dice, y mismo nombre o mismo tipo."""

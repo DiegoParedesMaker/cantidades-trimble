@@ -1,5 +1,5 @@
 // Lee un archivo por mensaje, fuera de la pantalla. PDF, DWG y Office con el lector de Entregables; el IFC con uno propio, piso por piso.
-const lector = import("../entregables/contenido.js" + self.location.search);
+const lector = import("../entregables/contenido.js" + self.location.search), medidor = import("./areas.js" + self.location.search);
 
 const unicode = s => s.replace(/\\X2\\([0-9A-F]+)\\X0\\/g, (_, h) => h.match(/.{4}/g).map(x => String.fromCharCode(parseInt(x, 16))).join("")).replace(/\\X\\([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/''/g, "'");
 const refs = t => (t.match(/#\d+/g) || []);
@@ -52,9 +52,37 @@ function ifc(bytes) {
   return { clase: "ifc", elementos: total, niveles: lista, textos: [], total };
 }
 
+// Mide los recintos rotulados de una planta en PDF. Si algo falla, la lectura sigue sin áreas y lo dice.
+async function areas(l, bytes) {
+  const { escala, esRecinto, plano } = await medidor;
+  if (!l.grande || !l.sitio || l.sitio.filter(s => esRecinto(s[0])).length < 3) return;
+  const e = escala(l.sitio);
+  if (!e) { l.sinAreas = "el plano no dice la escala"; return; }
+  l.escala = e; l.areas = [];
+  await (await lector).dibujos(bytes, async (doc, lienzo) => {
+    for (let p = 1; p <= Math.min(doc.numPages, 4); p++) {
+      const pag = await doc.getPage(p), uno = pag.getViewport({ scale: 1 });
+      const r = await plano(l.sitio, p, 2.54 / 72 * e, [uno.width, uno.height], async k => {
+        const v = pag.getViewport({ scale: k }), [, x] = lienzo(v.width, v.height);
+        await pag.render({ canvas: null, canvasContext: x, viewport: v }).promise;
+        return { x, a: (X, Y) => v.convertToViewportPoint(X, -Y) };
+      });
+      if (r) l.areas.push(r);
+      pag.cleanup();
+    }
+  });
+}
+
 onmessage = async ({ data: { turno, nombre, bytes } }) => {
   if (!turno) return;
   let lectura;
-  try { lectura = /\.ifc$/i.test(nombre) ? ifc(bytes) : await (await lector).contenido(nombre, bytes, true); } catch (e) { lectura = { error: String(e?.message || e || "no se pudo abrir").slice(0, 200) }; }
+  try {
+    if (/\.ifc$/i.test(nombre)) lectura = ifc(bytes);
+    else {
+      const copia = /\.pdf$/i.test(nombre) ? bytes.slice() : null;      // pdf.js se queda con los datos que recibe
+      lectura = await (await lector).contenido(nombre, bytes, true);
+      if (copia) try { await areas(lectura, copia); } catch (e) { lectura.sinAreas = String(e?.message || e).slice(0, 160); }
+    }
+  } catch (e) { lectura = { error: String(e?.message || e || "no se pudo abrir").slice(0, 200) }; }
   postMessage({ turno, lectura });
 };

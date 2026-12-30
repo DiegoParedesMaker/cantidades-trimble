@@ -268,6 +268,12 @@ async function oficina(bytes, ext) {
 }
 
 // Un plano puede traer caracteres de control escondidos y Excel no los admite.
+// Abre el PDF para dibujar sus páginas; lo usa Derrotero para medir recintos.
+export async function dibujos(bytes, uso) {
+  const doc = await (await pdfjs).getDocument({ data: bytes, disableFontFace: true, useSystemFonts: false, verbosity: 0, wasmUrl: PDFJS.replace("build/", "wasm/"), CanvasFactory: Lienzos, FilterFactory: Filtros }).promise;
+  try { await uso(doc, lienzo); } finally { await doc.loadingTask.destroy(); }
+}
+
 export const contenido = async (nombre, bytes, donde) => JSON.parse(JSON.stringify(await abrir(nombre, bytes, donde)), (k, v) => typeof v === "string" ? v.replace(/[\x00-\x1f\x7f\ufffe\uffff]/g, " ") : v);
 async function abrir(nombre, bytes, donde) {
   const ext = nombre.split(".").pop().toLowerCase();
