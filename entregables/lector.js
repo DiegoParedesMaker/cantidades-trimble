@@ -32,7 +32,7 @@ onmessage = async ({ data }) => {
     if (data.op === "propio") return postMessage({ res: correr(py, `entregables.propio("/tmp/e.xlsx")`, entrada) });
     if (data.op === "generar") {
       correr(py, `entregables.configurar("/tmp/e.xlsx", e["cfg"], "/tmp/g.xlsx")`, entrada);
-      return postMessage({ xlsx: py.FS.readFile("/tmp/g.xlsx") });
+      return postMessage({ xlsx: py.FS.readFile("/tmp/g.xlsx"), lineas: correr(py, `entregables.lineas("/tmp/g.xlsx")`, {}) });
     }
     if (coord) py.FS.writeFile("/tmp/c.xlsx", coord);
     const res = correr(py, `entregables.diligenciar("/tmp/e.xlsx", e["archivos"], "/tmp/s.xlsx", e["manual"], e.get("alias"), ${coord ? '"/tmp/c.xlsx"' : "None"}, e.get("pesos"), e.get("na"))`, entrada);

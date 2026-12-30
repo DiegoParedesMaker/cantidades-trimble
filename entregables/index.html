@@ -23,6 +23,12 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 .item{border-top:1px solid #e0e1e9;padding:6px 0;overflow-wrap:anywhere}.item p{margin:2px 0}.tag{background:#fff2cc;padding:0 4px;border-radius:3px;font-size:12px}
 .assign{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0}.assign input{flex:1 1 260px}
 :focus-visible{outline:3px solid #fbad26;outline-offset:1px}#version{color:#585c65;font-size:11px}
+.disc{border:1px solid #e0e1e9;border-left:4px solid #0063a3;padding:6px 10px;margin:0 0 6px}.disc.off{border-left-color:#b7b9c3;background:#f4f5f7}.disc details{border:0;padding:0;margin:0}.disc summary{color:#0063a3}
+.bar{display:flex;height:8px;margin:4px 0;background:#e0e1e9}.bar i{display:block}
+.matrix th,.matrix td{text-align:center}.matrix th:first-child,.matrix td:first-child{text-align:left;min-width:220px}.matrix thead .link{color:#fff;text-align:center;font-weight:600}
+.cell,.key{display:inline-block;min-width:26px;padding:2px 5px;margin:1px;border:1px solid;border-radius:3px;font-weight:700;text-align:center}.cell{cursor:pointer}.cell:disabled{cursor:default}.cell.mine{outline:2px solid #252a2e;outline-offset:-1px}
+.si{background:#dff0e2;color:#1e6b2e}.duda{background:#fff2cc;color:#7a4a00}.falta{background:#fbeaea;color:#ab1f26}.no{background:#eceef1;color:#585c65}.prop{background:#e8f1f8;color:#0063a3}.espera{background:#fff;color:#585c65}
+.bar .si{background:#1e6b2e}.bar .duda{background:#fbad26}.bar .falta{background:#ab1f26}.bar .no{background:#b7b9c3}.bar .prop{background:#0063a3}.bar .espera{background:#e0e1e9}
 </style>
 </head>
 <body>
@@ -50,8 +56,11 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
   <p><label for="scope">Evaluar</label> <select id="scope"></select></p>
   <p id="scopenote"></p>
   <div class="checks" id="scopelist"></div>
-  <h3>Disciplinas que aplican</h3>
-  <p>Desmarca las que el proyecto no necesita: salen del Excel y del promedio, y quedan anotadas en la hoja CONFIGURACIÓN.</p>
+  <h3>Qué aplica en este proyecto</h3>
+  <p>Marca las disciplinas que se evalúan y abre cada una para ver su matriz: una fila por entregable y una columna por espacio. Pulsa una casilla para decir si ese entregable aplica o no; pulsa el nombre de la fila o de la columna para cambiarla completa. Lo que no aplica no resta. La matriz se ajusta al activar un edificio o una disciplina, y mientras se leen los archivos.</p>
+  <p id="legend"></p>
+  <p id="scopechange" hidden></p>
+  <p id="recalc" role="status"></p>
   <div class="checks" id="sheets"></div>
   <h3>Cuánto pesa cada tipo de entregable</h3>
   <p>Lo esencial son los modelos; siguen los planos generales, los de detalle o complemento y los documentos. Si una disciplina no tiene alguno, su peso se reparte entre los demás. Dentro de cada tipo, cada fila pesa según la columna ASIGNACIÓN del Excel del coordinador o, si no lo hay, la del maestro.</p>
@@ -122,7 +131,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "16", READER = "11";      // READER cambia solo si cambia la lectura: así no se vuelve a abrir todo
+const VERSION = "17", READER = "11";      // READER cambia solo si cambia la lectura: así no se vuelve a abrir todo
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -282,7 +291,7 @@ async function readContents() {
   const list = files.filter(f => LIMIT[extOf(f)] && !isBook(f) && (!reads.has(f.ruta) || reads.get(f.ruta).retry)).sort((a, b) => (a.size || 0) - (b.size || 0)), state = reader = { workers: [], stop: false }, total = list.length, t0 = Date.now();
   let done = 0, saved = 0;
   $("reading").hidden = false; $("readbar").max = total || 1; $("readbar").value = 0; $("stop").disabled = false;
-  const draw = () => { $("readbar").value = done; $("readtext").textContent = `Leyendo el contenido: ${done} de ${total} archivos. El avance se recalcula al terminar.`; };
+  const draw = () => { $("readbar").value = done; $("readtext").textContent = `Leyendo el contenido: ${done} de ${total} archivos. La matriz y el avance se actualizan mientras lee.`; };
   draw();
   await cache.clean();
   await Promise.all([0, 1, 2].map(async slot => {
@@ -300,6 +309,7 @@ async function readContents() {
       if (state !== reader) return;
       if (v.error) note(`${f.ruta}: ${v.error}`);
       reads.set(f.ruta, v); done++; draw();
+      if (total >= 40 && done < total && done % Math.ceil(total / 4) === 0) soon("lines");      // avances parciales, sin esperar al final
     }
   }));
   state.workers.forEach(w => w?.terminate());
@@ -317,7 +327,7 @@ const cancelReading = () => { if (reader) { reader.stop = true; reader.workers.f
 async function afterReading() {
   if (!input) return say("Contenido leído. Falta el Excel maestro para calcular el avance.", true);
   if (touched.size) { $("pendingtext").textContent += " Al aplicarlos también se usa el contenido leído."; return say("Contenido leído. Aplica tus cambios para recalcular el avance."); }
-  if (proposal && !Object.keys(manual).length && !Object.keys(na).length) { await detect(); drawSetup(); return create(true); }
+  if (proposal) { await detect(); drawSetup(); return create(true); }
   await refill();
 }
 
@@ -384,14 +394,20 @@ let chosen;                                                         // { evaluar
 const keepScope = () => { try { localStorage.setItem(scopeKey(), JSON.stringify(chosen)); } catch { /* sin espacio: vale mientras la página esté abierta */ } };
 const isOn = s => s.evaluar !== false;
 // Al cambiar lo que se evalúa se vuelven a contar los archivos de cada disciplina.
-const rescope = (evaluar, urbanismo) => task(async () => {
-  if (!evaluar.length) { drawScope(); return say("Escoge al menos un espacio para evaluar.", true); }
-  chosen = { evaluar, urbanismo };
+let recount = false;
+function rescope(evaluar, urbanismo) {
+  if (!evaluar.length) { setup.espacios.forEach(s => { s.evaluar = chosen?.evaluar ? chosen.evaluar.includes(s.nombre) : lines.some(i => i.espacio === s.nombre); }); drawScope(); return say("Escoge al menos un espacio para evaluar.", true); }
+  chosen = { evaluar, urbanismo, hojas: { ...picked } };             // lo que la persona marcó en las disciplinas se conserva
+  setup.espacios.forEach(s => { s.evaluar = evaluar.includes(s.nombre); }); setup.urbanismo = urbanismo;
+  recount = true; drawScope(); soon("scope");
+}
+async function countAgain() {
+  recount = false;
   const before = setup;
   await detect();
-  setup = { ...before, hojas: setup.hojas, urbanismo: setup.urbanismo, espacios: before.espacios.map(s => ({ ...s, evaluar: evaluar.includes(s.nombre) })) };      // lo corregido a mano se conserva
-  drawSetup(); say("Revisa las disciplinas y pulsa «Evaluar con esta selección».");
-})();
+  setup = { ...before, urbanismo: chosen.urbanismo, hojas: setup.hojas.map(h => ({ ...h, si: picked[h.id] ?? h.si })), espacios: before.espacios.map(s => ({ ...s, evaluar: chosen.evaluar.includes(s.nombre) })) };      // lo corregido a mano se conserva
+  drawSetup();
+}
 function drawScope() {
   const on = setup.espacios.filter(isOn), all = on.length === setup.espacios.length && setup.urbanismo, only = on.length === 1 && !setup.urbanismo ? on[0].nombre : "";
   $("scope").replaceChildren(el("option", { value: "*", textContent: "Todo el proyecto", selected: all }), ...setup.espacios.filter(s => s.tipo === "torre" || s.tipo === "plataforma").map(s => el("option", { value: s.nombre, textContent: `Solo ${s.nombre} (${s.archivos || 0} archivos)`, selected: s.nombre === only })),
@@ -414,8 +430,84 @@ function drawSetup() {
     setup.complementos.filter(c => c.rasgo === r.id).forEach(c => c.aplica = on);
     drawExtras();
   })));
-  $("sheets").replaceChildren(...setup.hojas.map(h => check(h, `${h.id} · ${h.nombre}`, h.nota, on => { h.si = on; chosen ??= { evaluar: setup.espacios.filter(isOn).map(s => s.nombre), urbanismo: setup.urbanismo }; chosen.hojas = { ...chosen.hojas, [h.id]: on }; drawExtras(); })));
+  drawMatrix();
   drawExtras();
+}
+// ---------- Matriz de lo que aplica ----------
+const MARK = { si: ["✓", "Aplica y tiene archivo"], duda: ["?", "Aplica, con un archivo probable por confirmar"], falta: ["!", "Aplica y falta el archivo"], prop: ["+", "Complemento propuesto: no suma ni resta"], espera: ["·", "Aplica, archivos sin buscar todavía"], no: ["✕", "No aplica"] };
+let lines = [], picked = {};                                        // filas de la selección actual, y disciplinas que marcó la persona
+const linesKey = () => scopeKey().replace("alcance", "lineas");
+const savedLines = () => { try { return JSON.parse(localStorage.getItem(linesKey())) || {}; } catch { return {}; } };
+const decided = i => na[i.clave] !== undefined ? na[i.clave] : out?.res.decidido.na[i.clave] ?? null;      // true: no aplica, false: sí aplica, null: lo propone el aplicativo
+const mark = i => { const d = decided(i); return (d ?? !!i.na) ? "no" : i.archivos?.length ? "si" : i.dudas?.length ? "duda" : i.caso === "propuesta" ? "prop" : i.caso || i.estado || d === false && i.na ? "falta" : "espera"; };
+const reason = i => { const d = decided(i), m = mark(i); return `${i.hoja} · ${i.espacio} · ${i.nombre}: ${MARK[m][1].toLowerCase()}. ${d !== null ? "Lo decidiste tú." : m === "si" ? i.archivos.slice(0, 3).map(a => a.nombre).join("; ") : i.porque || ""}`; };
+// Lo que cambia en la matriz se recalcula solo, un segundo después del último cambio. Las tareas van en fila: hay un solo motor.
+const waiting = new Set(); let clock;
+function soon(what) { waiting.add(what); clearTimeout(clock); clock = setTimeout(settle, 1000); if (what === "scope") $("recalc").textContent = "Actualizando la matriz con tu selección…"; }
+async function settle() {
+  if (busy) { clock = setTimeout(settle, 400); return; }
+  const scope = waiting.has("scope"); waiting.clear();
+  if (scope && setup) await task(applyScope)(); else if (input) await task(() => refill())();
+  if (!waiting.size) $("recalc").textContent = "";
+}
+async function applyScope() {
+  if (recount) await countAgain();
+  if (!setup.hojas.some(h => h.si)) return say("Escoge al menos una disciplina.", true);
+  if (!input?.source && !out?.res.heredada) { keepScope(); return create(proposal); }
+  const { lineas } = await build();                                  // el Excel guardado no se cambia solo: se muestra la matriz y la persona decide
+  preview(lineas);
+  $("scopechange").hidden = false;
+  $("scopechange").replaceChildren(el("b", { textContent: "La matriz ya muestra la nueva selección, pero el avance sigue siendo el del Excel guardado. " }), "Para recalcularlo se arma un Excel nuevo desde el maestro. Se conservan los archivos que asignaste y lo que marcaste como aplica o no aplica, pero no lo que se haya escrito a mano en el Excel. ", el("button", { className: "b", textContent: "Evaluar con esta selección", onclick: () => $("evaluate").click() }));
+  say("Matriz actualizada. Pulsa «Evaluar con esta selección» para recalcular el avance.");
+}
+function preview(list) {
+  const known = new Map((out?.res.items || []).map(i => [i.clave, i]));
+  lines = list.map(i => ({ ...known.get(i.clave), ...i }));
+  drawMatrix();
+}
+function decide(list, no) {
+  for (const i of list) na[i.clave] = no;
+  try { localStorage.setItem(linesKey(), JSON.stringify({ ...savedLines(), ...na })); } catch { /* vale mientras la página esté abierta */ }
+  drawMatrix(); soon("lines"); $("recalc").textContent = "Actualizando el avance con tus cambios…";
+}
+function drawMatrix() {
+  if (!setup) return;
+  const open = new Set([...document.querySelectorAll("#sheets details[open]")].map(d => d.dataset.h)), focus = document.activeElement?.dataset?.k, scroll = Object.fromEntries([...document.querySelectorAll("#sheets .scroll")].map(d => [d.dataset.h, d.scrollLeft]));
+  const by = Object.groupBy(lines, i => i.hoja);
+  $("legend").replaceChildren(...Object.entries(MARK).flatMap(([k, [icon, t]]) => [el("span", { className: "key " + k, textContent: icon }), ` ${t}   `]), el("span", { className: "key cell mine no", textContent: "✕" }), " Lo decidiste tú");
+  $("sheets").replaceChildren(...setup.hojas.map(h => {
+    const list = h.si ? by[h.id] || [] : [], n = Object.groupBy(list, mark), yes = list.length - (n.no?.length || 0) - (n.prop?.length || 0);
+    const card = el("div", { className: "disc" + (h.si ? "" : " off") }, check(h, `${h.id} · ${h.nombre}`, h.nota, on => {
+      h.si = on; picked[h.id] = on; chosen = { evaluar: setup.espacios.filter(isOn).map(s => s.nombre), urbanismo: setup.urbanismo, hojas: { ...picked } }; drawExtras(); drawMatrix(); soon("scope");
+    }));
+    if (!list.length) return card;
+    const bar = el("div", { className: "bar", ariaHidden: "true" }, ...Object.keys(MARK).filter(k => n[k]).map(k => { const i = el("i", { className: k }); i.style.width = 100 * n[k].length / list.length + "%"; return i; }));
+    const box = el("details", {}, el("summary", { textContent: `Aplican ${yes} de ${list.length}: ${n.si?.length || 0} con archivo, ${n.duda?.length || 0} por confirmar, ${(n.falta?.length || 0) + (n.espera?.length || 0)} sin archivo. No aplican ${n.no?.length || 0}.${n.prop ? ` Complementos propuestos: ${n.prop.length}.` : ""}` }));
+    box.dataset.h = h.id;
+    const fillBox = () => { if (box.open && box.children.length === 1) box.append(...grid(h, list)); };
+    box.addEventListener("toggle", fillBox);                         // se dibuja al abrir
+    if (open.has(h.id)) { box.open = true; fillBox(); }
+    card.append(bar, box);
+    return card;
+  }));
+  for (const d of document.querySelectorAll("#sheets .scroll")) d.scrollLeft = scroll[d.dataset.h] || 0;
+  if (focus) [...document.querySelectorAll("#sheets button")].find(b => b.dataset.k === focus)?.focus({ preventScroll: true });
+}
+function grid(h, list) {
+  const cols = [...new Set(list.map(i => i.espacio))], rows = Map.groupBy(list, i => i.clase === "modelo" ? "Modelo" : i.nombre.replace(i.espacio, "").replace(/\s+/g, " ").trim()), fixed = !!out?.res.heredada;
+  const info = el("p", {}, el("small", { textContent: "Pasa por una casilla para ver el motivo." })), tell = i => { info.firstChild.textContent = reason(i); };
+  const button = (k, props, act) => { const b = el("button", { type: "button", disabled: fixed, onclick: act, ...props }); b.dataset.k = `${h.id}|${k}`; return b; };
+  const all = (text, k, some) => button(k, { className: "link", textContent: text, title: "Cambiar todas: aplican o no aplican" }, () => decide(some, some.some(i => mark(i) !== "no")));
+  const cell = i => {
+    const m = mark(i), b = button(i.clave, { className: `cell ${m}${decided(i) !== null ? " mine" : ""}`, textContent: MARK[m][0], title: reason(i), ariaLabel: reason(i), ariaPressed: String(m !== "no"), onfocus: () => tell(i), onmouseenter: () => tell(i) }, () => decide([i], m !== "no"));
+    return b;
+  };
+  const scroll = el("div", { className: "scroll" }, el("table", { className: "matrix" }, el("thead", {}, el("tr", {}, el("th", { textContent: "Entregable" }), ...cols.map((c, k) => el("th", {}, all(c, "col" + k, list.filter(i => i.espacio === c)))))),
+    el("tbody", {}, ...[...rows].map(([name, some]) => el("tr", {}, el("td", {}, all(name, "fila " + name, some)), ...cols.map(c => el("td", {}, ...some.filter(i => i.espacio === c).map(cell))))))));
+  scroll.dataset.h = h.id;
+  const mine = list.filter(i => decided(i) !== null);
+  return [info, scroll, ...(fixed ? [el("p", {}, el("small", { textContent: "Este Excel lo hizo una persona: la matriz solo se puede ver. Crea la propuesta desde el maestro para cambiarla." }))] : []),
+    ...(mine.length ? [button("volver", { className: "link", textContent: `Quitar mis ${mine.length} decisiones y volver a lo que propone el aplicativo` }, () => decide(mine, null))] : [])];
 }
 const check = (o, title, note, change, key = "si") => el("label", {}, el("input", { type: "checkbox", checked: o[key], onchange: e => change(e.target.checked) }), ` ${title} `, el("small", { textContent: note }));
 function drawExtras() {
@@ -437,17 +529,23 @@ function bookName(code) {
   const on = setup.espacios.filter(isOn), all = on.length === setup.espacios.length && setup.urbanismo;
   return `${code}_CRD_EntregablesMínimos${all ? "" : "_" + (on.length === 1 ? on[0].nombre.normalize("NFD").replace(/[^a-z0-9]/gi, "").toUpperCase() : "PARCIAL")}`;
 }
-async function create(auto) {
+async function build() {
   const cfg = { codigo: $("code").value.trim().toUpperCase(), espacios: setup.espacios.filter(isOn).map(plain), fuera: setup.espacios.filter(s => !isOn(s)).map(plain), urbanismo: setup.urbanismo, descontadas: setup.hojas.filter(h => !h.si).map(h => ({ id: h.id, nombre: h.nombre, motivo: /^\d|se exige/.test(h.nota) ? "la desmarcó quien configuró la evaluación" : h.nota })),
     hojas: setup.hojas.filter(h => h.si).map(h => h.id), complementos: setup.complementos.filter(c => c.aplica).map(c => c.id) };
   if (cfg.espacios.some(e => !Number.isInteger(e.etapa) || e.etapa < 1 || e.etapa > 20)) throw new Error("La etapa de cada espacio debe ser un número entre 1 y 20.");
-  const m = await masterBytes(), { xlsx } = await engine({ op: "generar", excel: m.bytes, cfg });
+  const m = await masterBytes(), made = await engine({ op: "generar", excel: m.bytes, cfg });
   master.keep(m.name, m.bytes);
+  return { ...made, cfg, m };
+}
+async function create(auto) {
+  const { xlsx, lineas, cfg, m } = await build();
+  const before = out?.res.decidido, keep = { na: { ...(before ? before.na : savedLines()), ...na }, manual: { ...before?.manual, ...manual } };      // lo decidido no se pierde al cambiar la selección
+  preview(lineas); $("scopechange").hidden = true;
   const stem = bookName(cfg.codigo); let name = `${stem}.xlsx`;           // uno nuevo nunca toma el nombre de otro que ya está en el proyecto
   for (let n = 2; files.some(f => f.name.normalize("NFC").toLowerCase() === name.toLowerCase()); n++) name = `${stem}_${n}.xlsx`;
   proposal = auto === true;
   $("origin").textContent = `Propuesta para este proyecto a partir del maestro ${m.name}. Todavía no está guardada en Trimble.`;
-  await fill(xlsx, name);
+  await fill(xlsx, name, undefined, keep);
 }
 // Al abrir: actualiza el Excel que este aplicativo ya guardó en el proyecto; si no hay, propone uno desde el maestro.
 async function propose() {
@@ -466,11 +564,13 @@ async function useBook(f, bytes) {
   const { alcance: a, heredada } = out.res;
   if (heredada) return;
   chosen = { evaluar: a.espacios, urbanismo: a.urbanismo, hojas: Object.fromEntries(a.descontadas.map(h => [h.id, false])) };      // la pantalla muestra lo que ese Excel evalúa
+  picked = Object.fromEntries(a.descontadas.filter(h => /desmarcó/.test(h.motivo)).map(h => [h.id, false]));
   await detect(); drawSetup(); drawResult();
 }
 
-async function fill(bytes, name, source) {
-  input = { bytes, name, source }; manual = {}; na = {};
+async function fill(bytes, name, source, keep) {
+  input = { bytes, name, source }; manual = keep?.manual || {}; na = keep?.na || {};
+  $("scopechange").hidden = true;
   drawTarget();
   await refill();
 }
@@ -484,6 +584,7 @@ function drawTarget() {
   $("targetnote").textContent = own ? `Al guardar se envía a Trimble una versión nueva de ${input.name}, en su misma carpeta.` : `Se guardará con el nombre ${input.name}.`;
 }
 async function upload() {
+  if (waiting.size) throw new Error("Todavía se está actualizando el avance con tus cambios. Intenta en unos segundos.");
   if (touched.size) throw new Error("Aplica primero tus cambios para que queden en el Excel.");
   const parentId = input.source?.parentId || $("dest").value, same = list => list.find(i => (i.name || i.nm || "").normalize("NFC") === input.name.normalize("NFC"));
   say("Revisando la carpeta en Trimble…");
@@ -557,13 +658,16 @@ function drawCoord() {
 }
 
 async function refill(alias) {
+  const sent = [...touched];
   await findCoord();
   const ask = bytes => engine({ op: "diligenciar", excel: input.bytes, archivos: listing(), manual, na, alias, pesos: weights, coord: bytes });
   const same = coord.file && coord.file.ruta === input.source?.ruta, bytes = coord.file && !same ? coord.bytes.get(coord.file.k) : undefined;
   coord.error = "";
   let r;
   try { r = await ask(bytes); } catch (e) { if (!bytes) throw e; coord.error = e.message || String(e); note(`Coordinador: ${coord.error}`); r = await ask(); }      // un Excel del coordinador dañado no detiene el análisis
-  out = r; touched.clear(); $("pending").hidden = true;
+  out = r; sent.forEach(k => touched.delete(k)); $("pending").hidden = true;
+  if (touched.size) soon("lines");                                  // lo que se cambió mientras calculaba entra en la próxima vuelta
+  if ($("scopechange").hidden) { lines = r.res.items; drawMatrix(); }
   drawResult();
 }
 
@@ -646,10 +750,12 @@ function itemRow(i) {
   return box;
 }
 function drawList() {
+  const open = new Set([...document.querySelectorAll("#list>details[open]")].map(d => d.dataset.h));
   const mode = $("filter").value, show = i => !mode || (mode === "si" ? i.archivos.length : i.caso === mode);
   $("list").replaceChildren(...Object.entries(Object.groupBy(out.res.items, i => i.hoja)).map(([h, all]) => {
     const list = all.filter(show), box = el("details", { hidden: !list.length }, el("summary", { textContent: `${h}: ${all.filter(i => i.archivos.length).length} de ${all.length} con archivo${mode ? `, ${list.length} en esta vista` : ""}` }));
     box.addEventListener("toggle", () => { if (box.open && box.children.length === 1) box.append(...list.map(itemRow)); });      // se dibuja al abrir
+    box.dataset.h = h; box.open = open.has(h);                       // un recálculo no cierra lo que se estaba mirando
     return box;
   }));
 }
@@ -688,6 +794,7 @@ function download(blob, name) {
 }
 
 $("save").onclick = () => {
+  if (waiting.size) return say("Todavía se está actualizando el avance con tus cambios. Intenta en unos segundos.", true);
   if (touched.size) return say("Aplica primero tus cambios para que queden en el Excel.", true);
   download(new Blob([out.xlsx], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), input.name);
 };
@@ -698,7 +805,7 @@ $("weights").oninput = () => { $("weights").dataset.edited = "1"; };
 $("useweights").onclick = task(async () => { weights = readWeights(); delete $("weights").dataset.edited; keepWeights(); await refill(); });
 $("resetweights").onclick = task(async () => { delete $("weights").dataset.edited; weights = { modelo: 40, general: 30, detalle: 20, documento: 10, complementos: false, predimensionar: false }; keepWeights(); await refill(); });
 $("coord").onchange = e => { try { localStorage.setItem(coordKey(), e.target.value); } catch { /* vale mientras la página esté abierta */ } if (out) task(() => refill())(); };
-$("evaluate").onclick = task(async () => { chosen = { evaluar: setup.espacios.filter(isOn).map(s => s.nombre), urbanismo: setup.urbanismo, hojas: Object.fromEntries(setup.hojas.map(h => [h.id, h.si])) }; keepScope(); await create(proposal); });
+$("evaluate").onclick = task(async () => { chosen = { evaluar: setup.espacios.filter(isOn).map(s => s.nombre), urbanismo: setup.urbanismo, hojas: { ...picked } }; keepScope(); await create(proposal); });
 $("create").onclick = task(() => create(false));
 $("readall").onclick = () => readContents();
 $("stop").onclick = () => { if (reader) { reader.stop = true; $("stop").disabled = true; $("readtext").textContent = "Terminando los archivos que ya estaban abiertos…"; } };
@@ -735,6 +842,7 @@ async function start() {
   $("count").textContent = `${files.length} archivos ${project ? "encontrados en Trimble" : "encontrados en la carpeta"}, sin contar 00_ARCHIVADA.`;
   input = out = undefined; note(`${files.length} archivos, ${folders.length} carpetas`);
   try { chosen = JSON.parse(localStorage.getItem(scopeKey())) || undefined; } catch { chosen = undefined; }
+  picked = { ...chosen?.hojas }; na = {}; manual = {}; lines = []; touched.clear(); waiting.clear(); clearTimeout(clock);
   try { weights = JSON.parse(localStorage.getItem(weightKey())) || undefined; } catch { weights = undefined; }
   await detect(); drawSetup(); await findMaster(); drawMaster();
   $("work").hidden = false;

@@ -1057,6 +1057,19 @@ def resumen(wb, items, pesos=None):
     return {"columnas": cab, "filas": filas, "total": sum(con) / len(con) if con else 0}
 
 
+def linea(i):
+    """Lo que la pantalla necesita para ubicar una fila en la matriz."""
+    return {"clave": i["clave"], "hoja": i["hoja"], "fila": i["fila"], "nombre": (i["seccion"] or "Modelo") if i["modelo"] else i["nombre"], "seccion": i["seccion"],
+            "espacio": i["espacio"] or {"urbanismo": "Urbanismo", "documentos": "Documentos"}.get(i["grupo"], "General"), "clase": i["clase"], "tipo": i["tipo"], "complemento": norma(i["nombre"]) in COMP_FILE}
+
+
+def lineas(excel):
+    """Las filas que tendría el Excel con la selección actual, antes de buscar los archivos."""
+    wb = abrir(excel)
+    cfg = leer_app(wb)["cfg"]
+    return [linea(i) for h in wb.sheetnames if h in CARPETAS and es_hoja(wb[h]) for i in items_de(wb[h], cfg)]
+
+
 def leer_coordinador(ruta, items):
     """Avance que declara el coordinador y su fila para cada entregable."""
     wb = abrir(ruta)
@@ -1153,7 +1166,7 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None, pe
         if suyo and not i.get("manual"): coordinador.aplicar(i, buscar)
     juntar_hojas([i for i in items if not i.get("manual")], leidos)
     if not cfg.get("heredada"): suplir([i for i in items if not i.get("manual")], leidos)
-    dicho_na = {**app.get("na", {}), **(na or {})}
+    dicho_na = {k: v for k, v in {**app.get("na", {}), **(na or {})}.items() if v is not None}      # None: vuelve a lo que propongan las reglas
     fuera_na = {} if cfg.get("heredada") else no_aplican(items, leidos, dicho_na, cfg, pesos)
     for i in items: i["na"] = fuera_na.get(i["clave"], "")
     if pesos:
@@ -1257,8 +1270,9 @@ def diligenciar(excel, archivos, salida, manual=None, alias=None, coord=None, pe
     titulos = lambda a: "Títulos: " + "; ".join(t[1][:60] for t in a["titulos"][:3]) if a["titulos"] else ""
     con = lambda a, i: ver(a) | {"dice": a["dice"].get(i["clave"], "") or titulos(a) or ("" if a["lee"] == "si" or not hubo_lectura else como(a, True))}
     return {"casos": [] if cfg.get("heredada") else [{"clave": c, "nombre": n, "resta": r, "dice": d} for c, n, r, d in CASOS], "coordinador": suyo, "pesos": pesos, "resumen": res, "respaldo": respaldo, "posible": posible, "cambios": cambios, "heredada": bool(cfg.get("heredada")), "espacios": cfg["espacios"],
-            "items": [{"clave": i["clave"], "hoja": i["hoja"], "fila": i["fila"], "nombre": (i["seccion"] or "Modelo") if i["modelo"] else i["nombre"], "seccion": i["seccion"], "espacio": i["espacio"] or {"urbanismo": "Urbanismo", "documentos": "Documentos"}.get(i["grupo"], "General"), "clase": i["clase"], "tipo": i["tipo"],
-                       "estado": i["estado"], "antes": i["antes"], "nota": i["nota"], "peso": i["peso"], "nivel": i.get("nivel"), "na": i["na"], "caso": i.get("caso", ""), "porque": i.get("porque", ""), "hacer": i.get("hacer", ""), "puntos": i["puntos"], "manual": bool(i.get("manual")), "complemento": norma(i["nombre"]) in COMP_FILE,
+            "decidido": {"na": dicho_na, "manual": manual},
+            "items": [{**linea(i),
+                       "estado": i["estado"], "antes": i["antes"], "nota": i["nota"], "peso": i["peso"], "nivel": i.get("nivel"), "na": i["na"], "caso": i.get("caso", ""), "porque": i.get("porque", ""), "hacer": i.get("hacer", ""), "puntos": i["puntos"], "manual": bool(i.get("manual")),
                        "archivos": [con(a, i) for a in i["hallados"]], "dudas": [con(a, i) for a in i["dudas"][:12]]} for i in items],
             "sin_respaldo": [f"{i['hoja']} fila {i['fila']}: {i['nombre']} ({i['estado']})" for i in sin_respaldo],
             "sueltos": [{**ver(a), "clasif": a["clasif"], "confianza": a["confianza"], "disc": a["disc"], "discs": sorted(a["discs"]), "sugerido": bool(sugeridos[id(a)]), "dice": "; ".join(t[1][:60] for t in a["titulos"][:3]), "como": como(a, hubo_lectura) or ""} for a in sueltos],
