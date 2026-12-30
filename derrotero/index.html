@@ -78,7 +78,17 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
     <p><button class="b main" id="getroute">Descargar derrotero y cronograma</button><button class="b online" id="putroute">Guardar en Trimble</button></p>
   </div>
 
-  <h2>4. Especificaciones por espacio</h2>
+  <h2>4. Chequeo normativo del proyecto básico</h2>
+  <p>Primero la NSR-10 con sus decretos y las actas de la Comisión Asesora; NFPA va como complemento. Es una alerta temprana: no reemplaza la revisión del diseñador ni la de la curaduría.</p>
+  <p id="normnote">Escoge el tipo de proyecto o lee la arquitectura.</p>
+  <div id="norm" hidden>
+    <details id="normdata" open><summary>Datos del chequeo</summary><p>Lo que se pudo medir ya viene escrito. Las distancias salen de la posición de los rótulos y son aproximadas: corrígelas con la medida del plano.</p><div id="normfields"></div></details>
+    <div id="normlist" aria-live="polite"></div>
+    <details id="normfloors"><summary>Lo medido por piso</summary><div class="scroll"><table><thead><tr><th>Piso<th class="n">Escaleras<th class="n">Entre escaleras (m)<th class="n">Diagonal (m)<th class="n">Recorrido (m)<th>Punto más lejano<th>Planta</tr></thead><tbody id="normrows"></tbody></table></div></details>
+    <p><small>El detalle, con numerales, actas y NFPA, sale en la hoja CHEQUEO NORMATIVO del derrotero y del Excel de especificaciones.</small></p>
+  </div>
+
+  <h2>5. Especificaciones por espacio</h2>
   <p>Un solo Excel con dos matrices: la de arquitectura (pisos, muros, enchapes, zócalos, cielos, puertas) y la técnica, con lo que cada espacio puede requerir por norma. Trae las advertencias de lo que falta o no coincide. Es un prediligenciamiento: lo revisa cada diseñador.</p>
   <p id="specnote">Primero lee la arquitectura.</p>
   <div id="specs" hidden>
@@ -105,7 +115,7 @@ details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:p
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "2", READER = "2";      // READER cambia solo si cambia la lectura: así no se vuelve a abrir todo
+const VERSION = "3", READER = "3";      // READER cambia solo si cambia la lectura: así no se vuelve a abrir todo
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -300,6 +310,7 @@ async function understand() {
   spaces = (await engine("lista")).res; rows = spaces.espacios.map(e => ({ ...e })); drawSpecs();
   const t = found.datos.TIPO;
   if (!answers.TIPO && t) await chooseType(t.valor, true); else if (answers.TIPO) { fill(); await route(); drawForm(); }
+  await check();
   say(answers.TIPO ? "Listo. Revisa lo seleccionado." : "Escoge el tipo de proyecto.");
 }
 
@@ -341,10 +352,10 @@ function drawTypes() {
 }
 const source = d => el("span", { className: d.seguro ? "from" : "from duda", textContent: (d.seguro ? "De la arquitectura: " : "Confirmar: ") + d.fuente });
 async function chooseType(k) {
-  if (answers.TIPO && answers.TIPO !== k) { disc = {}; groups = {}; floors = {}; }      // cambian con el tipo
-  answers.TIPO = k; drawTypes(); $("form").hidden = true; setup = undefined;
+  if (answers.TIPO && answers.TIPO !== k) { disc = {}; groups = {}; floors = {}; delete spec.norma?.grupo; }      // cambian con el tipo
+  answers.TIPO = k; drawTypes(); $("form").hidden = true; setup = undefined; await check();
   template = await findTemplate(k); keep();
-  if (!template) { $("template").textContent = `Falta la plantilla del derrotero para ${TYPES[k][0].toLowerCase()}. Cárgala una vez aquí, o guárdala en Trimble como DerroteroDiseño, y queda en este navegador.`; return say("Falta la plantilla del derrotero. Las especificaciones de la parte 4 no la necesitan.", true); }
+  if (!template) { $("template").textContent = `Falta la plantilla del derrotero para ${TYPES[k][0].toLowerCase()}. Cárgala una vez aquí, o guárdala en Trimble como DerroteroDiseño, y queda en este navegador.`; return say("Falta la plantilla del derrotero. El chequeo normativo y las especificaciones no la necesitan.", true); }
   await loadTemplate();
 }
 async function loadTemplate() {
@@ -353,7 +364,7 @@ async function loadTemplate() {
   const full = Object.entries(setup.letras).find(([, l]) => l === answers.TIPO)?.[0];
   if (setup.fijo && setup.tipo !== full) { setup = undefined; throw new Error("Esa plantilla es de otro tipo de proyecto."); }
   if (!setup.fijo) setup = (await engine("plantilla", { tipo: full })).res;
-  fill(); await route(); drawForm(); $("form").hidden = false; say("Listo. Revisa lo seleccionado.");
+  fill(); await route(); await check(); drawForm(); $("form").hidden = false; say("Listo. Revisa lo seleccionado.");
 }
 // Orden de cada respuesta: lo que la persona escribió, lo que dice la arquitectura y el valor de la plantilla.
 function fill() {
@@ -363,7 +374,7 @@ function fill() {
 const given = p => found?.datos[p.cod] && !mine.has(p.cod);
 function answer(p, v) { mine.add(p.cod); answers[p.cod] = v; keep(); soon(); if (p.cod === "VIS") $("delivery").value = delivery(); }
 let clock;
-function soon() { clearTimeout(clock); clock = setTimeout(() => { if (busy) return soon(); task(async () => { await route(); drawBim(); })(); }, 500); }
+function soon() { clearTimeout(clock); clock = setTimeout(() => { if (busy) return soon(); task(async () => { await route(); drawBim(); await check(); })(); }, 500); }
 function field(p) {
   const id = "q-" + p.cod, tag = el("div", {}, ...given(p) ? [source(found.datos[p.cod])] : []), clear = () => tag.replaceChildren();
   let box;
@@ -411,10 +422,57 @@ async function routeBook() {
   if (!setup) throw new Error("Escoge el tipo de proyecto y su plantilla.");
   clearTimeout(clock); say("Armando el derrotero…");
   const fuentes = Object.fromEntries(setup.parametros.filter(given).map(p => [p.cod, found.datos[p.cod].fuente]));
-  return { name: `${today()}_${code()}_CRD_DerroteroDiseño_v01.xlsx`, bytes: (await engine("excel", { excel: template.bytes, ...packed(), fuentes })).xlsx };
+  return { name: `${today()}_${code()}_CRD_DerroteroDiseño_v01.xlsx`, bytes: (await engine("excel", { excel: template.bytes, ...packed(), fuentes, norma: normSend() })).xlsx };
 }
 
-// ---------- 4. Especificaciones ----------
+// ---------- 4. Chequeo normativo ----------
+let checks, kit;
+const STATES = [["No cumple", "Alta"], ["Por verificar", "Media"], ["Exigencia", ""], ["Cumple", "Baja"], ["Dato", ""]];
+const HEAD = { "Exigencia": "Exigencias por incluir en el diseño", "Dato": "Datos de partida" };
+// Lo escrito a mano manda sobre lo medido. Los valores de ejemplo de la plantilla no cuentan como área del proyecto.
+function normData() {
+  const real = c => mine.has(c) || found?.datos[c] ? answers[c] ?? found?.datos[c]?.valor : null, sug = Object.fromEntries(Object.entries(kit?.sugerido || {}).map(([k, v]) => [k, v.valor]));
+  return { ...sug, ...spec.norma, tipo: answers.TIPO, subtipo: answers.SUBTIPO, pisos: answers.PISOS ?? real("PISOS"), sotanos: answers.SOTANOS ?? real("SOTANOS"), unidades: answers.UNID ?? real("UNID"), area_total: real("AREA") };
+}
+async function check() {
+  if (!answers.TIPO) return;
+  if (spaces) kit = spaces.norma;
+  else { await engine("lecturas", { archivos: [] }); kit = (await engine("lista")).res.norma; }      // sin arquitectura leída también se puede chequear a mano
+  $("norm").hidden = answers.TIPO === "F" && !spec.norma?.grupo;
+  if ($("norm").hidden) { $("normnote").replaceChildren("Los títulos J y K de la NSR-10 aplican a edificaciones. Si esta obra incluye un edificio, escoge su grupo: ", groupPick()); checks = undefined; return; }
+  const data = normData(); checks = (await engine("chequeo", { norma: data })).res;
+  const n = s => checks.filter(x => x.estado === s).length;
+  $("normnote").textContent = `No cumplen: ${n("No cumple")}. Por verificar: ${n("Por verificar")}. Exigencias por incluir: ${n("Exigencia")}. Cumplen: ${n("Cumple")}. ${kit.alcance}`;
+  drawNorm(data);
+}
+const normSend = () => answers.TIPO && !(answers.TIPO === "F" && !spec.norma?.grupo) ? normData() : null;
+function groupPick(now) {
+  return el("select", { id: "n-grupo", ariaLabel: "Grupo de ocupación", onchange: e => setNorm("grupo", e.target.value) }, ...now ? [] : [el("option", { value: "", textContent: "Escoge" })], ...Object.entries(kit.grupos).map(([k, t]) => el("option", { value: k, textContent: `${k}: ${t}`, selected: k === now })));
+}
+function setNorm(c, v) { spec.norma = { ...spec.norma }; if (v === null || v === "") delete spec.norma[c]; else spec.norma[c] = v; keep(); if (busy) return soon(); task(check)(); }
+const DEFAULT = { V: "R-2", K: "R-1", I: "A-1", C: "C-2" };
+function drawNorm(data) {
+  const focus = document.activeElement?.id;
+  $("normfields").replaceChildren(...kit.datos.map(([c, t, u]) => {
+    const own = spec.norma && c in spec.norma, s = kit.sugerido[c], tag = s ? source(own ? { ...s, fuente: `medido ${String(s.valor).replace(".", ",")}. ${s.fuente}` } : s) : "";
+    let box;
+    if (c === "grupo") box = groupPick(data.grupo || (/Oficina/.test(data.subtipo) ? "C-1" : /Hotel/.test(data.subtipo) ? "R-3" : /Salud/.test(data.subtipo) ? "I-2" : /lanta/.test(data.subtipo) && answers.TIPO === "I" ? "F-1" : DEFAULT[answers.TIPO]));
+    else if (Array.isArray(u)) { box = el("div", { className: "opts", role: "group" }, ...u.map(o => el("button", { className: "o", textContent: o, ariaPressed: String(data[c] === o), onclick: () => setNorm(c, data[c] === o ? null : o) }))); box.setAttribute("aria-label", t); }
+    else box = el("input", { id: "n-" + c, type: "number", min: 0, step: "any", value: data[c] ?? "", style: "width:110px", onchange: e => { const v = e.target.value; if (v !== "" && !(+v >= 0)) { e.target.value = data[c] ?? ""; return say(`${t}: escribe un número igual o mayor que cero.`, true); } setNorm(c, v === "" ? null : +v); } });
+    return el("div", { className: "q" }, Array.isArray(u) && c !== "grupo" ? el("span", { textContent: t }) : el("label", { htmlFor: "n-" + c, textContent: t + (typeof u === "string" && u ? ` (${u})` : "") }), el("div", {}, box, el("div", {}, tag)));
+  }));
+  const open = new Map([...$("normlist").children].map(d => [d.dataset.s, d.open]));
+  $("normlist").replaceChildren(...STATES.flatMap(([s, color]) => {
+    const list = checks.filter(x => x.estado === s); if (!list.length) return [];
+    const d = el("details", { open: open.get(s) ?? s === "No cumple" }, el("summary", { className: color, textContent: `${HEAD[s] || s}: ${list.length}` }), ...list.map(x => el("div", { className: "item" }, el("p", {}, el("b", { textContent: x.tema }), ` · ${x.fase}`), el("p", { textContent: x.exige + (x.tiene === "Sin dato" ? "" : ` El proyecto tiene: ${x.tiene.replace(/\.$/, "")}.`) }), ...x.estrategia ? [el("p", {}, el("b", { textContent: "Qué hacer: " }), x.estrategia)] : [], el("p", {}, el("small", { textContent: `NSR-10: ${x.nsr}.${x.actas ? ` ${x.actas}.` : ""}${x.nfpa ? ` ${x.nfpa}` : ""}` })))));
+    d.dataset.s = s; return [d];
+  }));
+  const f = kit.pisos; $("normfloors").hidden = !f.length;
+  $("normrows").replaceChildren(...f.map(p => el("tr", {}, el("td", { textContent: p.piso }), ...[p.n, p.separacion, p.diagonal, p.recorrido].map(v => el("td", { className: "n", textContent: v ?? "" })), el("td", { textContent: p.desde }), el("td", { textContent: p.plano }))));
+  if (focus?.startsWith("n-")) $(focus)?.focus();
+}
+
+// ---------- 5. Especificaciones ----------
 let spaces, rows = [], spec = { dept: "", prov: {}, entrega: "", sin: [] };
 const delivery = () => spec.entrega || (/^VI[SP]$/.test(answers.VIS) ? "vis" : "terminado");      // lo escogido manda; si no, la categoría de vivienda
 // Operadores de red por departamento, con su nombre de uso. Los demás prestadores salen del registro oficial (RUPS); siempre se puede escribir otro.
@@ -467,7 +525,7 @@ function drawSpaces() {
 async function specBook() {
   if (!rows.length) throw new Error("Agrega al menos un espacio.");
   say("Armando las especificaciones…");
-  const f = files.find(f => f.ruta === $("format").value), message = { proyecto: (mine.has("NOMBRE") && answers.NOMBRE) || title || "Proyecto", operador: spec.prov.energia || "", prestadores: spaces.servicios.map(([k]) => [k, spec.prov[k] || "", spec.prov[k] ? spec.dept : ""]), oferta: { entrega: delivery(), sin: spec.sin }, filas: rows.map(({ i, piso, nombre, tipo }) => ({ i, piso, nombre, tipo })) };
+  const f = files.find(f => f.ruta === $("format").value), message = { proyecto: (mine.has("NOMBRE") && answers.NOMBRE) || title || "Proyecto", operador: spec.prov.energia || "", prestadores: spaces.servicios.map(([k]) => [k, spec.prov[k] || "", spec.prov[k] ? spec.dept : ""]), oferta: { entrega: delivery(), sin: spec.sin }, filas: rows.map(({ i, piso, nombre, tipo }) => ({ i, piso, nombre, tipo })), norma: normSend() };
   if (f) message.base = await bytesOf(f);
   return { name: `${today()}_${code()}_CRD_Especificaciones_v01.xlsx`, bytes: (await engine("libro", message)).xlsx };
 }
@@ -502,8 +560,8 @@ const upload = make => task(async () => {
 });
 function diagnose() {
   const data = { aplicativo: "Derrotero de diseño", version: VERSION, fecha: new Date().toISOString(), navegador: navigator.userAgent, estado: $("status").textContent, lectura: reader ? "en curso" : "terminada o detenida", plantilla: template?.name, detectado: found, respuestas: answers, cambiado_a_mano: [...mine], disciplinas: disc, grupos: groups, pisos: floors, ruta: view && { actividades: view.actividades, fases: view.fases, grupos: view.grupos },
-    espacios: rows.map(r => [r.piso, r.nombre, r.tipo, r.area, r.acabados, r.origen]), detectados: spaces?.espacios.length, bloques_de_acabados: spaces?.bloques, advertencias: spaces?.advertencias, prestadores: spec, medidos: spaces?.medidos, pisos_medidos: spaces?.pisos,
-    archivos: architecture().map(f => { const c = reads.get(f.ruta); return { ruta: f.ruta, bytes: f.size, lectura: c && { error: c.error, clase: c.clase, paginas: c.paginas, sin_texto: c.vacias, por_imagen: c.vistas, textos: c.total, objetos: c.objetos, ms: c.ms, escala: c.escala, sin_areas: c.sinAreas, areas: c.areas?.map(({ lista, ...o }) => ({ ...o, lista: lista.map(x => [c.sitio?.[x.i]?.[0], x.m2, x.cierre, x.calle, x.vacio]) })), rotulo: c.rotulo?.slice(0, 2), presentaciones: c.hojas, niveles: c.niveles?.map(n => ({ nombre: n.nombre, nivel: n.nivel, tipos: Object.keys(n.elementos).length, muestra: Object.entries(n.elementos).slice(0, 25), espacios: n.espacios.slice(0, 60) })), muestra: c.textos?.slice(0, 60).map(t => t[0]) } }; }),
+    espacios: rows.map(r => [r.piso, r.nombre, r.tipo, r.area, r.acabados, r.origen]), detectados: spaces?.espacios.length, bloques_de_acabados: spaces?.bloques, advertencias: spaces?.advertencias, norma: { datos: normData(), sugerido: kit?.sugerido, pisos: kit?.pisos, estados: checks?.map(x => [x.tema, x.estado, x.tiene]) }, prestadores: spec, medidos: spaces?.medidos, pisos_medidos: spaces?.pisos,
+    archivos: architecture().map(f => { const c = reads.get(f.ruta); return { ruta: f.ruta, bytes: f.size, lectura: c && { error: c.error, clase: c.clase, paginas: c.paginas, sin_texto: c.vacias, por_imagen: c.vistas, textos: c.total, objetos: c.objetos, ms: c.ms, escala: c.escala, sin_areas: c.sinAreas, areas: c.areas?.map(({ lista, ...o }) => ({ ...o, lista: lista.map(x => [c.sitio?.[x.i]?.[0], x.m2, x.cierre, x.calle, x.vacio]) })), rotulo: c.rotulo?.slice(0, 2), presentaciones: c.hojas, escaleras: c.escaleras?.slice(0, 80), niveles: c.niveles?.map(n => ({ nombre: n.nombre, nivel: n.nivel, tipos: Object.keys(n.elementos).length, muestra: Object.entries(n.elementos).slice(0, 25), espacios: n.espacios.slice(0, 60) })), muestra: c.textos?.slice(0, 60).map(t => t[0]) } }; }),
     otros_archivos: files.length, registro: log };
   download(new Blob([JSON.stringify(data)], { type: "application/json" }), `Diagnostico_Derrotero_${code()}.json`);
 }
@@ -534,7 +592,7 @@ $("folder").onchange = e => { const list = [...e.target.files]; if (list.length)
   await start();
 })(); };
 $("reread").onclick = task(async () => { stopAll(); files = await walk(rootId); await start(); });
-const stopAll = () => { if (reader) { reader.stop = true; reader.workers.forEach(w => w?.terminate()); reader = undefined; } reads.clear(); found = spaces = view = setup = undefined; rows = []; };
+const stopAll = () => { if (reader) { reader.stop = true; reader.workers.forEach(w => w?.terminate()); reader = undefined; } reads.clear(); found = kit = checks = spaces = view = setup = undefined; rows = []; };
 
 async function start() {
   if (!files.length) throw new Error("El proyecto no tiene archivos.");

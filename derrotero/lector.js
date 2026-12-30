@@ -8,17 +8,20 @@ const PAQUETES = [
 const PUENTE = `
 import json, sys
 sys.path.insert(0, "/motor")
-import arquitectura, derrotero, espacios, matrices
-archivos, hecho = [], ([], [], [], {})
+import arquitectura, derrotero, espacios, matrices, norma
+archivos, hecho, medido = [], ([], [], [], {}), ({}, [])
 def bytes_de(r):
     with open(r, "rb") as f: return f.read()
 def guarda(b):
     with open("/tmp/s.xlsx", "wb") as f: f.write(b)
 def lecturas(e): archivos[:] = e["archivos"]; return arquitectura.detectar(archivos)
 def lista(e):
-    global hecho
-    hecho = arquitectura.espacios(archivos) if archivos else ([], [], [], {})
-    return dict(espacios=[dict(i=i, piso=x["piso"], nombre=x["nombre"], tipo=x["tipo"], area=x["area"], acabados=len(x["arq"]), origen=x["origen"]) for i, x in enumerate(hecho[0])], advertencias=[{k: v for k, v in a.items() if k != "aplica"} for a in hecho[1]], bloques=len(hecho[2]), tipos=espacios.NOMBRE, servicios=[s[:2] for s in espacios.SERVICIOS], entregas={k: v[0] for k, v in espacios.ENTREGA.items()}, grupos={k: matrices.TITULO[k] for k in ("madera", "mueble", "zocalo", "cielo", "enchape", "electricos", "especial", "fachada", "luz_ext")}, medidos=sum(x.get("metodo", "").startswith("Medida") for x in hecho[0]), pisos=[p[0] for p in hecho[3].get("pisos", ())])
+    global hecho, medido
+    hecho = arquitectura.espacios(archivos) if archivos else ([], [], [], {}); medido = arquitectura.evacuacion(archivos) if archivos else ({}, [])
+    if hecho[3].get("pisos"): v = hecho[3]["pisos"]; p = max([p for p in v if p[0] != "Piso 01"] or v, key=lambda p: p[1]); medido[0]["area_piso"] = dict(valor=round(p[1] - sum(h[2] for h in hecho[3]["huecos"] if h[0] == p[0])), fuente=f"{p[0]}: contorno medido menos vacíos y fosos", seguro=False)
+    return dict(espacios=[dict(i=i, piso=x["piso"], nombre=x["nombre"], tipo=x["tipo"], area=x["area"], acabados=len(x["arq"]), origen=x["origen"]) for i, x in enumerate(hecho[0])], advertencias=[{k: v for k, v in a.items() if k != "aplica"} for a in hecho[1]], bloques=len(hecho[2]), tipos=espacios.NOMBRE, servicios=[s[:2] for s in espacios.SERVICIOS], entregas={k: v[0] for k, v in espacios.ENTREGA.items()}, grupos={k: matrices.TITULO[k] for k in ("madera", "mueble", "zocalo", "cielo", "enchape", "electricos", "especial", "fachada", "luz_ext")}, medidos=sum(x.get("metodo", "").startswith("Medida") for x in hecho[0]), pisos=[p[0] for p in hecho[3].get("pisos", ())], norma=dict(datos=norma.DATOS, grupos=norma.GRUPOS, sugerido=medido[0], pisos=medido[1], alcance=norma.ALCANCE))
+def chequeo(e): return norma.evaluar({**e["norma"], "grupo": e["norma"].get("grupo") or norma.grupo(e["norma"].get("tipo"), e["norma"].get("subtipo"))})
+def juego(e): f = chequeo(e) if e.get("norma") else []; return (f, medido[1], {k: v for k, v in medido[0].items() if e["norma"].get(k) == v["valor"]}) if f else None
 def libro(e):
     filas, antes = [], {}
     for x in e["filas"]:
@@ -29,9 +32,9 @@ def libro(e):
     of = e["oferta"]; quita = [g for g in of["sin"] if g in matrices.GRUPOS]
     dice = [(matrices.TITULO[g], "No, según lo marcado en el aplicativo", "Aparece en " + ", ".join(sorted({x["arq"][g].get("plano") or "" for x in filas if g in x["arq"]})) if any(g in x["arq"] for x in filas) else "No aparece", "Respuesta en el aplicativo", "Por aclarar: el plano lo muestra" if any(g in x["arq"] for x in filas) else "No se ofrece") for g in quita]
     oferta = dict(entrega=of["entrega"], sin=quita, dice=dice) if of["entrega"] != "terminado" or quita else None
-    guarda(matrices.libro(e["proyecto"], filas, adv, e["operador"], bytes_de("/tmp/b.xlsx") if e["base"] else None, avisos, oferta, [tuple(p) for p in e["prestadores"]], hecho[3].get("pisos", ()), hecho[3].get("huecos", ()))); return dict(filas=len(filas), advertencias=len(adv))
+    guarda(matrices.libro(e["proyecto"], filas, adv, e["operador"], bytes_de("/tmp/b.xlsx") if e["base"] else None, avisos, oferta, [tuple(p) for p in e["prestadores"]], hecho[3].get("pisos", ()), hecho[3].get("huecos", ()), juego(e))); return dict(filas=len(filas), advertencias=len(adv))
 def ruta(e): return derrotero.vista(bytes_de("/tmp/p.xlsx"), e["resp"], e["disc"], e["grupos"], e["pisos"])
-def excel(e): guarda(derrotero.diligenciar(bytes_de("/tmp/p.xlsx"), e["resp"], e["disc"], e["grupos"], e["pisos"], e["fuentes"])); return {}
+def excel(e): guarda(derrotero.diligenciar(bytes_de("/tmp/p.xlsx"), e["resp"], e["disc"], e["grupos"], e["pisos"], e["fuentes"], chequeo=juego(e))); return {}
 def plantilla(e): return derrotero.leer(bytes_de("/tmp/p.xlsx"), e.get("tipo"))
 `;
 
@@ -40,7 +43,7 @@ async function preparar() {
   const py = await loadPyodide();
   await py.loadPackage(PAQUETES.map(p => WHL + p));
   py.FS.mkdirTree("/motor");
-  for (const f of ["espacios", "arquitectura", "matrices", "derrotero"]) {
+  for (const f of ["espacios", "norma", "arquitectura", "matrices", "derrotero"]) {
     const r = await fetch(new URL(`motor/${f}.py${self.location.search}`, self.location));
     if (!r.ok) throw new Error(`no se pudo cargar ${f}.py`);
     py.FS.writeFile(`/motor/${f}.py`, await r.text());
@@ -48,7 +51,7 @@ async function preparar() {
   py.runPython(PUENTE);
   return py;
 }
-const OPS = new Set(["lecturas", "lista", "libro", "ruta", "excel", "plantilla"]), CON_EXCEL = new Set(["libro", "excel"]);
+const OPS = new Set(["lecturas", "lista", "libro", "ruta", "excel", "plantilla", "chequeo"]), CON_EXCEL = new Set(["libro", "excel"]);
 
 onmessage = async ({ data: { id, op, excel, base, ...entrada } }) => {
   try {

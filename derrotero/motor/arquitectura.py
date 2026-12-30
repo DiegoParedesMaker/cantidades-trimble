@@ -1,5 +1,5 @@
 """Lee la arquitectura del proyecto: propone los datos del derrotero y arma la lista de espacios con lo que dicen plantas, cuadros y modelo. Cada dato lleva su fuente."""
-import re
+import math, re
 from collections import Counter, defaultdict
 import espacios as E
 
@@ -302,3 +302,67 @@ def emparejar(e, cq):
         if e["tipo"] == "bano_apto" and t == "BANO": p += 3
         if p > nota: mejor, nota = q, p
     return mejor if nota >= 1.5 else None
+
+# ---------- evacuación ----------
+_metro = lambda x: float(x.replace(",", "."))
+def evacuacion(archivos, detectado=None):
+    """Lo que planos y modelo dicen de escaleras, alturas y recorridos. Devuelve ({dato: {valor, fuente, seguro}}, filas por piso). Las distancias salen de la posición de los rótulos: son aproximadas."""
+    _, arq = vigentes(archivos); por, val = [], {}
+    def pon(c, v, fuente, seguro=False): val[c] = dict(valor=v, fuente=fuente, seguro=seguro)
+    cotas, huellas, peldanos = {}, [], []
+    for a, ks in plantas(arq):
+        l = a["lectura"]; s = [t for t in l.get("sitio") or [] if t[1] is not None]; ref = corto(a["ruta"])
+        if l["clase"] != "pdf" or not ks or not s: continue
+        n = [_metro(x) for t in s for x in re.findall(r"\bN\.? ?[AEFPT]\.? ?[+=]? ?(-?\d{1,3}[.,]\d{1,2})\b", n0(t[0]))]
+        if n and max(ks, key=orden) not in cotas: cotas[max(ks, key=orden)] = Counter(n).most_common(1)[0][0], ref      # el nivel que más se repite en la planta
+        for t in s:      # «SON 22 CONTRAHUELLAS DE 0.179m», en uno o varios renglones
+            if "CONTRAHUELLA" not in n0(t[0]): continue
+            cerca = " ".join(n0(u[0]) for u in s if u[4] == t[4] and abs(u[1] - t[1]) < 9 * t[3] and abs(u[2] - t[2]) < 2.6 * t[3]); m = re.findall(r"(?:^|\s|DE )0?[.,](1\d{1,3}|2\d{1,3}) ?M", cerca)
+            peldanos += [(float("0." + x), ref) for x in m[:1]]
+        huellas += [(_metro(x), ref) for t in s for x in re.findall(r"^(0[.,][23]\d)(?: \1){4,}", t[0])]      # cadena de cotas iguales
+        esc = l.get("escala")
+        if not esc: continue
+        m = esc * .0254 / 72; dist = lambda p, q: math.hypot(p[0] - q[0], p[1] - q[1]) * m
+        rec = [(t[1] + .275 * t[3] * len(t[0]), t[2], t[0]) for t in s if nombra(t[0]) and E.clasificar(t[0]) not in ("escalera", "ascensor", "balcon", "jardin", "parqueadero", "no_transitable") and abs(t[5]) < 5]; esca = []
+        for t in s:
+            if E.clasificar(t[0]) == "escalera" and len(t[0]) < 25 and t[5] == 0 and not re.search(r"\d.*ETAPA|DETALLE|VER ", n0(t[0])):
+                q = (t[1] + .275 * t[3] * len(t[0]), t[2])
+                if all(dist(q, o) > 4 for o in esca): esca.append(q)
+        if len(rec) < 3: continue
+        xs, ys = [r[0] for r in rec + esca], [r[1] for r in rec + esca]; lejos = max(((min(abs(r[0] - q[0]) + abs(r[1] - q[1]) for q in esca) * m, r[2]) for r in rec), default=(None, "")) if esca else (None, "")
+        por.append(dict(niveles=ks, plano=ref, sector=SECTOR(a["ruta"]), escaleras=len(esca), separacion=round(max((dist(p, q) for p in esca for q in esca), default=0), 1) or None, diagonal=round(math.hypot(max(xs) - min(xs), max(ys) - min(ys)) * m + 4, 1), recorrido=round(lejos[0], 1) if lejos[0] else None, desde=bonito(lejos[1])))
+    # el modelo ubica las escaleras de todo el edificio, aunque los planos vengan por etapas
+    modelo = [(e, nombre(a["ruta"])) for a in arq if a["lectura"]["clase"] == "ifc" for e in a["lectura"].get("escaleras", ())]; altos = {}
+    for a in arq:
+        if a["lectura"]["clase"] != "ifc": continue
+        niv = [(x, n) for n in a["lectura"]["niveles"] for x in niveles(n["nombre"])]; k = a["lectura"].get("metro", 1); base = min((n["nivel"] for x, n in niv if x == 1), default=None)
+        if base is not None:
+            for x, n in niv: altos[x] = max(altos.get(x, (0,))[0], round((n["nivel"] - base) * k, 2) if x != "C" else 0), nombre(a["ruta"])
+    pisos = defaultdict(list)
+    for e, r in modelo:
+        for x in niveles(e["piso"]):
+            if e["n"] > 5 and e.get("x") is not None and all(math.hypot(e["x"] - o[0], e["y"] - o[1]) > 4 for o in pisos[x]): pisos[x].append((e["x"], e["y"]))
+    # por piso, sumando las plantas de cada etapa o torre
+    filas = []
+    for k in sorted({k for p in por for k in p["niveles"] if isinstance(k, int) and k > 0} | {k for k in pisos if isinstance(k, int) and k > 0}):
+        v = [p for p in por if k in p["niveles"]]; v = list({p["sector"]: p for p in sorted([p for p in v if p["sector"]] or v, key=lambda p: p["escaleras"])}.values()); e = pisos.get(k, []); n = sum(p["escaleras"] for p in v); sm = round(max((math.dist(p, q) for p in e for q in e), default=0), 1)
+        filas.append(dict(piso=rotulo(k), n=max(n, len(e)), n_plano=n if v else None, n_modelo=len(e) if modelo else None, separacion=max([sm] + [p["separacion"] or 0 for p in v]) or None, diagonal=round(sum(p["diagonal"] for p in v), 1) or None, recorrido=max((p["recorrido"] or 0 for p in v), default=0) or None, desde=next((p["desde"] for p in v if p["recorrido"] == max(q["recorrido"] or 0 for q in v)), ""), plano=", ".join(p["plano"] for p in v) or "Modelo", partes=len(v)))
+    tipo = [x for x in filas if x["piso"] != "Piso 01"]      # el primer piso sale directo a la calle
+    if tipo:
+        x = min(tipo, key=lambda x: x["n"]); pon("salidas", x["n"], f"{x['piso']}: " + "; ".join(t for t in (f"{x['n_plano']} rotuladas en planta" if x["n_plano"] else "", f"{x['n_modelo']} en el modelo" if x["n_modelo"] else "") if t), x["n_plano"] == x["n_modelo"])
+        for c, t in (("diagonal", "entre los rótulos más alejados de la planta"), ("recorrido", "desde el rótulo más lejano, girando a 90 grados y sin contar escaleras de otra etapa o torre")):
+            w = [x for x in tipo if x[c]]
+            if w: x = max(w, key=lambda x: x[c]); pon(c, x[c], f"{x['piso']}, {t}" + (f" ({x['desde']})" if c == "recorrido" else f"; suma de {x['partes']} planos, así que puede ser menor" if x["partes"] > 1 else "") + ". Aproximado")
+        w = [x for x in tipo if x["separacion"]]
+        if w: x = min(w, key=lambda x: x["separacion"]); pon("separacion", x["separacion"], f"{x['piso']}, entre las dos más alejadas" + (" del modelo" if x["n_modelo"] and x["n_modelo"] > 1 else " de la planta") + ", en línea recta")
+    base = cotas.get(1, (0, ""))[0]; hab = [(round(c - base, 2), k, r) for k, (c, r) in cotas.items() if isinstance(k, int) and k > 1]; cub = cotas.get("C")
+    enc = {n0(x[0]) for a, ks in plantas(arq) if "C" in ks for x in a["lectura"].get("sitio") or [] if E.clasificar(x[0]) in ("terraza", "bbq", "jacuzzi", "gimnasio", "gimnasio_ext", "reunion", "lobby")}
+    if cub and enc: pon("altura", round(cub[0] - base, 2), f"cubierta con zonas de uso en {cub[1]}, contada desde el piso 1. Confirmar el nivel de la calle")
+    elif hab: h = max(hab); pon("altura", h[0], f"nivel del piso {h[1]} en {h[2]}, contado desde el piso 1. Confirmar el nivel de la calle")
+    elif any(isinstance(k, int) and k > 1 for k in altos): k = max(k for k in altos if isinstance(k, int)); pon("altura", altos[k][0], f"nivel del piso {k} en {altos[k][1]}, contado desde el piso 1. Confirmar el nivel de la calle")
+    largas = [(e, r) for e, r in modelo if e["n"] > 5 and e.get("huella")]
+    if largas: e, r = min(largas, key=lambda x: x[0]["huella"]); pon("huella", round(e["huella"], 3), f"{r}, {e['piso']}: {sum(abs(x['huella'] - e['huella']) < .001 for x, _ in largas)} de {len(largas)} tramos" + (f". La planta acota {str(huellas[0][0]).replace('.', ',')} m en {huellas[0][1]}: no coinciden" if huellas and abs(huellas[0][0] - e["huella"]) > .003 else ""), True)
+    elif huellas: pon("huella", *min(huellas), True)
+    c = [(round(e["contra"], 3), f"{r}, {e['piso']}") for e, r in largas if e.get("contra")] or [(x, r) for x, r in peldanos if x < .2]
+    if c: x = max(c); pon("contrahuella", x[0], x[1] + ("" if largas else ", escrita en planta"), True)
+    return val, filas

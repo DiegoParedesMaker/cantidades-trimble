@@ -134,7 +134,7 @@ def vista(datos, resp, disc, grupos=None, pisos=None):
             fin = pasa(a, max(FUN["ROUND"](nat * aj), 1) - 1, fiestas); fases.append(dict(fase=f, nombre=r[2], actividades=por_fase.get(f, 0), dias=FUN["ROUND"](nat * aj), natural=nat, inicio=a.isoformat(), fin=fin.isoformat()))
     return dict(actividades=act, fases=fases, disciplinas=por_disc, grupos=list(G.values()), pisos=lista, factor=factor)
 
-def diligenciar(datos, resp, disc, grupos=None, pisos=None, fuentes=None, responsables=None):
+def diligenciar(datos, resp, disc, grupos=None, pisos=None, fuentes=None, responsables=None, chequeo=None):
     """La plantilla con las respuestas escritas. Las fórmulas quedan intactas y Excel las calcula al abrir."""
     wb = abrir(datos); ws = wb["Parámetros"]; fuentes = fuentes or {}
     for f in range(5, ws.max_row + 1):
@@ -157,5 +157,6 @@ def diligenciar(datos, resp, disc, grupos=None, pisos=None, fuentes=None, respon
     for k, v in (pisos or {}).items():
         if v.get("grupo"): ws.cell(25 + int(k), 5).value = v["grupo"]
         if v.get("modelar"): ws.cell(25 + int(k), 8).value = v["modelar"]
+    if chequeo and chequeo[0]: import matrices; matrices.hoja_norma(wb, *chequeo)
     wb.calculation.fullCalcOnLoad = True
     s = io.BytesIO(); wb.save(s); return s.getvalue()

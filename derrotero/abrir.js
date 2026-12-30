@@ -18,8 +18,8 @@ const cadena = t => t?.startsWith("'") ? unicode(t.slice(1, -1)).replace(/\s+/g,
 
 // Qué hay en cada piso del modelo: elementos por nombre de tipo, y espacios con su área si vienen modelados.
 function ifc(bytes) {
-  const pisos = new Map(), nombres = new Map(), dentro = [], espacios = new Map(), grupos = [], areas = new Map(), juegos = new Map(), define = [], dec = new TextDecoder("latin1");
-  let resto = "", total = 0;
+  const pisos = new Map(), nombres = new Map(), dentro = [], espacios = new Map(), grupos = [], areas = new Map(), juegos = new Map(), define = [], tramos = new Map(), sitios = new Map(), dec = new TextDecoder("latin1");
+  let resto = "", total = 0, metro = 1;
   const linea = l => {
     const m = /^(#\d+) ?= ?(IFC[A-Z0-9]+) ?\((.*)\);\s*$/.exec(l);
     if (!m) return;
@@ -31,14 +31,17 @@ function ifc(bytes) {
     else if (t === "IFCQUANTITYAREA") { const p = partes(a); areas.set(id, [cadena(p[0]), parseFloat(p[3])]); }
     else if (t === "IFCELEMENTQUANTITY") juegos.set(id, refs(partes(a)[5] || ""));
     else if (t === "IFCRELDEFINESBYPROPERTIES") { const p = partes(a); define.push([p[4], p[5]]); }
+    else if (t === "IFCLOCALPLACEMENT") { sitios.set(id, refs(a)); return; }
+    else if (t === "IFCSIUNIT") { if (a.includes(".LENGTHUNIT.")) metro = a.includes(".MILLI.") ? .001 : a.includes(".CENTI.") ? .01 : 1; return; }
     else if (/^IFC(REL|PROPERTY|QUANTITY)|(TYPE|STYLE)$/.test(t)) return;
-    else if (/^'[^']{22}'/.test(a)) { const n = /^'[^']{22}',[^,]*,'((?:[^']|'')*)'/.exec(a)?.[1]; if (n) { total++; nombres.set(id, unicode(n).replace(/:\d+$/, "").slice(0, 120)); } }
+    else if (/^'[^']{22}'/.test(a)) { const n = /^'[^']{22}',[^,]*,'((?:[^']|'')*)'/.exec(a)?.[1]; if (n) { total++; if (t === "IFCSTAIRFLIGHT") tramos.set(id, partes(a)); nombres.set(id, unicode(n).replace(/:\d+$/, "").slice(0, 120)); } }
   };
-  for (let i = 0; i < bytes.length; i += 4e6) {                     // por partes, para no llenar la memoria
-    const v = (resto + dec.decode(bytes.subarray(i, i + 4e6))).split("\n");
-    resto = v.pop(); v.forEach(linea);
-  }
-  linea(resto);
+  const recorre = f => {                                            // por partes, para no llenar la memoria
+    resto = "";
+    for (let i = 0; i < bytes.length; i += 4e6) { const v = (resto + dec.decode(bytes.subarray(i, i + 4e6))).split("\n"); resto = v.pop(); v.forEach(f); }
+    f(resto);
+  };
+  recorre(linea);
   if (!total) throw new Error("no trae elementos IFC que se puedan leer");
   const cuenta = new Map([...pisos.keys()].map(k => [k, {}]));
   for (const [ids, p] of dentro) { const c = cuenta.get(p); if (c) for (const i of ids) { const n = nombres.get(i); if (n) c[n] = (c[n] || 0) + 1; } }
@@ -49,7 +52,30 @@ function ifc(bytes) {
     if (neta) valor.set(o, neta[1]);
   }
   const lista = [...pisos].sort((a, b) => a[1].nivel - b[1].nivel).map(([id, p]) => ({ ...p, elementos: Object.fromEntries(Object.entries(cuenta.get(id)).sort((a, b) => b[1] - a[1]).slice(0, 400)), espacios: [...espacios].filter(([e]) => suyo.get(e) === id).map(([e, s]) => [s.numero, s.nombre, valor.get(e) ?? null]) }));
-  return { clase: "ifc", elementos: total, niveles: lista, textos: [], total };
+  const escaleras = tramos.size ? gradas(tramos, sitios, metro, recorre) : [], padre = new Map(), en = new Map();
+  for (const [p, h] of grupos) refs(h).forEach(i => padre.set(i, p));
+  for (const [ids, p] of dentro) ids.forEach(i => en.set(i, p));
+  for (const e of escaleras) e.piso = pisos.get(en.get(e.id) || en.get(padre.get(e.id)))?.nombre || "";
+  return { clase: "ifc", elementos: total, niveles: lista, metro, escaleras: escaleras.map(({ id, ...e }) => e), textos: [], total };
+}
+
+// Peldaños y posición de cada tramo de escalera. Revit exporta huella y contrahuella en pies aunque el modelo esté en metros.
+function gradas(tramos, sitios, metro, recorre) {
+  const cadena = id => { const v = []; for (let p = id; sitios.has(p) && v.length < 20;) { const r = sitios.get(p); v.unshift(r.at(-1)); p = r.length > 1 ? r[0] : ""; } return v; };
+  const ejes = new Map([...tramos.values()].flatMap(p => cadena(p[5])).map(i => [i, null])), datos = new Map();
+  const busca = (faltan, pon) => recorre(l => { const i = l.indexOf("="); if (i > 0 && l[0] === "#") { const id = l.slice(0, i).trim(); if (faltan.has(id)) pon(id, l.slice(i + 1)); } });
+  busca(ejes, (id, l) => ejes.set(id, partes(l.slice(l.indexOf("(") + 1, l.lastIndexOf(")")))));
+  for (const v of ejes.values()) for (const i of refs((v || []).join())) datos.set(i, null);
+  busca(datos, (id, l) => datos.set(id, (/\(\(([^)]*)\)/.exec(l)?.[1] || "").split(",").map(Number)));
+  const sitio = id => cadena(id).reduce(([x, y, g], e) => {             // giros solo en planta
+    const v = ejes.get(e); if (!v) return [x, y, g];
+    const o = datos.get(refs(v[0] || "")[0]) || [0, 0], d = datos.get(refs(v[2] || "")[0]);
+    return [x + Math.cos(g) * o[0] - Math.sin(g) * o[1], y + Math.sin(g) * o[0] + Math.cos(g) * o[1], g + (d ? Math.atan2(d[1], d[0]) : 0)];
+  }, [0, 0, 0]);
+  return [...tramos].map(([id, p]) => {
+    const [n, , c, h] = p.slice(8).map(parseFloat), u = [1, .3048, .001, .01].find(k => h * k >= .2 && h * k <= .5 && c * k >= .08 && c * k <= .25), [x, y] = sitio(p[5]);
+    return { id, n: n || 0, contra: u ? c * u : null, huella: u ? h * u : null, x: Number.isFinite(x) ? x * metro : null, y: Number.isFinite(y) ? y * metro : null };
+  });
 }
 
 // Mide los recintos rotulados de una planta en PDF. Si algo falla, la lectura sigue sin áreas y lo dice.

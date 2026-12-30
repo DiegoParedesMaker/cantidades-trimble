@@ -5,7 +5,7 @@ from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter as L, column_index_from_string as N
 from openpyxl.worksheet.datavalidation import DataValidation
-import espacios as E
+import espacios as E, norma
 
 ARQ, TEC = "MatrizEspecificacionesT01", "MatrizTécnicaT01"
 CINCO = ["MATERIAL O REFERENCIA", "MODULACION", "ACABADO", "ANOTACIONES", "PLANO"]
@@ -25,7 +25,7 @@ relleno = lambda c: PatternFill("solid", fgColor=c)
 def seguro(v):      # un texto leído de un plano nunca debe entrar como fórmula
     if not isinstance(v, str): return v
     v = "".join(c for c in v if c >= " " or c == "\n").strip()
-    return "'" + v if v[:1] in "=+@" else v
+    return "'" + v if v[:1] in ("=", "+", "@") else v
 def pon(ws, ref, v, color=None, negrita=False, centro=False, letra=None, tam=10):
     c = ws[ref]; c.value = v if isinstance(v, str) and v.startswith("=") and letra == "formula" else seguro(v)
     c.font = Font(name=FUENTE, size=tam, bold=negrita, color=letra if letra and letra != "formula" else "000000"); c.border = BORDE
@@ -64,8 +64,29 @@ def faltan(e, oferta):
     if e.get("sin_puerta"): hay = (lambda h: lambda g: g == "puertas" or h(g))(hay)
     return [g for g in [*GRUPOS, "puertas"] if g in E.espera(e["tipo"], oferta.get("entrega", "terminado"), oferta.get("sin", ())) and not hay(g)]
 
+def hoja_norma(wb, filas, medidas=(), sugeridos=None):
+    """Hoja del chequeo del proyecto básico. Sirve al libro de especificaciones y al derrotero."""
+    ws = wb.create_sheet("CHEQUEO NORMATIVO"); titulo(ws, "A1", "Chequeo normativo del proyecto básico"); titulo(ws, "A2", norma.ALCANCE, 10)
+    n = 5 + len(filas); tabla(ws, 5, ["TEMA", "ESTADO", "QUÉ EXIGE LA NSR-10", "QUÉ TIENE EL PROYECTO", "QUÉ HACER", "FASE", "NUMERAL NSR-10", "ACTAS DE LA COMISIÓN", "NFPA COMO COMPLEMENTO", "RESPONSABLE", "REVISIÓN"], [[x["tema"], x["estado"], x["exige"], x["tiene"], x["estrategia"], x["fase"], x["nsr"], x["actas"], x["nfpa"], None, "Pendiente"] for x in filas], [30, 14, 58, 26, 56, 18, 32, 40, 58, 22, 14])
+    for i, x in enumerate(filas, 6): ws[f"B{i}"].fill = relleno({"Cumple": "C6E0B4", "No cumple": "F8CBAD", "Por verificar": "FFE699", "Exigencia": "DDEBF7"}.get(x["estado"], "D9D9D9")); ws[f"A{i}"].font = Font(name=FUENTE, size=10, bold=True)
+    pon(ws, "A3", "No cumple", "F8CBAD", True); pon(ws, "B3", f'=COUNTIF(B6:B{n},"No cumple")', letra="formula"); pon(ws, "C3", f'="Por verificar: "&COUNTIF(B6:B{n},"Por verificar")&". Revisadas: "&COUNTIF(K6:K{n},"<>Pendiente")&" de {len(filas)}."', letra="formula")
+    dv = DataValidation(type="list", formula1='"Pendiente,Conforme,No aplica,Ajustar"'); ws.add_data_validation(dv); dv.add(f"K6:K{n}"); ws.freeze_panes = "C6"
+    r = n + 3
+    def bloque(nombre, cab, datos):
+        nonlocal r
+        titulo(ws, f"A{r}", nombre); r += 1
+        for j, c in enumerate(cab): pon(ws, f"{L(j + 1)}{r}", c, AZUL, True, True, "FFFFFF")
+        for d in datos:
+            r += 1
+            for j, v in enumerate(d): pon(ws, f"{L(j + 1)}{r}", v)
+        r += 3
+    if sugeridos: bloque("De dónde salen los datos", ["DATO", "VALOR", "FUENTE"], [[t, sugeridos[c]["valor"], sugeridos[c]["fuente"]] for c, t, _ in norma.DATOS if c in sugeridos])
+    if medidas: bloque("Lo medido por piso (aproximado, en metros)", ["PISO", "ESCALERAS", "PLANTA", "ENTRE ESCALERAS", "PUNTO MÁS LEJANO", "RECORRIDO", "DIAGONAL"], [[x["piso"], x["n"], x["plano"], x["separacion"], x["desde"], x["recorrido"], x["diagonal"]] for x in medidas])
+    bloque("Qué se leyó y qué no", ["FUENTE", "", "SECCIONES", "", "ESTADO"], [[a, None, b, None, c] for a, b, c in norma.LEIDO])
+    return ws
+
 PESO = {"Alta": 0, "Media": 1, "Baja": 2}
-def libro(proyecto, lista, advertencias, operador="", base=None, avisos=(), oferta=None, prestadores=(), pisos=(), huecos=()):
+def libro(proyecto, lista, advertencias, operador="", base=None, avisos=(), oferta=None, prestadores=(), pisos=(), huecos=(), chequeo=None):
     """lista: [{piso, cod, nombre, area, tipo, arq: {grupo: {material, modulacion, acabado, nota, plano, estado}}, tec: {disc: (nota, plano)}, nuevo}]
     advertencias: [{prioridad, clase, piso, espacio, tema, que, fuentes, accion, responde}]
     oferta: {entrega, sin: [grupos], dice: [(qué, lo ofrecido, lo que muestran planos o modelo, fuente)]}; prestadores: [(servicio, nombre, municipio o departamento)]
@@ -75,6 +96,7 @@ def libro(proyecto, lista, advertencias, operador="", base=None, avisos=(), ofer
     if base and not {ARQ, TEC} <= set(wb.sheetnames): raise ValueError("El Excel base no trae las hojas de especificaciones esperadas")
     if not base: wb.active.title = ARQ; wb.create_sheet(TEC)
     arq, tec = wb[ARQ], wb[TEC]
+    advertencias = [*advertencias, *norma.advertencias(chequeo[0])] if chequeo else advertencias
     adv = sorted(advertencias, key=lambda a: PESO[a["prioridad"]])
     for i, a in enumerate(adv, 1): a["id"] = f"A{i:02d}"
     if base: vaciar(arq); vaciar(tec)
@@ -140,6 +162,7 @@ def libro(proyecto, lista, advertencias, operador="", base=None, avisos=(), ofer
           lambda x: {"Alta": "F8CBAD", "Media": "FFE699", "Baja": "E2EFDA"}[x[1]])
     if adv: dv = DataValidation(type="list", formula1='"Abierta,Respondida,Cerrada,No aplica"'); ws.add_data_validation(dv); dv.add(f"K4:K{3 + len(adv)}")
 
+    if chequeo: hoja_norma(wb, *chequeo); wb.move_sheet("CHEQUEO NORMATIVO", 1 - wb.index(wb["CHEQUEO NORMATIVO"]))
     ws = wb.create_sheet("RESUMEN PISOS")      # para compras: área por acabado de piso, con fórmula sobre la matriz
     titulo(ws, "A1", "Área por acabado de piso")
     titulo(ws, "A2", "Suma las áreas de la matriz. Sirve para ubicar materiales, no reemplaza las cantidades de obra: no incluye desperdicio, muros ni zócalos.", 10)

@@ -5,6 +5,7 @@ DISC = [("EST", "ESTRUCTURA"), ("BIO", "BIOCLIMÁTICA"), ("ELE", "ELÉCTRICOS"),
         ("RCI", "RED CONTRA INCENDIO"), ("SDI", "RED DETECCIÓN"), ("GAS", "RED GAS")]
 
 # sigla: (norma, qué se tomó de ella, cómo se verificó)
+NFPA = "Leídas en NFPA LiNK el 30-dic-2026 solo las secciones indicadas"
 LEIDA, CITADA, RESUMEN = "Texto de la norma leído el 30-dic-2026", "Citada por conocimiento general: falta cotejar el numeral con la norma vigente", "Valores tomados de una transcripción publicada, no del texto oficial: cotejar antes de diseñar"
 NORMAS = {
  "RETIE": ("RETIE Libro 3, Resolución 40117 de 2024, modificada por la 40284 de 2026", "3.4 espacios de trabajo; 3.17.4 bóvedas; 3.17.7 carga de vehículos; 3.23.2.1 subestaciones interiores; 3.28.1 vivienda; 3.28.3.3 alta concentración; 3.28.4.2 ascensores; 3.28.4.6 piscinas; 3.28.4.7 bombas contra incendio", LEIDA),
@@ -13,8 +14,8 @@ NORMAS = {
  "RA8-014": ("EPM RA8-014, locales de subestación tipo interior", "100 lux, emergencia de 60 min, drenaje, foso, puerta, ventilación, ductos ajenos, extintor", LEIDA),
  "CTS 500": ("Enel CTS 500, local para centros de transformación", "100 lux, acceso de 2,00 m, puerta antipánico hacia afuera, 20 cm²/kVA, sin tuberías ajenas, fuego 3 h con aceite", LEIDA),
  "RITEL": ("RITEL, Resolución CRC 7930 de 2025", "Medidas de salones y gabinetes, puerta, piso, ventilación. Rige para proyectos sin licencia radicada ni preventa al 1 de julio de 2026", LEIDA),
- "NSR-10 J": ("NSR-10, título J", "J.4.3.8: rociadores, tomas fijas y extintores en vivienda multifamiliar; J.4.2: detección", LEIDA),
- "NSR-10 K": ("NSR-10, título K", "K.3.9: 10 lux al piso, 100 lux en escalones y emergencia de 1,5 h; K.3.8.2: puertas de 0,80 m libres", LEIDA),
+ "NSR-10 J": ("NSR-10, título J, con los Decretos 092 de 2011 y 340 de 2012", "J.2.3 a J.2.5: acceso, propagación y división; J.3.3 y J.3.4: resistencia al fuego; J.4.2: detección; J.4.3: rociadores, tomas fijas, hidrantes y extintores", LEIDA),
+ "NSR-10 K": ("NSR-10, título K, con los Decretos 092 de 2011 y 340 de 2012", "K.3.3 a K.3.8: ocupación, salidas, recorridos y escaleras; K.3.9: 10 lux al piso, 100 lux en escalones y emergencia de 1,5 h; K.3.8.2: puertas de 0,80 m libres", LEIDA),
  "NSR-10 B": ("NSR-10, título B", "Cargas vivas según el uso", CITADA),
  "NTC 1500": ("NTC 1500, código colombiano de fontanería, segunda actualización (2004)", "5.11 desagües de piso; 6.6 tanques; 8.10 eyectores; 9.13 condensados; 11.1 sifones; 11.8 a 11.13 trampas", "Leída la versión de 2004. La de 2023 está escaneada y sin texto: cotejar numerales con ella"),
  "NTC 1500-V": ("NTC 1500, práctica general", "Válvulas de corte, puntos previstos y pendientes", CITADA),
@@ -25,8 +26,9 @@ NORMAS = {
  "NTC 3833": ("NTC 3833, evacuación de productos de combustión", "Ducto del calentador", CITADA),
  "NTC 5183": ("NTC 5183, ventilación para calidad de aire", "Aire exterior o extracción según ocupación", CITADA),
  "NTC 6047": ("NTC 6047 y NTC 4145, accesibilidad", "Barras, giro, rampas y pasamanos", CITADA),
- "NFPA 13": ("NTC 2301 y NFPA 13", "Rociadores", CITADA), "NFPA 14": ("NTC 1669 y NFPA 14", "Gabinetes y tomas fijas", CITADA), "NFPA 20": ("NFPA 20", "Cuarto de bombas contra incendio", CITADA),
- "NFPA 10": ("NTC 2885 y NFPA 10", "Extintores portátiles", CITADA), "NFPA 72": ("NFPA 72", "Detección, estaciones manuales y notificación", CITADA),
+ "NFPA 101": ("NFPA 101, edición 2024", "Capítulos 7, 11.8, 12, 24, 28, 30, 36, 38, 40 y 42: complemento de la NSR-10 en evacuación", NFPA),
+ "NFPA 13": ("NTC 2301 y NFPA 13, edición 2025", "Área por montante (4.4)", NFPA), "NFPA 14": ("NTC 1669 y NFPA 14, edición 2024", "Ubicación de tomas (9.5)", NFPA), "NFPA 20": ("NFPA 20, edición 2025", "Cuarto de bombas contra incendio (4.14)", NFPA),
+ "NFPA 10": ("NTC 2885 y NFPA 10", "Extintores portátiles", CITADA), "NFPA 72": ("NFPA 72, edición 2025", "Separación de detectores de humo (17.7.4) y estaciones manuales (17.17.10)", NFPA),
 }
 
 
@@ -74,8 +76,8 @@ R = {   # tipo: {disciplina: [(clase, requisito, norma)]}
  "ELE": [("N", "Hasta 50 m² y 7 kVA, mínimo tres circuitos de 20 A: cocina (puede incluir baño), plancha y lavadora, y alumbrado con tomas generales (3.28.1).", "RETIE"), ("N", "Los circuitos de cocina se dimensionan para al menos una estufa eléctrica, aunque se entregue a gas (3.28.1).", "RETIE"), ("N", "Tomas a máximo 1,80 m medidos sobre el muro; en mesón, a máximo 0,60 m y hasta 0,50 m por encima (210.52).", "NTC 2050"), ("N", "GFCI en mesón, lavadora, baño y a menos de 1,80 m de un lavaplatos (210.8).", "NTC 2050"), ("P", "Tablero con acceso libre, fuera del baño.", "NTC 2050")],
  "TEL": [("N", "Caja PAU de 300 x 300 x 60 mm y cajas por espacio habitable según la categoría de la vivienda.", "RITEL")],
  "HID": [("P", "Agua y desagüe para lavaplatos y lavadora, con válvula de corte general.", "NTC 1500")],
- "RCI": [("N", "Rociadores en la vivienda: no aparecen exigidos por J.4.3.8.1, que habla de corredores y de parqueaderos. Confirmar con el diseñador.", "NSR-10 J")],
- "SDI": [("N", "Detección en cocina y zonas comunes cuando el edificio supera 7 pisos. Confirmar alcance en la vivienda.", "NSR-10 J")],
+ "RCI": [("N", "La vivienda multifamiliar está exenta de rociadores (J.4.3.8.1, Decreto 340 de 2012). NFPA 101 sí los pide.", "NSR-10 J")],
+ "SDI": [("N", "Al menos un detector con sirena en cada vivienda (J.4.2).", "NSR-10 J")],
  "GAS": [("N", "Si hay calentador: ducto de evacuación, y nunca de circuito abierto dentro de baño o dormitorio.", "Gas"), ("N", "Ventilación del recinto y ducto del calentador.", "NTC 3833")]},
 "bano_apto": {
  "BIO": [("P", "Ventana o extracción mecánica con descarga al exterior.", "NTC 5183")],
@@ -108,7 +110,7 @@ R = {   # tipo: {disciplina: [(clase, requisito, norma)]}
 "bombas": {
  "EST": [("P", "Bases de equipos y vibración.", "NSR-10 B")], "BIO": [("N", "Ventilación; con bomba diésel, aire de combustión y salida de gases al exterior.", "NFPA 20")],
  "ELE": [LUZ, ("N", "Bomba contra incendio con alimentación propia o planta, conductores protegidos por 2 h y sin protección de falla a tierra (3.28.4.7).", "RETIE"), ("N", "Iluminación de emergencia y espacio de trabajo frente al controlador.", "NFPA 20"), ("P", "Tomacorriente de servicio GFCI.", "NTC 2050")],
- "HID": [("N", "Si no desagua por gravedad, pozo eyector con mínimo dos bombas (8.10.4).", "NTC 1500"), SIF], "RCI": [("N", "Recinto protegido contra fuego y con acceso directo para bomberos.", "NFPA 20"), EXT], "SDI": [("N", "Supervisión de la bomba y sus válvulas en la central.", "NFPA 72")]},
+ "HID": [("N", "Si no desagua por gravedad, pozo eyector con mínimo dos bombas (8.10.4).", "NTC 1500"), SIF], "RCI": [("N", "Muros de 2 h, o 1 h si todo el edificio lleva rociadores. Acceso desde el exterior o por corredor protegido, y sin usos ajenos (4.14).", "NFPA 20"), EXT], "SDI": [("N", "Supervisión de la bomba y sus válvulas en la central.", "NFPA 72")]},
 "subestacion": {
  "RCI": [("P", "Extintor de CO2 o polvo químico, preferiblemente fuera del local y sobre la ruta de salida.", "NFPA 10")], "SDI": [("P", "Detector de humo o térmico, según el criterio del operador.", "NFPA 72")], "GAS": [("N", "No pueden pasar tuberías de gas.", "@OP")]},
 "celdas": {},
@@ -122,14 +124,14 @@ R = {   # tipo: {disciplina: [(clase, requisito, norma)]}
 "parqueadero": {
  "EST": [("N", "Carga viva de garaje.", "NSR-10 B")], "BIO": [("P", "Ventilación natural suficiente, o extracción con control de CO si es cerrado.", "NTC 5183")],
  "ELE": [LUZ, EMERG, ("N", "Si hay carga de vehículos: circuito dedicado de mínimo 20 A y salida entre 0,45 y 1,20 m de altura (3.17.7).", "RETIE")], "HID": [("P", "Sifones o cárcamos, con trampa de grasa y arena donde se laven vehículos (11.10).", "NTC 1500")],
- "RCI": [("N", "Rociadores y tomas fijas si el parqueadero está bajo vivienda multifamiliar.", "NSR-10 J"), EXT], "SDI": [("P", "Estación manual y notificación en salidas.", "NFPA 72")]},
+ "RCI": [("N", "Tomas fijas y mangueras si está enterrado bajo vivienda. Con más de 1000 m², división con muros cortafuego o rociadores (J.2.5.1).", "NSR-10 J"), EXT], "SDI": [("P", "Estación manual y notificación en salidas.", "NFPA 72")]},
 "escalera": {
- "EST": [("N", "Carga viva de escalera.", "NSR-10 B")], "ELE": [("N", "100 lux en los escalones y emergencia por 1,5 h.", "NSR-10 K")], "HID": [("P", "Sin redes ajenas al servicio de la escalera.", "NSR-10 K")],
- "RCI": [("N", "Toma fija para bomberos en edificios de más de cinco pisos o 15 m.", "NSR-10 J")], "SDI": [("P", "Detector en la parte alta y señal de salida.", "NFPA 72")], "GAS": [("P", "Sin tubería ni medidores de gas.", "Gas")]},
+ "EST": [("N", "Huella desde 0,28 m, contrahuella de 0,10 a 0,18 m y ancho de 1,20 m con más de 50 personas (K.3.8.3).", "NSR-10 K"), ("N", "Carga viva de escalera.", "NSR-10 B")], "ELE": [("N", "100 lux en los escalones y emergencia por 1,5 h.", "NSR-10 K")], "HID": [("P", "Sin redes ajenas al servicio de la escalera.", "NSR-10 K")],
+ "RCI": [("N", "Salida interior encerrada y con puerta cortafuego. Sin ductos ajenos adentro.", "NSR-10 K"), ("P", "Toma de 65 mm en el descanso de cada piso, entre 0,90 y 1,50 m de altura (9.5).", "NFPA 14")], "SDI": [("P", "Detector en la parte alta y señal de salida.", "NFPA 72")], "GAS": [("P", "Sin tubería ni medidores de gas.", "Gas")]},
 "ascensor": {"EST": [("P", "Cargas de gancho, foso y sobrerrecorrido según el fabricante.", "NSR-10 B")], "ELE": [("N", "Alumbrado de cabina en circuito propio. En foso, interruptor al alcance de la puerta y toma de 20 A con GFCI. En cuarto de máquinas, toma doble de 20 A (3.28.4.2).", "RETIE"), ("N", "Los alimentadores generales van fuera del pozo (3.28.4.2).", "RETIE")], "HID": [("P", "Achique o drenaje del foso, sin conexión directa al desagüe.", "NTC 1500")], "SDI": [("P", "Detector en hall para el llamado de emergencia.", "NFPA 72")]},
 "hall": {
  "ELE": [LUZ, EMERG, ("P", "Tomacorrientes para aseo.", "NTC 2050")], "TEL": [("N", "Gabinete de piso con tomacorriente doble de 15 A cuando la red lo requiera.", "RITEL")],
- "RCI": [("N", "Rociadores en corredores si el edificio supera 7 pisos; gabinetes de 38 mm si supera 15 m de altura.", "NSR-10 J"), EXT], "SDI": [("N", "Detectores de humo con alarma si el edificio supera 7 pisos.", "NSR-10 J"), ("P", "Estación manual en cada salida.", "NFPA 72")]},
+ "RCI": [("N", "Gabinetes y tomas fijas según el uso; en vivienda multifamiliar, en todos los pisos (J.4.3.8.2).", "NSR-10 J"), EXT], "SDI": [("N", "En vivienda, detección automática con más de 24 apartamentos o gran altura, con sensor cada 30 m de recorrido (J.4.2).", "NSR-10 J"), ("P", "Detectores cada 9,1 m como referencia (17.7.4) y estación manual a 1,5 m o menos de cada salida (17.17.10).", "NFPA 72")]},
 "lobby": {"ELE": [LUZ, EMERG, ("P", "Tomacorrientes, control de acceso y puertas.", "NTC 2050")], "TEL": [("P", "Citofonía, control de acceso y cámaras.", "RITEL")], "RCI": [EXT], "SDI": [("P", "Central o repetidor de alarma en el puesto atendido.", "NFPA 72")]},
 "oficina": {"BIO": [("P", "Ventana operable o ventilación mecánica.", "NTC 5183")], "ELE": [LUZ, ("P", "Tomacorrientes por puesto de trabajo.", "NTC 2050")], "TEL": [("P", "Voz y datos por puesto. Caja PAU de la copropiedad, de preferencia en administración.", "RITEL")], "RCI": [EXT], "SDI": [("P", "Detector de humo.", "NFPA 72")]},
 "reunion": {"EST": [("N", "Carga viva de lugar de reunión.", "NSR-10 B")], "BIO": [("N", "Aire exterior según ocupación.", "NTC 5183")], "ELE": [LUZ, EMERG, ("P", "Tomacorrientes generales y de equipos audiovisuales.", "NTC 2050")], "TEL": [("P", "Datos y televisión.", "RITEL")], "RCI": [EXT], "SDI": [("P", "Detector de humo y notificación audible y visible.", "NFPA 72")]},
@@ -141,7 +143,7 @@ R = {   # tipo: {disciplina: [(clase, requisito, norma)]}
 "jardin": {"EST": [("P", "Peso del sustrato saturado.", "NSR-10 B")], "ELE": [("P", "Iluminación exterior.", "NTC 2050"), IP], "HID": [("P", "Riego y drenaje con filtro.", "NTC 1500")]},
 "gimnasio_ext": {"EST": [("P", "Impacto y anclajes de equipos y mallas.", "NSR-10 B")], "ELE": [LUZ, IP], "HID": [("P", "Pendiente y sifones.", "NTC 1500")]},
 "no_transitable": {"EST": [("N", "Carga viva de cubierta y de equipos.", "NSR-10 B")], "HID": [("P", "Pendientes, sifones y rebose de emergencia.", "NTC 1500")], "ELE": [("P", "Protección contra rayos según el estudio de riesgo.", "RETIE")]},
-"deposito": {"BIO": [("P", "Rejilla o ventilación.", "NTC 5183")], "ELE": [LUZ, ("P", "Tomacorriente de servicio.", "NTC 2050")], "RCI": [EXT], "SDI": [("P", "Detector de humo; en vivienda alta, exigible en depósitos de más de 50 m².", "NSR-10 J")]},
+"deposito": {"BIO": [("P", "Rejilla o ventilación.", "NTC 5183")], "ELE": [LUZ, ("P", "Tomacorriente de servicio.", "NTC 2050")], "RCI": [EXT], "SDI": [("P", "Detector de humo.", "NFPA 72")]},
 "muelle": {"EST": [("P", "Impacto de vehículos y defensas.", "NSR-10 B")], "ELE": [LUZ, IP, ("P", "Potencia para niveladora y puertas.", "NTC 2050")], "HID": [("P", "Cárcamo y pendiente.", "NTC 1500")], "RCI": [EXT], "SDI": [("P", "Detección y estación manual.", "NFPA 72")]},
 "nave": {"EST": [("N", "Carga según proceso, estantería y montacargas.", "NSR-10 B")], "BIO": [("P", "Renovación de aire según el proceso.", "NTC 5183")], "ELE": [LUZ, EMERG, ("P", "Fuerza según lista de equipos.", "NTC 2050")], "HID": [("N", "Interceptor si el proceso bota grasa, arena, combustible o químicos (11.8).", "NTC 1500")], "RCI": [("N", "Protección según el riesgo de la carga almacenada.", "NFPA 13"), EXT], "SDI": [("P", "Detección según altura y proceso.", "NFPA 72")]},
 "frio": {"ELE": [("P", "Luminaria para baja temperatura, resistencia de puerta y alarma de persona atrapada.", "NTC 2050")], "HID": [("N", "Desagüe indirecto, con sifón y ventilación (5.11.3 y 9.13).", "NTC 1500")], "RCI": [("P", "Rociador seco o anticongelante.", "NFPA 13")]},
