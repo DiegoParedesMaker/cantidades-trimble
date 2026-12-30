@@ -230,6 +230,11 @@ export function leerPlanta(dibujo, recortador, op = {}) {
   }).filter(r => r.z - r.a > .05 || (avisa("ALTA", `${r.nombre}: sus líneas no cierran una región. No se modeló.`, [r.x, r.y]), false));
   // El mismo nombre rotulado dos veces en la misma franja es una sola viga.
   const unicas = vigas.filter((r, i) => !vigas.slice(0, i).some(q => q.nombre === r.nombre && q.vertical === r.vertical && Math.abs(q.c0 - r.c0) < .02 && Math.abs(q.a - r.a) < .05 && Math.abs(q.z - r.z) < .05));
+  // Dos vigas de distinto ancho seguidas en la misma franja (V-B de 0,40 y V-B' de 0,30): la angosta cabe dentro de la ancha y no debe invadirla.
+  for (const r of unicas) for (const w of unicas) if (w.vertical === r.vertical && w.b > r.b + .02 && r.c0 > w.c0 - .02 && r.c1 < w.c1 + .02) {
+    const s = (r.vertical ? r.y : r.x) + r.largo / 2;
+    if (s > w.z) r.a = Math.max(r.a, w.z); else if (s < w.a) r.z = Math.min(r.z, w.a);
+  }
   // En los cruces el concreto queda en la viga más alta; si empatan, en la más ancha y luego en la más larga.
   unicas.sort((p, q) => q.h - p.h || q.b - p.b || (q.z - q.a) - (p.z - p.a));
   let ocupado = macizos.length ? recortador.union(...macizos) : [];
