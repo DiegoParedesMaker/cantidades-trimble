@@ -80,6 +80,9 @@ async function imagen(bytes) {
   return { clase: "imagen", vistas: 1, textos: b.lista(), total: b.total };
 }
 
+// Dónde está cada texto, para quien necesite ubicar espacios. La «y» crece hacia abajo.
+const lugares = (v, s) => v.filter(o => /\p{L}|\d/u.test(o.t)).slice(0, 12000).map(o => [o.t, Math.round(o.x * 100) / 100, Math.round(o.y * s * 100) / 100, +o.h.toFixed(3), o.p, Math.round((o.g || 0) * 57.3)]);
+
 let pdfjs;
 class Lienzos {                                                     // pdf.js pide lienzos de pantalla; aquí no hay pantalla
   create(w, h) { const canvas = new OffscreenCanvas(w, h); return { canvas, context: canvas.getContext("2d", { willReadFrequently: true }) }; }
@@ -87,7 +90,7 @@ class Lienzos {                                                     // pdf.js pi
   destroy(o) { o.canvas.width = o.canvas.height = 0; o.canvas = o.context = null; }
 }
 class Filtros { addFilter() { return "none"; } addHCMFilter() { return "none"; } addAlphaFilter() { return "none"; } addLuminosityFilter() { return "none"; } addKnockoutFilter() { return "none"; } addHighlightHCMFilter() { return "none"; } addSelectionHCMFilter() { return "none"; } addSelectionFilter() { return "none"; } destroy() {} }
-async function pdf(bytes) {
+async function pdf(bytes, donde) {
   pdfjs ??= (async () => { globalThis.pdfjsWorker = await import(PDFJS + "pdf.worker.min.mjs"); return import(PDFJS + "pdf.min.mjs"); })();
   const doc = await (await pdfjs).getDocument({ data: bytes, disableFontFace: true, useSystemFonts: false, verbosity: 0, wasmUrl: PDFJS.replace("build/", "wasm/"), CanvasFactory: Lienzos, FilterFactory: Filtros }).promise;
   const b = new Bolsa(), n = doc.numPages, sitio = [], porVer = [];
@@ -131,11 +134,11 @@ async function pdf(bytes) {
       } catch (e) { fallo = String(e?.message || e).slice(0, 160); if (!vistas) break; }
     }
   } finally { await doc.loadingTask.destroy(); }
-  return { clase: "pdf", paginas: n, leidas: Math.min(n, MAX_PAGINAS), vacias, porVer: porVer.length, vistas, fallo, grande: ancho > 1000, rotulo: ancho > 1000 ? rotulos(sitio) : [], textos: b.lista(), total: b.total };
+  return { clase: "pdf", paginas: n, leidas: Math.min(n, MAX_PAGINAS), vacias, porVer: porVer.length, vistas, fallo, grande: ancho > 1000, rotulo: ancho > 1000 ? rotulos(sitio) : [], sitio: donde && lugares(sitio, -1), textos: b.lista(), total: b.total };
 }
 
 let cad;
-async function dwg(bytes) {
+async function dwg(bytes, donde) {
   if (!/^AC10\d\d/.test(String.fromCharCode(...bytes.subarray(0, 6)))) throw new Error("está dañado o no es un DWG");
   const { LibreDwg, Dwg_File_Type } = await import(LIBREDWG + "dist/libredwg-web.js");
   const lib = await (cad ??= LibreDwg.create(LIBREDWG + "wasm"));
@@ -176,7 +179,7 @@ async function dwg(bytes) {
     }
   }
   const capas = (db.tables?.LAYER?.entries || []).map(l => l.name).filter(Boolean).slice(0, 300), hojas = Object.values(db.objects?.LAYOUT || {}).map(l => l.layoutName).filter(t => t && !/^(model|layout\d+|presentaci[oó]n\d+)$/i.test(t));
-  return { clase: "dwg", paginas: Math.max(1, hojas.length), objetos, capas, hojas, uso: mas(uso), insertos: mas(insertos), rotulo: [...delRotulo.slice(0, 80), ...rotulos(sitio.filter(o => enHoja(o.p)))], externas: bloques.filter(r => r.xrefPath).map(r => r.name).slice(0, 20), textos: b.lista(), total: b.total };
+  return { clase: "dwg", paginas: Math.max(1, hojas.length), objetos, capas, hojas, uso: mas(uso), insertos: mas(insertos), rotulo: [...delRotulo.slice(0, 80), ...rotulos(sitio.filter(o => enHoja(o.p)))], externas: bloques.filter(r => r.xrefPath).map(r => r.name).slice(0, 20), sitio: donde && lugares(sitio.filter(o => enHoja(o.p)), -1), textos: b.lista(), total: b.total };
 }
 
 const unicode = s => s.replace(/\\X2\\([0-9A-F]+)\\X0\\/g, (_, h) => h.match(/.{4}/g).map(x => String.fromCharCode(parseInt(x, 16))).join("")).replace(/\\X\\([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
@@ -265,12 +268,12 @@ async function oficina(bytes, ext) {
 }
 
 // Un plano puede traer caracteres de control escondidos y Excel no los admite.
-export const contenido = async (nombre, bytes) => JSON.parse(JSON.stringify(await abrir(nombre, bytes)), (k, v) => typeof v === "string" ? v.replace(/[\x00-\x1f\x7f\ufffe\uffff]/g, " ") : v);
-async function abrir(nombre, bytes) {
+export const contenido = async (nombre, bytes, donde) => JSON.parse(JSON.stringify(await abrir(nombre, bytes, donde)), (k, v) => typeof v === "string" ? v.replace(/[\x00-\x1f\x7f\ufffe\uffff]/g, " ") : v);
+async function abrir(nombre, bytes, donde) {
   const ext = nombre.split(".").pop().toLowerCase();
-  if (ext === "pdf") return pdf(bytes);
+  if (ext === "pdf") return pdf(bytes, donde);
   if (/^(jpe?g|png|webp|bmp)$/.test(ext)) return imagen(bytes);
-  if (ext === "dwg") return dwg(bytes);
+  if (ext === "dwg") return dwg(bytes, donde);
   if (ext === "ifc") return ifc(bytes);
   if (/^(docx|xlsx|xlsm|pptx)$/.test(ext)) return oficina(bytes, ext);
   if (ext === "xlsb") return xlsb(bytes);

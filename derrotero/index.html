@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Derrotero de diseño</title>
+<style>
+body{font:14px/1.4 "Open Sans",system-ui,sans-serif;color:#252a2e;background:#fff;margin:0;padding:12px;max-width:1200px}
+h1{font-size:18px;margin:0 0 8px}h2{font-size:15px;margin:18px 0 6px}h3{font-size:14px;margin:12px 0 4px}
+#status{position:sticky;top:0;z-index:2;margin:0 0 8px;padding:8px;background:#e8f1f8;border-left:4px solid #0063a3;overflow-wrap:anywhere}#status.bad{background:#fbeaea;border-color:#ab1f26}
+[hidden]{display:none!important}
+button,input,select{font:inherit}input[type=text],input[type=number],select{padding:4px;border:1px solid #6a6e79;border-radius:3px;max-width:100%;box-sizing:border-box}input[type=number]{width:60px}
+.b{padding:7px 12px;margin:0 6px 8px 0;border:1px solid #0063a3;border-radius:3px;background:#fff;color:#0063a3;cursor:pointer}
+.b.main{background:#0063a3;color:#fff}.stop{padding:4px 10px}progress{width:min(420px,100%)}.b:disabled{opacity:.5;cursor:default}
+.link{border:0;background:none;padding:2px 0;color:#0063a3;cursor:pointer;text-align:left}.link:hover{text-decoration:underline}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:5px 6px;text-align:left;border-bottom:1px solid #e0e1e9;vertical-align:top}thead th{background:#0063a3;color:#fff}.n{text-align:right;font-variant-numeric:tabular-nums}
+.checks label{display:block;padding:2px 0}.checks small,td small{color:#585c65}
+details{margin:0 0 8px;border:1px solid #e0e1e9;padding:4px 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
+#items{list-style:none;margin:0 0 8px;padding:0;border:1px solid #e0e1e9;max-height:300px;overflow:auto}#items li{padding:5px 8px;border-bottom:1px solid #e0e1e9}body.pc .online,body:not(.pc) .offline{display:none}
+#big{font-size:28px;font-weight:700;color:#0063a3;margin:0}
+.st{white-space:nowrap;font-weight:600}.st.Abierto{color:#ab1f26}.st.curso{color:#8a5300}.st.Completado{color:#1e6b2e}
+.item{border-top:1px solid #e0e1e9;padding:6px 0;overflow-wrap:anywhere}.item p{margin:2px 0}.tag{background:#fff2cc;padding:0 4px;border-radius:3px;font-size:12px}
+.assign{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0}.assign input{flex:1 1 260px}
+:focus-visible{outline:3px solid #fbad26;outline-offset:1px}#version{color:#585c65;font-size:11px}
+.q{display:grid;grid-template-columns:minmax(180px,1fr) minmax(200px,1.4fr);gap:4px 14px;padding:8px 0;border-top:1px solid #e0e1e9}.q small{color:#585c65;display:block}@media(max-width:620px){.q{grid-template-columns:1fr}}
+.opts{display:flex;flex-wrap:wrap;gap:4px;border:0;margin:0;padding:0;align-items:center}.o{padding:6px 11px;border:1px solid #6a6e79;border-radius:3px;background:#fff;color:#252a2e;cursor:pointer;text-align:left}.o[aria-pressed=true]{background:#0063a3;border-color:#0063a3;color:#fff}.o:disabled{opacity:.5}
+.from{display:inline-block;background:#e8f1f8;color:#004f83;padding:1px 6px;border-radius:3px;font-size:12px}.from.duda{background:#fff2cc;color:#7a4a00}
+.Alta{color:#ab1f26;font-weight:600}.Media{color:#7a4a00;font-weight:600}.Baja{color:#1e6b2e;font-weight:600}
+#types .o{font-size:15px;padding:10px 14px}
+</style>
+</head>
+<body>
+<h1>Derrotero de diseño</h1>
+<p id="status" role="status">Conectando…</p>
+<div id="auth" hidden>
+  <p>El aplicativo necesita tu permiso para leer los archivos de este proyecto. Trimble lo pide una sola vez por persona.</p>
+  <ol>
+    <li>Pulsa <b>Reintentar autorización</b> y acepta el aviso que muestra Trimble.</li>
+    <li>Si el aviso no aparece, el permiso quedó rechazado. Pulsa <b>Abrir configuración de extensiones</b>, busca Derrotero de diseño y restablece o permite allí su acceso.</li>
+    <li>Vuelve a este menú y pulsa otra vez <b>Reintentar autorización</b>.</li>
+  </ol>
+  <button class="b main" id="retry">Reintentar autorización</button><button class="b" id="settings">Abrir configuración de extensiones</button>
+</div>
+<details id="local" class="offline"><summary>Usar una carpeta de este computador</summary>
+  <label>Carpeta del proyecto, con 01_COMPARTIDA, 02_PUBLICADA y 03_GENERAL <input type="file" id="folder" webkitdirectory multiple></label></details>
+
+<div id="work" hidden>
+  <p><span id="count"></span> <button class="b online" id="reread">Volver a leer Trimble</button><button class="b" id="diag">Descargar diagnóstico</button></p>
+  <p><small>El diagnóstico es un archivo para compartir y mejorar el aplicativo. Dice qué se leyó, qué se propuso y por qué. Incluye nombres de archivos, espacios y algunos textos de los planos. No incluye los planos ni tu acceso a Trimble.</small></p>
+
+  <h2>1. Lo que dice la arquitectura</h2>
+  <div id="reading" hidden><p id="readtext"></p><progress id="readbar" aria-label="Archivos leídos"></progress> <button class="stop" id="stop">Detener lectura</button></div>
+  <p id="readnote"></p>
+  <p><button class="b" id="readall">Leer la arquitectura</button></p>
+
+  <h2>2. Datos del proyecto</h2>
+  <p>Lo que se pudo leer ya viene seleccionado, con su fuente. Revísalo y ajusta lo que haga falta.</p>
+  <h3>Tipo de proyecto</h3>
+  <div class="opts" id="types" role="group" aria-label="Tipo de proyecto"></div>
+  <p id="typenote"></p>
+  <p id="template"></p>
+  <p><label>Cargar las plantillas del derrotero desde este computador <input type="file" id="templates" accept=".xlsx" multiple></label></p>
+  <div id="form" hidden>
+    <div id="questions"></div>
+    <h3>Disciplinas que aplican</h3>
+    <p>Pulsa una para activarla o quitarla. Lo que quede sin marcar sale del derrotero y del cronograma.</p>
+    <div class="opts" id="disciplines" role="group" aria-label="Disciplinas"></div>
+    <details id="bim"><summary>Qué pisos y zonas se modelan</summary>
+      <div class="scroll"><table><thead><tr><th>Grupo<th>Pisos<th>Zonas<th>Por modelar<th>Días de modelado<th>¿Se modela?</tr></thead><tbody id="groups"></tbody></table></div>
+      <div id="floorsbox"><p>Un piso que se copia del tipo no suma días de modelado.</p>
+      <div class="scroll"><table><thead><tr><th>Piso<th>Clasificación<th>Modelado</tr></thead><tbody id="floors"></tbody></table></div></div></details>
+
+    <h2>3. Hoja de ruta</h2>
+    <p id="routenote"></p>
+    <div class="scroll"><table><thead><tr><th>Fase<th class="n">Actividades<th class="n">Días hábiles<th>Inicio<th>Fin</tr></thead><tbody id="route"></tbody></table></div>
+    <p>Los días de cada actividad son supuestos por calibrar. Para ajustarte a un plazo, escribe las semanas de cada fase en Tiempos.</p>
+    <p><button class="b main" id="getroute">Descargar derrotero y cronograma</button><button class="b online" id="putroute">Guardar en Trimble</button></p>
+  </div>
+
+  <h2>4. Especificaciones por espacio</h2>
+  <p>Un solo Excel con dos matrices: la de arquitectura (pisos, muros, enchapes, zócalos, cielos, puertas) y la técnica, con lo que cada espacio puede requerir por norma. Trae las advertencias de lo que falta o no coincide. Es un prediligenciamiento: lo revisa cada diseñador.</p>
+  <p id="specnote">Primero lee la arquitectura.</p>
+  <div id="specs" hidden>
+    <p><label>Operador de red eléctrica <select id="operator"></select></label> <label>Formato <select id="format"></select></label></p>
+    <div id="warnings"></div>
+    <details id="spacesbox"><summary id="spacessum"></summary>
+      <p>Corrige el nombre o el tipo de cada espacio: el tipo decide los requisitos técnicos. Quita lo que no sea un recinto y agrega lo que falte.</p>
+      <p><label>Piso <select id="floorpick"></select></label> <button class="b" id="addspace">Agregar espacio</button></p>
+      <div class="scroll"><table><thead><tr><th>Espacio<th>Tipo<th class="n">Área (m2)<th>De dónde sale<th>Quitar</tr></thead><tbody id="spaces"></tbody></table></div></details>
+    <p><button class="b main" id="getspecs">Descargar especificaciones</button><button class="b online" id="putspecs">Guardar en Trimble</button></p>
+  </div>
+  <p class="online"><label>Carpeta de Trimble para guardar <select id="dest"></select></label></p>
+  <p><small>Nada se reemplaza en Trimble: si ya existe un archivo con ese nombre, se guarda como una versión nueva con otro número. Si el Excel no muestra valores al abrirlo, pulsa <b>Habilitar edición</b>.</small></p>
+</div>
+<p id="version"></p>
+
+<script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
+<script>
+const VERSION = "1", READER = "1";      // READER cambia solo si cambia la lectura: así no se vuelve a abrir todo
+const $ = id => document.getElementById(id);
+const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
+const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const plain = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+const day = t => new Date(t + "T12:00").toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric" });
+
+let title = "", ws, project, base, rootId, folders = [], files = [], busy = false;
+// Una sola tarea a la vez; los botones quedan apagados mientras corre.
+const task = fn => async () => {
+  if (busy) return;
+  busy = true; document.querySelectorAll(".b").forEach(b => b.disabled = true);
+  try { await fn(); } catch (e) { note(e.stack || e); say(e.message || String(e), true); }
+  finally { busy = false; document.querySelectorAll(".b").forEach(b => b.disabled = false); }
+};
+
+// GitHub Pages deja la página 10 minutos en caché: si hay una versión nueva, se recarga con otra dirección.
+async function checkVersion() {
+  $("version").textContent = `Versión ${VERSION}`;
+  try {
+    const { version } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
+    const url = new URL(location.href);
+    if (version === VERSION || url.searchParams.get("v") === version) return true;
+    url.searchParams.set("v", version);
+    location.replace(url);
+    return false;
+  } catch { return true; }
+}
+
+let waiters = [], token, tokenAt = 0;
+function getToken() {
+  if (!token || Date.now() - tokenAt > 240000) { tokenAt = Date.now(); token = askToken(); token.catch(() => { token = undefined; }); }
+  return token;
+}
+const isToken = t => /^[^.\s]+\.[^.\s]+\.[^.\s]+$/.test(t);
+// Trimble responde "pending" mientras muestra el aviso, el acceso si ya se aceptó, y "denied" siempre que se haya rechazado una vez.
+async function askToken() {
+  const asked = new Promise((done, fail) => { waiters.push(done); setTimeout(() => fail(new Error("Trimble no recibió respuesta al aviso de autorización.")), 120000); });
+  asked.catch(() => {});
+  let value = await ws.extension.requestPermission("accesstoken");
+  if (value === "pending") { $("auth").hidden = false; say("Trimble está pidiendo tu autorización: acepta el aviso para leer los archivos."); value = await asked; }
+  $("auth").hidden = isToken(value);
+  if (value === "denied") throw new Error("El permiso para leer los archivos aparece como rechazado en Trimble.");
+  if (!isToken(value)) throw new Error("Trimble no entregó el permiso para leer los archivos.");
+  return value;
+}
+
+// El acceso solo se envía a servidores de Trimble Connect.
+async function api(url, post) {
+  url = new URL(url, base);
+  if (url.protocol !== "https:" || !url.hostname.endsWith(".connect.trimble.com")) throw new Error("Servidor de Trimble inesperado.");
+  const headers = { Authorization: "Bearer " + await getToken() };
+  if (post) headers["Content-Type"] = "application/json";
+  let r = await fetch(url, post ? { method: "POST", headers, body: JSON.stringify(post) } : { headers });
+  if (post && r.status === 403) throw new Error("Trimble no te da permiso de escritura en esa carpeta. Escoge otra o descarga el Excel.");
+  if (!post && (r.status === 429 || r.status >= 500)) { await new Promise(done => setTimeout(done, 2000)); r = await fetch(url, { headers }); }
+  if (!r.ok) throw new Error(`Trimble respondió ${r.status} al ${post ? "guardar el archivo" : "consultar los archivos"}.`);
+  return { body: await r.json(), next: r.headers.get("Link")?.match(/<([^>]+)>;\s*rel="?next/i)?.[1] };
+}
+
+async function listFolder(id) {
+  const list = [];
+  let url = `folders/${encodeURIComponent(id)}/items`;
+  while (url) { const { body, next } = await api(url); list.push(...(Array.isArray(body) ? body : body.items || [])); url = next; }
+  return list;
+}
+
+// Recorre todas las carpetas, seis a la vez. Si una falla, se detiene: un listado incompleto daría un avance falso.
+async function walk(rootId) {
+  const found = [], queue = [{ id: rootId, path: "" }];
+  let active = 0, read = 0;
+  folders = [];
+  await new Promise((done, fail) => {
+    const next = () => {
+      if (!queue.length && !active) return done();
+      while (active < 6 && queue.length) {
+        const f = queue.shift(); active++;
+        listFolder(f.id).then(list => {
+          for (const i of list) {
+            const name = i.name || i.nm || "", path = f.path + name;
+            if (!i.id || !name) continue;
+            if (!/^(FOLDER|DIR)/i.test(i.type || i.tp || "")) found.push({ id: i.id, versionId: i.versionId, name, ruta: path, size: i.size, parentId: f.id, modified: i.modifiedOn || "" });
+            else if (!/ARCHIVAD/i.test(name) || f.path) { folders.push({ id: i.id, ruta: path }); queue.push({ id: i.id, path: path + "/" }); }
+          }
+          active--; read++;
+          say(`Leyendo el proyecto: ${read} carpetas y ${found.length} archivos…`);
+          next();
+        }).catch(fail);
+      }
+    };
+    next();
+  });
+  return found;
+}
+
+async function bytesOf(file) {
+  if (file.local) return new Uint8Array(await file.local.arrayBuffer());
+  const version = file.versionId ? `?versionId=${encodeURIComponent(file.versionId)}` : "";
+  const { body: { url } } = await api(`files/fs/${encodeURIComponent(file.id)}/downloadurl${version}`);
+  if (!/^https:/.test(url)) throw new Error(`Trimble no entregó la descarga de ${file.name}.`);
+  let r;                                       // la dirección va firmada: no lleva el acceso
+  try { r = await fetch(url); } catch { throw new Error(`Trimble no dejó descargar ${file.name}. Intenta de nuevo.`); }
+  if (!r.ok) throw new Error(`La descarga de ${file.name} respondió ${r.status}.`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+
+let worker, asks = 0;
+const pending = new Map();
+function engine(op, message = {}) {
+  if (!worker) {
+    worker = new Worker(`lector.js?v=${VERSION}`, { type: "module" });
+    worker.onmessage = ({ data }) => { const p = pending.get(data.id); pending.delete(data.id); data.error ? p?.fail(new Error(data.error)) : p?.done(data); };
+    worker.onerror = () => { worker.terminate(); worker = undefined; pending.forEach(p => p.fail(new Error("No se pudo cargar el motor. Revisa la conexión e intenta de nuevo."))); pending.clear(); };
+  }
+  return new Promise((done, fail) => { const id = ++asks; pending.set(id, { done, fail }); worker.postMessage({ id, op, ...message }); });
+}
+
+// Registro para el diagnóstico. Nunca lleva el acceso ni las direcciones firmadas de descarga.
+const log = [], note = text => { log.push(`${new Date().toISOString().slice(11, 19)} ${String(text).replace(/https?:\/\/\S+/g, "[dirección]")}`); if (log.length > 500) log.shift(); };
+addEventListener("error", e => note("Error: " + e.message));
+addEventListener("unhandledrejection", e => note("Error: " + (e.reason?.message || e.reason)));
+
+// Lo leído y las plantillas quedan en este navegador.
+const store = {
+  open() { return this.db ??= new Promise(done => { const q = indexedDB.open("derrotero", 1); q.onupgradeneeded = () => { q.result.createObjectStore("l"); q.result.createObjectStore("p"); }; q.onsuccess = () => done(q.result); q.onerror = () => done(null); }).catch(() => null); },
+  async run(name, mode, fn) { const db = await this.open(); if (!db) return; return new Promise(done => { try { const q = fn(db.transaction(name, mode).objectStore(name)); q.onsuccess = () => done(q.result); q.onerror = () => done(); } catch { done(); } }); },
+  key: f => [READER, f.id || f.ruta, f.versionId || `${f.size}-${f.local?.lastModified}`].join("|"),
+  get(name, k) { return this.run(name, "readonly", s => s.get(k)); }, put(name, k, v) { return this.run(name, "readwrite", s => s.put(v, k)); },
+  async clean() { for (const k of (await this.run("l", "readonly", s => s.getAllKeys()) || []).filter(k => !k.startsWith(READER + "|"))) await this.run("l", "readwrite", s => s.delete(k)); }
+};
+
+// ---------- 1. Lectura de la arquitectura ----------
+const LIMIT = { pdf: 120, dwg: 60, ifc: 400, docx: 60 };
+const extOf = f => f.name.split(".").pop().toLowerCase();
+const reads = new Map();
+let reader, turn = 0, found;                   // found: lo que se detectó
+// Arquitectura por carpeta o por nombre, y las memorias descriptivas. Si un plano está en Publicada y en Compartida, se lee el publicado.
+function architecture() {
+  const mine = files.filter(f => LIMIT[extOf(f)] && !/ARCHIVAD/i.test(f.ruta) && (/^0\d_[^/]+\/ARQ\//i.test(f.ruta) || /(^|[^A-Z])ARQ(UITECT|[^A-Z]|$)/.test(plain(f.ruta)) || /MEMORIA.*(DESCRIPTIVA|ARQ)/.test(plain(f.name))));
+  const list = mine.some(f => extOf(f) !== "docx") ? mine : files.filter(f => LIMIT[extOf(f)] && !/ARCHIVAD/i.test(f.ruta) && !/^0\d_[^/]+\/[A-Z]{3}\//.test(f.ruta)), by = new Map();
+  for (const f of list) { const k = plain(f.name), o = by.get(k); if (!o || /^02_/.test(f.ruta)) by.set(k, f); }
+  const first = f => /PLANTA|CUADRO|ACABADO|ESPECIFICACI/.test(plain(f.name)) ? 0 : 1;
+  return [...by.values()].sort((a, b) => first(a) - first(b) || (a.size || 0) - (b.size || 0));
+}
+function readOne(state, slot, file, bytes) {
+  const w = state.workers[slot] ??= new Worker(`abrir.js?v=${VERSION}`, { type: "module" }), turno = ++turn;
+  return new Promise(done => {
+    const end = (v, kill) => { clearTimeout(clock); if (kill) { w.terminate(); state.workers[slot] = undefined; } done(v); };
+    const clock = setTimeout(() => end({ error: "tardó más de tres minutos en abrir" }, true), 180000);
+    w.onmessage = ({ data }) => { if (data?.turno === turno) end(data.lectura); };      // el lector de PDF también manda mensajes suyos
+    w.onerror = () => end({ error: "el lector se detuvo al abrirlo" }, true);
+    w.postMessage({ turno, nombre: file.name, bytes }, [bytes.buffer]);
+  });
+}
+async function readContents() {
+  if (reader) return;
+  const all = architecture(), list = all.filter(f => !reads.has(f.ruta) || reads.get(f.ruta).retry), total = list.length, t0 = Date.now(), state = reader = { workers: [], stop: false };
+  if (!all.length) { reader = undefined; $("readnote").textContent = "No encontré planos ni modelos de arquitectura en PDF, DWG o IFC. Responde las preguntas a mano."; return drawSpecs(); }
+  let done = 0;
+  $("reading").hidden = false; $("readall").hidden = true; $("readbar").max = total || 1; $("stop").disabled = false;
+  const draw = () => { $("readbar").value = done; $("readtext").textContent = `Leyendo la arquitectura: ${done} de ${total} archivos. Puedes ir respondiendo.`; };
+  draw(); await store.clean();
+  await Promise.all([0, 1, 2].map(async slot => {
+    while (list.length && !state.stop) {
+      const f = list.shift(), t = Date.now(), key = store.key(f);
+      let v = await store.get("l", key);
+      if (!v) {
+        if (f.size > LIMIT[extOf(f)] * 1e6) v = { error: `pesa más de ${LIMIT[extOf(f)]} MB` };
+        else {
+          try { v = await readOne(state, slot, f, await bytesOf(f)); } catch (e) { v = { error: e.message, retry: true }; }      // falló la descarga: se intenta de nuevo
+          v.ms = Date.now() - t; if (!v.retry) await store.put("l", key, v);
+        }
+      }
+      if (state !== reader) return;
+      if (v.error) note(`${f.ruta}: ${v.error}`);
+      reads.set(f.ruta, v); done++; draw();
+    }
+  }));
+  state.workers.forEach(w => w?.terminate());
+  if (state !== reader) return;                                      // se volvió a leer el proyecto: esta lectura ya no vale
+  reader = undefined; $("reading").hidden = true; $("readall").hidden = false; $("readall").textContent = list.length ? "Seguir leyendo la arquitectura" : "Volver a revisar la arquitectura";
+  note(`Lectura: ${done} de ${total} en ${Math.round((Date.now() - t0) / 1000)} s${state.stop ? ", detenida" : ""}`);
+  while (busy) await new Promise(r => setTimeout(r, 300));
+  await task(understand)();
+}
+async function understand() {
+  say("Interpretando la arquitectura…");
+  const inside = files.map(f => ({ ruta: f.ruta, lectura: reads.get(f.ruta) || null }));
+  found = (await engine("lecturas", { archivos: inside })).res;
+  const bad = [...reads.values()].filter(v => v.error).length, n = Object.keys(found.datos).length;
+  $("readnote").textContent = `Leí ${found.leidos} archivos${bad ? ` y ${bad} no se pudieron abrir` : ""}. ${n ? `Encontré ${n} datos del proyecto.` : "No encontré datos seguros: responde las preguntas a mano."}${found.plantas.length ? ` Plantas: ${found.plantas.join(", ")}.` : " No reconocí ninguna planta por su título."}${found.hay_modelo ? "" : " No hay modelo IFC de arquitectura leído, así que no hay contra qué comparar los planos."}`;
+  spaces = (await engine("lista")).res; rows = spaces.espacios.map(e => ({ ...e })); drawSpecs();
+  const t = found.datos.TIPO;
+  if (!answers.TIPO && t) await chooseType(t.valor, true); else if (answers.TIPO) { fill(); await route(); drawForm(); }
+  say(answers.TIPO ? "Listo. Revisa lo seleccionado." : "Escoge el tipo de proyecto.");
+}
+
+// ---------- 2. Datos del proyecto ----------
+const TYPES = { V: ["Vivienda", "VIVIENDA"], K: ["Casas y fincas", "CASAS"], C: ["Comercio", "COMERCIO"], I: ["Industria", "INDUSTRIA"], F: ["Infraestructura", "INFRAESTRUCTURA"] };
+const isTemplate = n => /DERROTERO ?_?DISENO.*\.XLSX$/.test(plain(n)) && !n.startsWith("~$");
+const kindOf = n => Object.keys(TYPES).find(k => plain(n).includes("_" + TYPES[k][1])) || (/GENERICO/.test(plain(n)) ? "G" : null);
+let answers = {}, mine = new Set(), disc = {}, groups = {}, floors = {}, template, setup, view;      // mine: lo que la persona tocó
+const keyOf = () => "derrotero-" + (project?.id || title);
+const keep = () => { try { localStorage.setItem(keyOf(), JSON.stringify({ answers, mine: [...mine], disc, groups, floors })); } catch { /* vale mientras la página esté abierta */ } };
+function remember() {
+  let s; try { s = JSON.parse(localStorage.getItem(keyOf())); } catch { /* nada guardado */ }
+  answers = s?.answers || {}; mine = new Set(s?.mine); disc = s?.disc || {}; groups = s?.groups || {}; floors = s?.floors || {};
+}
+// Las plantillas son de la empresa y no se publican con el aplicativo: se toman de Trimble y quedan en este navegador.
+let hunted = false;
+async function findTemplate(k) {
+  const own = files.filter(f => isTemplate(f.name)), pick = l => l.sort((a, b) => b.name.localeCompare(a.name, "es", { numeric: true }))[0];
+  for (const want of [k, "G"]) {
+    const f = pick(own.filter(f => kindOf(f.name) === want));
+    if (f) { const bytes = await bytesOf(f); await store.put("p", want, { name: f.name, bytes }); return { name: f.name, bytes, kind: want }; }
+    const saved = await store.get("p", want);
+    if (saved) return { ...saved, kind: want };
+  }
+  if (project && !hunted) {
+    hunted = true; say("Buscando las plantillas del derrotero en tus proyectos de Trimble…");
+    try {
+      const { body } = await api("search?query=" + encodeURIComponent("DerroteroDiseño") + "&type=FILE"), hits = (Array.isArray(body) ? body : body.items || []).map(x => x.details || x).filter(d => d.id && d.name && isTemplate(d.name) && kindOf(d.name));
+      for (const d of hits) await store.put("p", kindOf(d.name), { name: d.name, bytes: await bytesOf({ id: d.id, versionId: d.versionId, name: d.name }) });
+      note(`Búsqueda de plantillas: ${hits.length}`);
+      if (hits.length) return findTemplate(k);
+    } catch (e) { note("Búsqueda de plantillas: " + e.message); }
+  }
+}
+function drawTypes() {
+  $("types").replaceChildren(...Object.entries(TYPES).map(([k, [name]]) => el("button", { className: "o b", textContent: name, ariaPressed: String(answers.TIPO === k), onclick: task(() => { mine.add("TIPO"); return chooseType(k); }) })));
+  const t = found?.datos.TIPO;
+  $("typenote").replaceChildren(...t && !mine.has("TIPO") ? [source(t)] : []);
+}
+const source = d => el("span", { className: d.seguro ? "from" : "from duda", textContent: (d.seguro ? "De la arquitectura: " : "Confirmar: ") + d.fuente });
+async function chooseType(k) {
+  if (answers.TIPO && answers.TIPO !== k) { disc = {}; groups = {}; floors = {}; }      // cambian con el tipo
+  answers.TIPO = k; drawTypes(); $("form").hidden = true; setup = undefined;
+  template = await findTemplate(k); keep();
+  if (!template) { $("template").textContent = `Falta la plantilla del derrotero para ${TYPES[k][0].toLowerCase()}. Cárgala una vez aquí, o guárdala en Trimble como DerroteroDiseño, y queda en este navegador.`; return say("Falta la plantilla del derrotero. Las especificaciones de la parte 4 no la necesitan.", true); }
+  await loadTemplate();
+}
+async function loadTemplate() {
+  $("template").textContent = `Plantilla: ${template.name}.`;
+  setup = (await engine("plantilla", { excel: template.bytes, tipo: null })).res;
+  const full = Object.entries(setup.letras).find(([, l]) => l === answers.TIPO)?.[0];
+  if (setup.fijo && setup.tipo !== full) { setup = undefined; throw new Error("Esa plantilla es de otro tipo de proyecto."); }
+  if (!setup.fijo) setup = (await engine("plantilla", { tipo: full })).res;
+  fill(); await route(); drawForm(); $("form").hidden = false; say("Listo. Revisa lo seleccionado.");
+}
+// Orden de cada respuesta: lo que la persona escribió, lo que dice la arquitectura y el valor de la plantilla.
+function fill() {
+  if (!setup) return;
+  for (const p of setup.parametros) if (!mine.has(p.cod)) { const d = found?.datos[p.cod]; answers[p.cod] = d && (!p.opciones.length || p.opciones.includes(d.valor)) ? d.valor : p.cod === "NOMBRE" && title ? title : p.valor ?? ""; }
+}
+const given = p => found?.datos[p.cod] && !mine.has(p.cod);
+function answer(p, v) { mine.add(p.cod); answers[p.cod] = v; keep(); soon(); }
+let clock;
+function soon() { clearTimeout(clock); clock = setTimeout(() => { if (busy) return soon(); task(async () => { await route(); drawBim(); })(); }, 500); }
+function field(p) {
+  const id = "q-" + p.cod, tag = el("div", {}, ...given(p) ? [source(found.datos[p.cod])] : []), clear = () => tag.replaceChildren();
+  let box;
+  if (p.opciones.length) {
+    box = el("div", { className: "opts", role: "group" }); box.setAttribute("aria-label", p.pregunta);
+    box.append(...p.opciones.map(o => el("button", { className: "o", textContent: o, ariaPressed: String(answers[p.cod] === o), onclick: e => { [...box.children].forEach(b => b.ariaPressed = String(b === e.target)); clear(); answer(p, o); } })));
+  } else if (p.clase === "numero") {
+    const input = el("input", { id, type: "number", min: 0, step: "any", value: answers[p.cod] ?? "", style: "width:110px", onchange: () => { const v = input.value; if (v !== "" && !(+v >= 0)) { input.value = answers[p.cod] ?? ""; return say(`${p.pregunta}: escribe un número igual o mayor que cero.`, true); } clear(); answer(p, v === "" ? null : +v); } });
+    const step = n => () => { input.value = Math.max(0, (+input.value || 0) + n); input.onchange(); };
+    box = el("div", { className: "opts" }, el("button", { className: "o", textContent: "−", ariaLabel: "Restar uno a " + p.pregunta, onclick: step(-1) }), input, el("button", { className: "o", textContent: "+", ariaLabel: "Sumar uno a " + p.pregunta, onclick: step(1) }));
+  } else box = el("input", { id, type: p.clase === "fecha" ? "date" : "text", value: answers[p.cod] ?? "", onchange: e => { if (p.clase === "fecha" && !e.target.value) { e.target.value = answers[p.cod]; return; } clear(); answer(p, e.target.value); } });
+  if (p.clase === "fecha") box.style = "padding:4px;border:1px solid #6a6e79;border-radius:3px";
+  return el("div", { className: "q" }, el("div", {}, p.opciones.length ? el("span", { textContent: p.pregunta }) : el("label", { htmlFor: id, textContent: p.pregunta }), el("small", { textContent: "Afecta: " + p.afecta })), el("div", {}, box, tag));
+}
+function drawForm() {
+  if (!setup) return;
+  drawTypes();
+  const open = new Map([...$("questions").children].map(d => [d.dataset.s, d.open]));
+  $("questions").replaceChildren(...Object.entries(Object.groupBy(setup.parametros, p => p.seccion)).map(([s, list]) => { const n = list.filter(given).length, d = el("details", { open: open.get(s) ?? /Tama|Identif|Tiempo/.test(s) }, el("summary", { textContent: s + (n ? ` (${n} de la arquitectura)` : "") }), ...list.map(field)); d.dataset.s = s; return d; }));
+  $("disciplines").replaceChildren(...setup.disciplinas.map(d => el("button", { className: "o", title: d.nombre, ariaPressed: String((disc[d.cod] || d.sugerido) === "Sí"), textContent: `${d.nombre}${found?.disciplinas[d.cod] ? ` · ${found.disciplinas[d.cod]} archivos` : ""}`, onclick: e => { const on = e.currentTarget.ariaPressed !== "true"; e.currentTarget.ariaPressed = String(on); disc[d.cod] = on ? "Sí" : "No"; keep(); soon(); } })));
+  drawBim();
+}
+function drawBim() {
+  if (!view) return;
+  $("groups").replaceChildren(...view.grupos.map(g => el("tr", {}, el("td", { textContent: g.nombre }), el("td", { textContent: g.pisos }), el("td", { textContent: g.zonas }), el("td", { textContent: g.modelar }), el("td", { textContent: g.dias }), el("td", {}, el("button", { className: "o", textContent: g.si ? "Sí" : "No", ariaPressed: String(g.si), ariaLabel: `${g.nombre}: se modela`, onclick: () => { groups[g.grupo] = g.si ? "No" : "Sí"; keep(); soon(); } })))));
+  $("floorsbox").hidden = !view.pisos.length;
+  const set = (n, k, v) => { floors[n] = { ...floors[n], [k]: v }; keep(); soon(); };
+  $("floors").replaceChildren(...view.pisos.map(p => el("tr", {}, el("td", { textContent: p.piso }), el("td", {}, el("select", { ariaLabel: `Clasificación de ${p.piso}`, onchange: e => set(p.n, "grupo", e.target.value) }, ...view.grupos.map(g => el("option", { value: g.grupo, textContent: g.nombre, selected: g.grupo === p.grupo })))),
+    el("td", {}, el("div", { className: "opts" }, ...["Modelar", "Copia del tipo"].map(m => el("button", { className: "o", textContent: m, ariaPressed: String(p.modelar === m), ariaLabel: `${p.piso}: ${m}`, onclick: () => set(p.n, "modelar", m) })))))));
+}
+
+// ---------- 3. Hoja de ruta ----------
+const clean = () => { const max = (+answers.PISOS || 0) + (+answers.SOTANOS || 0); return Object.fromEntries(Object.entries(floors).filter(([n]) => +n <= max)); };      // si bajan los pisos, lo escogido para los que ya no están no cuenta
+const packed = () => { const o = Object.fromEntries(setup.parametros.map(p => [p.cod, answers[p.cod] ?? ""])); return { resp: { ...o, TIPO: setup.tipo }, disc, grupos: groups, pisos: clean() }; };
+async function route() {
+  if (!setup) return;
+  view = (await engine("ruta", { excel: template.bytes, ...packed() })).res;
+  const end = view.fases.at(-1);
+  $("routenote").textContent = `${view.actividades} actividades en ${view.fases.length} fases, del ${day(view.fases[0].inicio)} al ${day(end.fin)}. Factor de complejidad: ${view.factor}.`;
+  $("route").replaceChildren(...view.fases.map(f => el("tr", {}, el("td", { textContent: f.nombre }), el("td", { className: "n", textContent: f.actividades }), el("td", { className: "n", textContent: f.dias + (f.dias !== f.natural ? ` (natural ${f.natural})` : "") }), el("td", { textContent: day(f.inicio) }), el("td", { textContent: day(f.fin) }))));
+}
+const code = () => (String(answers.CODIGO && mine.has("CODIGO") ? answers.CODIGO : plain(title || answers.NOMBRE).replace(/[^A-Z0-9]/g, "").slice(0, 12)) || "PRO").replace(/[^\w-]/g, "");
+const today = () => new Date().toLocaleDateString("sv").replaceAll("-", "");
+async function routeBook() {
+  if (!setup) throw new Error("Escoge el tipo de proyecto y su plantilla.");
+  clearTimeout(clock); say("Armando el derrotero…");
+  const fuentes = Object.fromEntries(setup.parametros.filter(given).map(p => [p.cod, found.datos[p.cod].fuente]));
+  return { name: `${today()}_${code()}_CRD_DerroteroDiseño_v01.xlsx`, bytes: (await engine("excel", { excel: template.bytes, ...packed(), fuentes })).xlsx };
+}
+
+// ---------- 4. Especificaciones ----------
+let spaces, rows = [];
+const isSpec = f => /ESPECIFICACIONES.*\.XLSX$/.test(plain(f.name)) && !f.name.startsWith("~$");
+function drawSpecs() {
+  $("specs").hidden = !spaces; if (!spaces) { $("specnote").textContent = "Primero lee la arquitectura."; return; }
+  const old = $("operator").value || localStorage.getItem("derrotero-operador") || "Otro", books = files.filter(isSpec);
+  $("operator").replaceChildren(...spaces.operadores.map(o => el("option", { value: o, textContent: o, selected: o === old })));
+  $("format").replaceChildren(el("option", { value: "", textContent: "El del aplicativo" }), ...books.map(f => el("option", { value: f.ruta, textContent: `Encabezados de ${f.name}` })));
+  $("specnote").textContent = rows.length ? `Encontré ${rows.length} espacios; ${rows.filter(r => r.acabados).length} con acabados en ${spaces.bloques} bloques del cuadro de acabados.${books.length ? ` El proyecto ya tiene ${books.length === 1 ? books[0].name : books.length + " Excel de especificaciones"}: no se modifica y lo escrito allí no se copia.` : ""}` : "No encontré nombres de espacios en las plantas ni en el modelo. Puedes agregarlos a mano.";
+  const list = spaces.advertencias, n = p => list.filter(a => a.prioridad === p).length;
+  $("warnings").replaceChildren(...list.length ? [el("details", { open: true }, el("summary", { textContent: `Advertencias: ${list.length} (${n("Alta")} de prioridad alta)` }), ...list.map(a => el("div", { className: "item" }, el("p", {}, el("span", { className: a.prioridad, textContent: a.prioridad }), ` · ${a.piso} · ${a.tema}`), el("p", { textContent: a.que }), el("p", {}, el("small", { textContent: `${a.accion} Fuentes: ${a.fuentes}` })))))] : []);
+  const pisos = [...new Set(rows.map(r => r.piso))], cur = $("floorpick").value;
+  $("floorpick").replaceChildren(...(pisos.length ? pisos : ["Piso 01"]).map(p => el("option", { value: p, textContent: `${p} (${rows.filter(r => r.piso === p).length})`, selected: p === cur })));
+  drawSpaces();
+}
+function drawSpaces() {
+  const p = $("floorpick").value; $("spacessum").textContent = `Revisar los espacios (${rows.length})`;
+  $("spaces").replaceChildren(...rows.filter(r => r.piso === p).map(r => el("tr", {}, el("td", {}, el("input", { type: "text", value: r.nombre, ariaLabel: "Nombre del espacio", onchange: e => { r.nombre = e.target.value.trim() || r.nombre; e.target.value = r.nombre; } })), el("td", {}, el("select", { ariaLabel: `Tipo de ${r.nombre}`, onchange: e => { r.tipo = e.target.value; } }, ...Object.entries(spaces.tipos).map(([k, t]) => el("option", { value: k, textContent: t, selected: k === r.tipo })))),
+    el("td", { className: "n", textContent: r.area ?? "" }), el("td", { textContent: r.origen || "Agregado a mano" }), el("td", {}, el("button", { className: "link", textContent: "Quitar", ariaLabel: "Quitar " + r.nombre, onclick: () => { rows.splice(rows.indexOf(r), 1); drawSpaces(); } })))));
+}
+async function specBook() {
+  if (!rows.length) throw new Error("Agrega al menos un espacio.");
+  say("Armando las especificaciones…");
+  const f = files.find(f => f.ruta === $("format").value), message = { proyecto: (mine.has("NOMBRE") && answers.NOMBRE) || title || "Proyecto", operador: $("operator").value, filas: rows.map(({ i, piso, nombre, tipo }) => ({ i, piso, nombre, tipo })) };
+  if (f) message.base = await bytesOf(f);
+  return { name: `${today()}_${code()}_CRD_Especificaciones_v01.xlsx`, bytes: (await engine("libro", message)).xlsx };
+}
+
+// ---------- Guardar y diagnóstico ----------
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  el("a", { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+const save = make => task(async () => { const b = await make(); download(new Blob([b.bytes], { type: XLSX }), b.name); say(`Descargado: ${b.name}`); });
+function drawDest() {
+  const good = folders.filter(f => /^0[13]_/.test(f.ruta) && f.ruta.split("/").length < 4), first = good.find(f => /^03_[^/]*\/PREMISAS$/i.test(f.ruta)) || good.find(f => /^03_[^/]*$/.test(f.ruta));
+  $("dest").replaceChildren(...good.sort((a, b) => a.ruta.localeCompare(b.ruta, "es")).map(f => el("option", { value: f.id, textContent: f.ruta, selected: f === first })));
+}
+const upload = make => task(async () => {
+  const parentId = $("dest").value, names = async () => (await listFolder(parentId)).map(i => (i.name || i.nm || "").normalize("NFC"));
+  if (!parentId) throw new Error("No hay una carpeta donde guardar. Descarga el Excel y súbelo a Trimble.");
+  const b = await make(), used = await names();
+  let name = b.name.normalize("NFC");
+  for (let n = 2; used.includes(name); n++) name = b.name.normalize("NFC").replace(/_v\d+\.xlsx$/, `_v${String(n).padStart(2, "0")}.xlsx`);      // nunca encima de otro
+  say(`Guardando ${name} en Trimble…`);
+  const { body: { uploadId, uploadURL } } = await api("files/fs/initiate", { parentId, parentType: "FOLDER", name });
+  if (!uploadId || !/^https:/.test(uploadURL)) throw new Error("Trimble no abrió la carga del archivo. Descarga el Excel y súbelo a la carpeta.");
+  let r;                                       // la dirección va firmada: no lleva el acceso
+  try { r = await fetch(uploadURL, { method: "PUT", body: new Blob([b.bytes]) }); } catch { /* se informa abajo */ }
+  if (!r?.ok) throw new Error("Trimble no recibió el archivo. Descarga el Excel y súbelo a la carpeta.");
+  await api("files/fs/commit", { uploadId });
+  if (!(await names()).includes(name)) return say("Trimble recibió el archivo, pero todavía no lo muestra. Revisa la carpeta en un momento.", true);      // solo se dice que quedó si Trimble ya lo muestra
+  say(`Guardado en Trimble: ${folders.find(f => f.id === parentId)?.ruta}/${name}`);
+});
+function diagnose() {
+  const data = { aplicativo: "Derrotero de diseño", version: VERSION, fecha: new Date().toISOString(), navegador: navigator.userAgent, estado: $("status").textContent, lectura: reader ? "en curso" : "terminada o detenida", plantilla: template?.name, detectado: found, respuestas: answers, cambiado_a_mano: [...mine], disciplinas: disc, grupos: groups, pisos: floors, ruta: view && { actividades: view.actividades, fases: view.fases, grupos: view.grupos },
+    espacios: rows.map(r => [r.piso, r.nombre, r.tipo, r.area, r.acabados, r.origen]), detectados: spaces?.espacios.length, bloques_de_acabados: spaces?.bloques, advertencias: spaces?.advertencias, operador: $("operator").value,
+    archivos: architecture().map(f => { const c = reads.get(f.ruta); return { ruta: f.ruta, bytes: f.size, lectura: c && { error: c.error, clase: c.clase, paginas: c.paginas, sin_texto: c.vacias, por_imagen: c.vistas, textos: c.total, objetos: c.objetos, ms: c.ms, rotulo: c.rotulo?.slice(0, 2), presentaciones: c.hojas, niveles: c.niveles?.map(n => ({ nombre: n.nombre, nivel: n.nivel, tipos: Object.keys(n.elementos).length, muestra: Object.entries(n.elementos).slice(0, 25), espacios: n.espacios.slice(0, 60) })), muestra: c.textos?.slice(0, 60).map(t => t[0]) } }; }),
+    otros_archivos: files.length, registro: log };
+  download(new Blob([JSON.stringify(data)], { type: "application/json" }), `Diagnostico_Derrotero_${code()}.json`);
+}
+
+// ---------- Botones y arranque ----------
+$("diag").onclick = diagnose;
+$("readall").onclick = () => readContents();
+$("stop").onclick = () => { if (reader) { reader.stop = true; $("stop").disabled = true; $("readtext").textContent = "Terminando los archivos que ya estaban abiertos…"; } };
+$("getroute").onclick = save(routeBook); $("putroute").onclick = upload(routeBook); $("getspecs").onclick = save(specBook); $("putspecs").onclick = upload(specBook);
+$("floorpick").onchange = drawSpaces;
+$("operator").onchange = e => { try { localStorage.setItem("derrotero-operador", e.target.value); } catch { /* vale mientras la página esté abierta */ } };
+$("addspace").onclick = () => { const r = { piso: $("floorpick").value, nombre: "Espacio nuevo", tipo: "otro", area: null, acabados: 0 }; rows.splice(rows.findLastIndex(x => x.piso === r.piso) + 1, 0, r); drawSpaces(); $("spaces").lastElementChild.querySelector("input").select(); };
+$("templates").onchange = e => { const list = [...e.target.files]; e.target.value = ""; if (list.length) task(async () => {
+  const bad = [];
+  for (const f of list) {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    try { const s = (await engine("plantilla", { excel: bytes })).res; await store.put("p", s.fijo ? s.letras[s.tipo] : "G", { name: f.name, bytes }); }      // el tipo lo dice la plantilla, no el nombre
+    catch (x) { bad.push(`${f.name}: ${x.message}`); }
+  }
+  if (answers.TIPO) await chooseType(answers.TIPO);
+  if (bad.length) throw new Error(bad.join(" "));
+  if (!answers.TIPO) say("Plantillas guardadas en este navegador. Escoge el tipo de proyecto.");
+})(); };
+$("folder").onchange = e => { const list = [...e.target.files]; if (list.length) task(async () => {
+  stopAll(); title = list[0].webkitRelativePath.split("/")[0];
+  files = list.map(f => ({ name: f.name, ruta: f.webkitRelativePath.split("/").slice(1).join("/"), size: f.size, local: f })).filter(f => !/^[^/]*ARCHIVAD/i.test(f.ruta));
+  await start();
+})(); };
+$("reread").onclick = task(async () => { stopAll(); files = await walk(rootId); await start(); });
+const stopAll = () => { if (reader) { reader.stop = true; reader.workers.forEach(w => w?.terminate()); reader = undefined; } reads.clear(); found = spaces = view = setup = undefined; rows = []; };
+
+async function start() {
+  if (!files.length) throw new Error("El proyecto no tiene archivos.");
+  $("count").textContent = `${files.length} archivos ${project ? "encontrados en Trimble" : "encontrados en la carpeta"}, sin contar 00_ARCHIVADA.`;
+  note(`${files.length} archivos, ${folders.length} carpetas`);
+  remember(); drawTypes(); drawDest(); drawSpecs(); $("work").hidden = false;
+  setTimeout(readContents);                                          // sigue sola mientras la persona responde
+  if (answers.TIPO) await chooseType(answers.TIPO); else say("Leyendo la arquitectura. Si ya sabes el tipo de proyecto, puedes escogerlo.");
+}
+async function load() {
+  base = "https://app.connect.trimble.com/tc/api/2.0/";
+  const region = (await api("regions")).body.find(r => r.location === project.location)?.["tc-api"];
+  if (!region) throw new Error("No se encontró el servidor de este proyecto.");
+  base = new URL(region).origin + "/tc/api/2.0/";
+  ({ body: { rootId } } = await api(`projects/${encodeURIComponent(project.id)}`));
+  files = await walk(rootId);
+  await start();
+}
+$("retry").onclick = task(load);
+$("settings").onclick = () => ws.extension.goTo("settings-extensions").catch(() => say("Abre el engranaje de configuración del proyecto y entra a Extensiones.", true));
+
+task(async () => {
+  if (!await checkVersion()) return;
+  if (window.parent === window) { document.body.className = "pc"; $("local").open = true; return say("Esta página se abre desde el menú izquierdo de Trimble Connect. Aquí puedes probarla con una carpeta de este computador."); }
+  ws = await TrimbleConnectWorkspace.connect(window.parent, (event, arg) => {
+    if (event === "extension.accessToken" && arg.data !== "pending") {
+      if (isToken(arg.data)) { token = Promise.resolve(arg.data); tokenAt = Date.now(); $("auth").hidden = true; }
+      waiters.forEach(done => done(arg.data)); waiters = [];
+      if (isToken(arg.data) && !busy && !files.length) task(load)();       // aceptó tarde: sigue solo
+    }
+  }, 30000);
+  await ws.ui.setMenu({ title: "Derrotero de diseño", icon: new URL("icon.svg", location.href).href, command: "derrotero" });
+  project = await ws.project.getCurrentProject(); title = project.name || "";
+  await load();
+})();
+</script>
+</body>
+</html>
