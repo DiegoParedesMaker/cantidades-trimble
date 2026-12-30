@@ -40,7 +40,7 @@ export function escribirIfc({ proyecto = "Proyecto", archivo = "modelo.ifc", ver
       const v = e.malla.v.map(([x, y, z]) => P(x, y, z - n.cota));
       items.push(w(`IFCFACETEDBREP(${w(`IFCCLOSEDSHELL((${e.malla.f.map(f => w(`IFCFACE((${w(`IFCFACEOUTERBOUND(${w(`IFCPOLYLOOP((${f.map(k => v[k]).join(",")}))`)},.T.)`)}))`)).join(",")}))`)})`));
     }
-    for (const b of e.barras || []) items.push(w(`IFCSWEPTDISKSOLID(${w(`IFCPOLYLINE((${b.map(([x, y, z]) => P(x, y, z - n.cota)).join(",")}))`)},${num(e.diametro / 2)},$,0.,1.)`));
+    for (const b of e.barras || []) items.push(w(`IFCSWEPTDISKSOLID(${w(`IFCPOLYLINE((${b.map(([x, y, z]) => P(x, y, z - n.cota)).join(",")}))`)},${num(e.diametro / 2)},$,0.,${num(b.length - 1)})`));
     const st = estilo(e.color); for (const it of items) w(`IFCSTYLEDITEM(${it},(${st}),$)`);
     const forma = w(`IFCPRODUCTDEFINITIONSHAPE($,$,(${w(`IFCSHAPEREPRESENTATION(${ctx},'Body',${e.malla ? "'Brep'" : e.barras ? "'AdvancedSweptSolid'" : "'SweptSolid'"},(${items.join(",")}))`)}))`), l = lugar(n.l), g = G(clave), base = `${g},${dueno},${txt(e.nombre)},${txt(e.descripcion)},${txt(e.tipo)},${l},${forma},${txt(e.marca ?? "")}`;
     const id = w({ IFCCOLUMN: `IFCCOLUMN(${base})`, IFCBEAM: `IFCBEAM(${base})`, IFCSLAB: `IFCSLAB(${base},${e.losa === "BASESLAB" ? ".BASESLAB." : ".FLOOR."})`, IFCFOOTING: `IFCFOOTING(${base},${e.zapata || ".PILE_CAP."})`, IFCPILE: `IFCPILE(${base},.SUPPORT.,.CAST_IN_PLACE.)`,
