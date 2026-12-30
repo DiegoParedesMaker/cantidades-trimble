@@ -16,6 +16,7 @@ import dli
 import dwg
 import dwgcol
 import escaleras
+import tanques
 import ifc
 import losas_base
 import mamposteria
@@ -113,9 +114,9 @@ def tipo_de_plano(ruta):
             return ['muros'], sum(bool(muros.VERTICAL.match(t['texto']) or muros.TRANSV.match(t['texto'])) for t in T), raros
         if pantallas.es_pantallas(T):
             return ['pantallas'], sum(bool(pantallas.ROTULO.search(t['texto'])) for t in T), raros
-        for nombre, m in (('escaleras', escaleras.es_escaleras), ('cajas', cajas.es_cajas), ('zapatas', cajas.es_zapatas), ('columnas', columnas.es_columnas), ('pilotes', pilotes.es_pilotes), ('cabezales', pilotes.es_cabezales), ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf)):
+        for nombre, m in (('escaleras', escaleras.es_escaleras), ('tanques', tanques.es_tanques), ('cajas', cajas.es_cajas), ('zapatas', cajas.es_zapatas), ('columnas', columnas.es_columnas), ('pilotes', pilotes.es_pilotes), ('cabezales', pilotes.es_cabezales), ('pilas', cimentacion.es_pilas), ('cimentacion', cimentacion.es_planta_vf)):
             if m(T):
-                return [nombre], sum(bool(re.search(r'\d\s*E?\s*#\d', t['texto'])) for t in T), raros
+                return [nombre], sum(bool(re.search(r'\d\s*E?\s*#\d' if nombre != 'tanques' else r'#\d+[-.]', t['texto'])) for t in T), raros
         capas = losas_base.capas(T)
         malla |= bool(capas)
         leidos += len(capas)
@@ -132,7 +133,7 @@ def tipo_de_plano(ruta):
 
 
 LECTORES = {'cajas': cajas.leer_plano, 'zapatas': cajas.leer_zapatas, 'vigas': mv.leer_plano, 'muros': muros.leer_plano, 'pantallas': pantallas.leer_plano, 'columnas': columnas.leer_plano,
-            'pilas': cimentacion.leer_pilas, 'cimentacion': cimentacion.leer_vf, 'dwg': dwg.leer_plano, 'escaleras': escaleras.leer_plano, 'pilotes': pilotes.leer_pilotes, 'cabezales': pilotes.leer_cabezales}
+            'pilas': cimentacion.leer_pilas, 'cimentacion': cimentacion.leer_vf, 'dwg': dwg.leer_plano, 'escaleras': escaleras.leer_plano, 'tanques': tanques.leer_plano, 'pilotes': pilotes.leer_pilotes, 'cabezales': pilotes.leer_cabezales}
 
 
 def es_dwg(p):
@@ -228,7 +229,9 @@ def leer(planos, al, con_modelo=False, genericas=None):
                     if tipo == 'pantallas':                     # alzado y secciones pueden venir en hojas distintas
                         piezas += nuevos
                         continue
-                    if tipo == 'escaleras':                     # se arman con el modelo
+                    if tipo in ('escaleras', 'tanques'):        # se arman al final, con las demás hojas y el modelo
+                        for x in nuevos:
+                            x.update(tipo=tipo, veces=p['veces'])
                         escs += nuevos
                         continue
                     for v in nuevos:
@@ -294,6 +297,11 @@ def leer_modelo(rutas, al, sep=None):
     arq = con_mamp[0] if con_mamp else None
     # el arquitectónico puede traer vigas y placas propias: solo hace de estructural si no hay otro
     ests = [M for M in todos if M not in con_mamp] or [M for M in con_mamp if M.ids('IFCBEAM')]
+    if len(ests) > 1:                                    # un modelo sin nada llamado estructural o de concreto es de otra disciplina
+        con = [M for M in ests if any(re.search('ESTRUC?TU|CONCRETO', tenores._norma(M[e][2] or '')) for e in M.ids('IFCSLAB', 'IFCWALL', 'IFCWALLSTANDARDCASE', 'IFCBEAM', 'IFCCOLUMN'))]
+        if len(con) == 1:
+            al.append(('Modelo', '-', 'BAJA', 'Modelo', f'{len(ests) - 1} modelo sin elementos estructurales identificados: no se usa para medir concreto ni placas.'))
+            ests = con
     est = ests[0] if ests else None
     for varios, clase in ((con_mamp, 'con mampostería'), (ests, 'estructurales')):
         if len(varios) > 1:
@@ -449,7 +457,9 @@ def generar(planos, salida, titulo, cartillas=(), dli_salida=None, modelos=(), s
         AVISAR[0]('Midiendo el modelo…')
     mod, mamp = leer_modelo(modelos, al, separacion)
     vs, losas, estado, esps, dets, escs = leer(planos, al, bool(mod), gen)
-    vs += escaleras.armar(escs, mod and mod['modelo'], al)
+    vs += escaleras.armar([x for x in escs if x['tipo'] == 'escaleras'], mod and mod['modelo'], al)
+    cajon = tanques.armar([x for x in escs if x['tipo'] == 'tanques'], mod, al)
+    vs += cajon
     for v in (v for v in vs if v.get('tipica')):
         pisos = {n for l in mod['losas'] for n in modelo._pisos(l['nivel'])} if mod else ()
         v['veces'] = max(1, len(pisos))
@@ -461,7 +471,10 @@ def generar(planos, salida, titulo, cartillas=(), dli_salida=None, modelos=(), s
     if mod:
         if any(e.get('prolonga') for e in esps):
             bordes.limites(mod)
+        antes = len(al)
         mod['mallas'] = modelo.mallas(esps, mod['losas'], al)
+        if cajon:                                       # sus placas llevan barras, no malla
+            al[antes:] = [a for a in al[antes:] if 'sin malla asignada' not in a[4]]
         mod['cruce'] = modelo.muros(vs, mod['muros'], al)
         mod['vigas'] = modelo.vigas(vs, mod['modelo'], al)
         mod['columnas'] = dwgcol.contra_modelo(vs, mod['modelo'], al)
@@ -548,6 +561,8 @@ SUPUESTOS = [
     'Vigas de borde rotuladas en planta sin despiece (V-T): longitud MEDIDA en la planta y refuerzo ESTIMADO con el detalle genérico que escribe la persona; estribo con 4 cm de recubrimiento.',
     'Las barras se dan rectas: el pequeño quiebre del empalme de columnas no se figura.',
     'Escaleras: las barras y el refuerzo de reparto se leen en los cortes; el número de escuadras y quiebres no se interpreta. Cuántas hay y el ancho de cada tramo salen del modelo. Barras por tramo = (ancho menos recubrimiento) / separación + 1.',
+    'Tanques y cajones: cada barra se mide en el corte donde se ve de lado y se reparte en el ancho que muestra el corte perpendicular: ancho / separación + 1, redondeado hacia arriba, con 5 cm de recubrimiento en los extremos de los muros. Mandan los ejes y el dibujo sobre la longitud escrita. Barras de máximo 12 m con el traslapo del plano.',
+    'Tanques: las barras horizontales de los muros van de extremo a extremo con escuadra en las puntas (SUPUESTO); los chaflanes "VER DETALLE" se reparten en las aristas medidas en planta. No se descuentan barras en los vanos de la tapa.',
     'No se cuantifican dinteles ni detalles típicos.']
 
 
@@ -758,7 +773,7 @@ def diagnostico(planos, modelos=(), separacion=None):
                     except Exception:
                         pruebas[n] = traceback.format_exc()
                 d['paginas'].append(dict(
-                    ancho=pag.width, alto=pag.height, giro=pag.rotation, imagenes=len(pag.images), curvas=len(pag.curves), rectangulos=len(pag.rects),
+                    ancho=pag.width, alto=pag.height, giro=pag.rotation, curvas=len(pag.curves), rectangulos=len(pag.rects),
                     fuentes=Counter(c['fontname'] for c in pag.chars).most_common(10), grosores=Counter(round(l['linewidth'], 2) for l in pag.lines).most_common(12),
                     reconocedores=pruebas, leidos=sum(bool(interpretar(t)) for t in T), sin_leer=sorted({t['texto'] for t in T if interpretar(t) is None}),
                     notaciones=Counter(b['variante'] for t in T if (b := notacion(t['texto']))).most_common(),

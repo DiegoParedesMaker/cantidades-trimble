@@ -86,7 +86,7 @@ details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
 
 <script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
 <script>
-const VERSION = "16";
+const VERSION = "17";
 const $ = id => document.getElementById(id);
 const say = (text, bad) => { note("mensaje", text); $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -154,7 +154,7 @@ async function openFolder(folder) {
 // "Planta N2 a N6" son 5 niveles; lo demás queda en 1 y lo ajusta la persona.
 const TIPOS = { vigas: "Despiece de vigas", columnas: "Despiece de columnas", pilas: "Pilas", cimentacion: "Vigas de fundación", muros: "Despiece de muros", pantallas: "Muros con alzado y secciones",
   cajas: "Despiece de vigas o columnas en recuadros", zapatas: "Cuadro de zapatas", planta: "Planta: se cruza con los despieces",
-  losa: "Refuerzo de losa", adicional: "Refuerzo adicional de losa", vigas_borde: "Vigas de borde medidas en planta", detalles: "Detalles genéricos: se aplican en el modelo", escaleras: "Escaleras", malla: "Malla base de losa", localizacion: "Localización de columnas",
+  losa: "Refuerzo de losa", adicional: "Refuerzo adicional de losa", vigas_borde: "Vigas de borde medidas en planta", detalles: "Detalles genéricos: se aplican en el modelo", escaleras: "Escaleras", tanques: "Tanques: cortes, plantas y detalles", malla: "Malla base de losa", localizacion: "Localización de columnas",
   pilotes: "Pilotes", cabezales: "Cabezales", dwg: "Vigas en DWG", dwg_columnas: "Columnas en DWG", dwg_pilas: "Pilas en DWG", informativo: "Sin despiece: planta, índice o notas" };
 const guess = name => { const m = name.match(/N(\d+) a N(\d+)/i); return m && +m[2] > +m[1] ? m[2] - m[1] + 1 : 1; };
 function toggle(file, on) {

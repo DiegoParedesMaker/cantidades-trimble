@@ -186,6 +186,14 @@ def _solidos(M, i, m, resta=False):
         n = _por(m, _ejes(M, a[1]))
         c, hs = _perfil(M, a[0])
         return [(resta, [[_pto(n, (*p, 0.)) for p in q] for q in [c] + hs], tuple(d * a[3] for d in _vec(n, _unit(M[a[2]][0]))))]
+    if t == 'IFCPOLYGONALBOUNDEDHALFSPACE' and resta and M.tipo(a[0]) == 'IFCPLANE':
+        # recorte con contorno: un prisma que arranca en el plano y se aleja de su normal (o al revés, según el sentido)
+        n, z = _por(m, _ejes(M, a[2])), _vec(_por(m, _ejes(M, M[a[0]][0])), (0., 0., 1.))
+        p0 = _pto(_por(m, _ejes(M, M[a[0]][0])), (0., 0., 0.))
+        if abs(_dot(z, n[3])) > .999:
+            base = [_pto(n, (*p, 0.)) for p in _curva(M, a[3])]
+            base = [tuple(c - _dot([x - y for x, y in zip(q, p0)], z) * d for c, d in zip(q, z)) for q in base]
+            return [(True, [base], tuple(d * (-1e3 if a[1] == '.T.' else 1e3) / _escala(M) for d in z))]
     raise NoMedible(f'sólido {t}')
 
 

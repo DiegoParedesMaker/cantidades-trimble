@@ -48,7 +48,7 @@ class Hoja:
     """Lo que usan los lectores de una página, sin depender del PDF abierto: se puede guardar y pasar de un proceso a otro."""
 
     def __init__(self, p):
-        self.width, self.height = p.width, p.height
+        self.width, self.height, self.rotation = p.width, p.height, p.rotation
         self.chars, self.lines, self.rects, self.curves = [], [], [], []
         x0, arriba = p.mediabox[:2]
         alto = p.height + arriba

@@ -89,6 +89,8 @@ def concreto(M, mod, al):
 
 def de_despiece(v):
     lector, n = v.get('lector'), v['nombre']
+    if v.get('concreto'):
+        return v['concreto']
     if lector == 'cajas':
         return 'columna' if v.get('clase') == 'Columna' else 'vigacim' if v.get('nivel', '').startswith('CIM') else 'vigueta' if n.startswith('VT') else 'viga'
     if lector in ('vigas', 'dwg'):
