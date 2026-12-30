@@ -75,7 +75,6 @@ export function ponerRefuerzo(ub, elementos, ejes, { piso, cota }, pc) {
   }
   for (const n of new Set(vigas.filter(e => !usadas.has(e) && !/^Sin rótulo/.test(e.nombre)).map(e => e.nombre))) avisa("ALTA", `${n}: está en la planta y no se encontró su despiece para este piso.`);
 
-  // El recubrimiento es supuesto: solo el caso más grave de cada piso merece el detalle.
   if (largos.length) { largos.sort((a, b) => b[0] - a[0]); avisa("MEDIA", `${largos.length} rótulos de viga tienen ganchos más largos que la altura libre con ${RECUB * 100} cm de recubrimiento, y se modelaron más cortos. Los mayores: ${largos.slice(0, 3).map(l => l[1]).join("; ")}.`); }
   const cols = mios.filter(e => e.clase === "IFCCOLUMN");
   for (const e of cols) {
