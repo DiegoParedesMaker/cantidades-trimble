@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MOD EST</title>
+<style>
+body{font:14px/1.4 "Open Sans",system-ui,sans-serif;color:#252a2e;background:#fff;margin:0;padding:12px;max-width:1200px}
+h1{font-size:18px;margin:0 0 8px}h2{font-size:15px;margin:18px 0 6px}
+#status{position:sticky;top:0;z-index:2;margin:0 0 8px;padding:8px;background:#e8f1f8;border-left:4px solid #0063a3;overflow-wrap:anywhere}#status.bad{background:#fbeaea;border-color:#ab1f26}
+[hidden]{display:none!important}
+button,input{font:inherit}
+.b{padding:7px 12px;margin:0 6px 8px 0;border:1px solid #0063a3;border-radius:3px;background:#fff;color:#0063a3;cursor:pointer}
+.b.main{background:#0063a3;color:#fff}.b:disabled{opacity:.5;cursor:default}
+.link{border:0;background:none;padding:2px 0;color:#0063a3;cursor:pointer;text-align:left}.link:hover{text-decoration:underline}
+ul{list-style:none;margin:0 0 8px;padding:0}#items{border:1px solid #e0e1e9;max-height:340px;overflow:auto}
+#items li,#chosen li{padding:5px 8px;border-bottom:1px solid #e0e1e9;overflow-wrap:anywhere}#items label{display:block;cursor:pointer}
+#chosen li{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#chosen span{flex:1 1 220px}#chosen input{width:60px;padding:3px;border:1px solid #6a6e79;border-radius:3px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:5px 6px;text-align:left;border-bottom:1px solid #e0e1e9;vertical-align:top}thead th{background:#0063a3;color:#fff}.n{text-align:right;font-variant-numeric:tabular-nums}
+.alert{border-left:4px solid #6a6e79;padding:6px 8px;margin:0 0 6px;background:#f7f7fa;overflow-wrap:anywhere}.alert.ALTA{border-color:#ab1f26}.alert.MEDIA,.alert.REVISAR{border-color:#e49325}
+details{margin:0 0 8px}summary{cursor:pointer;font-weight:600;padding:4px 0}
+:focus-visible{outline:3px solid #fbad26;outline-offset:1px}.f{display:block;margin:0 0 6px}.f input[type=number]{width:70px;padding:3px;border:1px solid #6a6e79;border-radius:3px}#version{color:#585c65;font-size:11px}
+#plans input[type=text]{width:110px}#plans input[type=number]{width:76px}#plans input[type=text],#plans input[type=number],.f input,.f select,select,#name{padding:3px;border:1px solid #6a6e79;border-radius:3px}#name{width:min(420px,100%);box-sizing:border-box}
+td small{color:#585c65}[aria-invalid=true]{border-color:#ab1f26!important;outline:1px solid #ab1f26}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:2px 16px}
+#draw{border:1px solid #e0e1e9;height:min(80vh,720px)}#draw svg{width:100%;height:100%}.key{display:inline-block;margin:0 12px 4px 0}.key i{display:inline-block;width:12px;height:12px;margin-right:4px;border:1px solid #585c65;vertical-align:-2px}
+.alert .link{font-weight:600}.good{color:#1e6b2e}.off{color:#ab1f26}
+</style>
+</head>
+<body>
+<h1>MOD EST: modelo IFC desde planos</h1>
+<p id="status" role="status">Conectando…</p>
+
+<div id="explorer" hidden>
+  <h2>1. Escoge los planos</h2>
+  <nav id="path" aria-label="Carpeta actual"></nav>
+  <ul id="items"></ul>
+</div>
+<details id="local"><summary>Usar archivos de este computador</summary>
+  <label>Plantas .dwg y modelo .ifc para contrastar <input type="file" id="file" accept=".dwg,.ifc" multiple></label></details>
+<p>Marca una planta <b>.dwg</b>, varias, o el plano que las trae todas. Marca también el modelo <b>.ifc</b> estructural, si ya existe: sirve para ubicar el modelo nuevo en las mismas coordenadas y para contrastarlos.</p>
+<ul id="chosen"></ul>
+<button class="b main" id="read" disabled>Leer planos</button><button class="b" id="diag" aria-describedby="diagnote">Descargar diagnóstico</button>
+<p id="diagnote"><small>El diagnóstico guarda en tu computador los textos y trazos de las plantas marcadas, lo que se leyó de ellas y los errores. No se envía a ningún lado: compártelo solo con quien vaya a corregir la lectura.</small></p>
+
+<div id="step2" hidden>
+  <h2>2. Revisa qué se va a modelar</h2>
+  <p>Puedes ir por partes: deja marcado un piso, revísalo y sigue con otro. La cota es la del nivel terminado de estructura y todo cuelga de ella hacia abajo. La altura es la de las columnas que suben; con 0 no sube ninguna.</p>
+  <div class="scroll"><table id="plans"><thead><tr><th>Usar<th>Planta<th>Nivel<th>Cota (m)<th>Altura (m)<th>Lo que se leyó</tr></thead><tbody id="planlist"></tbody></table></div>
+  <p><button class="link" id="all">Marcar todas</button> · <button class="link" id="none">Desmarcar todas</button></p>
+  <details id="data" open><summary>Datos que la planta no trae</summary>
+    <p>Son supuestos editables: confírmalos con los cortes, detalles y especificaciones. Cada elemento del IFC guarda qué dato suyo es supuesto.</p>
+    <div class="grid" id="ops"></div>
+  </details>
+  <details><summary>Capas del plano</summary>
+    <p>Las vigas se reconocen por su rótulo y sus dos líneas, en cualquier capa. Cambia una capa solo si faltan columnas o si un trazo ajeno a la estructura confunde la lectura.</p>
+    <div class="scroll"><table><thead><tr><th>Capa<th class="n">Trazos<th>Uso</tr></thead><tbody id="layers"></tbody></table></div>
+  </details>
+  <button class="b main" id="run">Crear modelo IFC</button>
+</div>
+
+<div id="result" hidden>
+  <h2>3. Resultado</h2>
+  <p>Modelo candidato: debe revisarlo un ingeniero antes de usarlo para construir o contratar.</p>
+  <p id="summary"></p>
+  <p><label for="name">Nombre del archivo</label><br><input type="text" id="name" maxlength="150"></p>
+  <p id="dest" class="online"></p>
+  <button class="b main online" id="upload">Guardar en Trimble</button><button class="b" id="save">Descargar IFC</button><button class="b" id="csv">Descargar tabla de hallazgos</button>
+  <div class="scroll"><table><thead><tr><th>Nivel<th>Elemento<th class="n">Plano (und)<th class="n">Modelo (und)<th class="n">Plano (m³)<th class="n">Modelo (m³)<th class="n">Diferencia (m³)</tr></thead><tbody id="sums"></tbody></table></div>
+  <h2>4. Revisión por nivel</h2>
+  <p><label>Nivel <select id="floor"></select></label></p>
+  <p id="keys"></p>
+  <div id="draw"></div>
+  <h2>Contradicciones y dudas del plano</h2><div id="alerts"></div>
+  <h2 id="difftitle">Plano contra modelo</h2><div id="diffs"></div>
+</div>
+<p id="version"></p>
+
+<script src="https://cdn.jsdelivr.net/npm/trimble-connect-workspace-api@0.3.40/dist/iife/trimbleconnect.workspace.api.js" integrity="sha384-lFiNt/56q6HnUNbuy0WHO3NP6BkQjY4EH8+5eELYVfnhkB42snRTmSa3UOAlX9gg" crossorigin="anonymous"></script>
+<script>
+const VERSION = "1";
+const $ = id => document.getElementById(id);
+const say = (text, bad) => { note("mensaje", text); $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
+const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+// Registro para el diagnóstico: solo mensajes propios y errores, sin el acceso a Trimble ni direcciones de descarga.
+const log = [];
+const note = (what, detail) => { log.push({ hora: new Date().toISOString(), what, detail }); if (log.length > 300) log.shift(); };
+const noteError = e => note("error", { mensaje: e.message || String(e), traza: e.traza || String(e.stack || "").replace(/https?:\S+?(?=[:)\s]|$)/g, u => u.split("?")[0]) });
+// Una sola tarea a la vez: los botones quedan apagados mientras corre.
+let busy = false;
+const task = fn => async (...a) => { if (busy) return; busy = true; drawButtons(); try { await fn(...a); } catch (e) { noteError(e); say(e.message || String(e), true); } finally { busy = false; drawButtons(); } };
+const fmt = (n, d = 0) => (Math.abs(n) < .5 * 10 ** -d ? 0 : n).toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
+const isDwg = n => /\.dwg$/i.test(n), isIfc = n => /\.ifc$/i.test(n), MAX = { dwg: 80e6, ifc: 200e6 };      // más grandes dejan sin memoria al navegador
+
+let ws, project, base, path = [], items = [], chosen = new Map(), lectura, out, target;
+
+// GitHub Pages deja la página 10 minutos en caché: si hay una versión nueva, se recarga con otra dirección.
+async function checkVersion() {
+  $("version").textContent = `Versión ${VERSION}`;
+  try {
+    const { version } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
+    const url = new URL(location.href);
+    if (version === VERSION || url.searchParams.get("v") === version) return true;
+    url.searchParams.set("v", version);
+    location.replace(url);
+    return false;
+  } catch { return true; }
+}
+
+let tokenWaiters = [];
+async function getToken() {
+  const asked = new Promise((done, fail) => { tokenWaiters.push(done); setTimeout(() => fail(new Error("No se autorizó el acceso a los archivos del proyecto.")), 60000); });
+  asked.catch(() => {});
+  let value = await ws.extension.requestPermission("accesstoken");
+  if (value === "pending") { say("Autoriza el acceso cuando Trimble Connect lo pida: se usa para leer los planos y guardar el modelo."); value = await asked; }
+  if (!/^[^.\s]+\.[^.\s]+\.[^.\s]+$/.test(value)) throw new Error("No se autorizó el acceso a los archivos del proyecto.");
+  return value;
+}
+
+// El acceso solo se envía a servidores de Trimble Connect.
+async function api(url, post) {
+  url = new URL(url, base);
+  if (url.protocol !== "https:" || !url.hostname.endsWith(".connect.trimble.com")) throw new Error("Servidor de Trimble inesperado.");
+  const headers = { Authorization: "Bearer " + await getToken(), ...post && { "Content-Type": "application/json" } };
+  const r = await fetch(url, post ? { method: "POST", headers, body: JSON.stringify(post) } : { headers });
+  if (post && r.status === 403) throw new Error("Trimble no te da permiso de escritura en esa carpeta. Escoge otra o descarga el IFC.");
+  if (!r.ok) throw new Error(`Trimble respondió ${r.status} al ${post ? "guardar el archivo" : "consultar los archivos"}.`);
+  return { body: await r.json(), next: r.headers.get("Link")?.match(/<([^>]+)>;\s*rel="?next/i)?.[1] };
+}
+async function listFolder(id) {
+  const list = []; let url = `folders/${encodeURIComponent(id)}/items`;
+  while (url) { const { body, next } = await api(url); list.push(...(Array.isArray(body) ? body : body.items || [])); url = next; }
+  return list.map(i => ({ id: i.id, versionId: i.versionId, name: i.name || i.nm || "", folder: /^(FOLDER|DIR)/i.test(i.type || i.tp || ""), parentId: id })).filter(i => i.id);
+}
+
+async function openFolder(folder) {
+  say(`Abriendo ${folder.name}…`);
+  const list = await listFolder(folder.id), at = path.findIndex(f => f.id === folder.id);
+  path = at < 0 ? [...path, folder] : path.slice(0, at + 1);
+  items = list.filter(i => i.folder || isDwg(i.name) || isIfc(i.name)).sort((a, b) => b.folder - a.folder || a.name.localeCompare(b.name, "es", { numeric: true }));
+  drawItems(); drawTarget();
+  say(items.length ? "Marca los planos y el modelo." : "Esta carpeta no tiene planos DWG ni modelos IFC.");
+}
+function toggle(f, on) {
+  if (on && isIfc(f.name)) for (const [k, o] of chosen) if (isIfc(o.name)) chosen.delete(k);           // un solo modelo para contrastar
+  if (on) chosen.set(f.id, { ...f, folder: f.folder ?? undefined, trail: f.local ? null : [...path] }); else chosen.delete(f.id);
+  drawItems(); drawChosen();
+}
+function drawItems() {
+  $("path").replaceChildren(...path.flatMap((f, i) => [i ? " / " : "", el("button", { className: "link", textContent: f.name, onclick: task(() => openFolder(f)) })]));
+  $("items").replaceChildren(...items.map(i => el("li", {}, i.folder ? el("button", { className: "link", textContent: "📁 " + i.name, onclick: task(() => openFolder(i)) })
+    : el("label", {}, el("input", { type: "checkbox", checked: chosen.has(i.id), onchange: e => toggle(i, e.target.checked) }), " " + i.name))));
+}
+function drawChosen() {
+  $("chosen").replaceChildren(...[...chosen.values()].map(f => el("li", {}, el("span", { textContent: f.name }), isIfc(f.name) ? "Modelo para ubicar y contrastar" : "Plano", el("button", { className: "link", textContent: "Quitar", ariaLabel: `Quitar ${f.name}`, onclick: () => toggle(f, false) }))));
+  if (!chosen.size) $("chosen").append(el("li", {}, "Todavía no hay archivos marcados."));
+  drawButtons();
+}
+function drawButtons() {
+  document.querySelectorAll(".b").forEach(b => b.disabled = busy);
+  $("read").disabled = busy || ![...chosen.values()].some(f => isDwg(f.name));
+}
+async function bytesOf(file) {
+  if (file.local) return new Uint8Array(await file.local.arrayBuffer());
+  const version = file.versionId ? `?versionId=${encodeURIComponent(file.versionId)}` : "";
+  const { body: { url } } = await api(`files/fs/${encodeURIComponent(file.id)}/downloadurl${version}`);
+  if (!/^https:/.test(url)) throw new Error(`Trimble no entregó la descarga de ${file.name}.`);
+  let r;                                       // la dirección va firmada: no lleva el acceso
+  try { r = await fetch(url); } catch { throw new Error(`Trimble no dejó descargar ${file.name}. Descárgalo y cárgalo en "Usar archivos de este computador".`); }
+  if (!r.ok) throw new Error(`La descarga de ${file.name} respondió ${r.status}.`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+
+let worker;
+function ask(message) {
+  worker ??= new Worker(`lector.js?v=${VERSION}`, { type: "module" });
+  return new Promise((done, fail) => {
+    worker.onmessage = ({ data }) => data.aviso ? say(data.aviso) : data.error ? fail(Object.assign(new Error(data.error), { traza: data.traza })) : done(data.ok);
+    worker.onerror = () => { worker.terminate(); worker = undefined; fail(new Error("No se pudo cargar el lector de planos. Revisa la conexión e intenta de nuevo.")); };
+    worker.postMessage(message);
+  });
+}
+
+// ---------- 2. Lectura ----------
+const OPS = [["losa", "Espesor de la losa (m)", .1, .03, 1], ["contrapiso", "Espesor del contrapiso (m), 0 si no hay", .1, 0, 1], ["dado", "Altura de los dados (m)", .7, .2, 5], ["pila", "Longitud total de las pilas (m)", 16, 2, 80], ["cabezote", "Longitud del cabezote de la pila (m)", 1.9, 0, 10], ["recta", "Tramo recto en la base de la campana (m)", .3, 0, 3], ["bajoPlaca", "Tope de vigas de fundación bajo el nivel (m)", .2, 0, 3],
+  ["fcColumna", "f'c de columnas (MPa)", 28, 14, 100], ["fcLosa", "f'c de vigas y losas (MPa)", 28, 14, 100], ["fcFund", "f'c de dados y vigas de fundación (MPa)", 28, 14, 100], ["fcPila", "f'c de pilas (MPa)", 21, 10, 100], ["x", "X del primer cruce de ejes, sin modelo (m)", 0, -1e7, 1e7], ["y", "Y del primer cruce de ejes, sin modelo (m)", 0, -1e7, 1e7]];
+$("ops").append(...OPS.map(([k, t, v, min, max]) => el("label", { className: "f" }, el("input", { type: "number", id: "o-" + k, value: v, min, max, step: "any" }), " " + t)));
+function number(input, what) {
+  const v = input.valueAsNumber, ok = Number.isFinite(v) && v >= (input.min === "" ? -Infinity : +input.min) && v <= (input.max === "" ? Infinity : +input.max);
+  input.setAttribute("aria-invalid", !ok);
+  if (!ok) { $("data").open = true; input.focus(); throw new Error(`Revisa ${what}: falta el número o está fuera de rango.`); }
+  return v;
+}
+async function read() {
+  $("step2").hidden = $("result").hidden = true; lectura = out = undefined;
+  const files = [...chosen.values()], planos = []; let ifc;
+  for (const f of files) {
+    say(`Descargando ${f.name}…`);
+    const bytes = await bytesOf(f), max = MAX[isIfc(f.name) ? "ifc" : "dwg"];
+    if (bytes.length > max) throw new Error(`${f.name} pesa ${fmt(bytes.length / 1e6)} MB y el máximo es ${max / 1e6}.`);
+    if (isIfc(f.name)) ifc = { nombre: f.name, bytes }; else planos.push({ nombre: f.name, bytes });
+  }
+  lectura = await ask({ tarea: "leer", planos, ifc });
+  if (lectura.largoPila) $("o-pila").value = lectura.largoPila;
+  const count = r => [["columnas", "columna"], ["vigas", "viga"], ["losas", "losa"], ["dados", "dado"], ["pilas", "pila"]].filter(([k]) => r[k]).map(([k, s]) => `${r[k]} ${r[k] === 1 ? s : k}`).join(", ") || "nada reconocible";
+  $("planlist").replaceChildren(...lectura.filas.map((f, n) => {
+    const name = `${f.titulo || f.archivo}, ${f.nivel}`, tr = el("tr", {}, el("td", {}, el("input", { type: "checkbox", checked: f.usar, ariaLabel: `Usar ${name}` })), el("td", {}, f.titulo || f.archivo, ...f.titulo ? [el("br"), el("small", { textContent: f.archivo })] : []),
+      el("td", {}, el("input", { type: "text", value: f.nivel, maxLength: 60, ariaLabel: `Nivel de ${name}` })), el("td", {}, el("input", { type: "number", step: "any", value: f.cota ?? "", ariaLabel: `Cota de ${name}` })), el("td", {}, el("input", { type: "number", step: "any", min: 0, max: 60, value: f.alto ?? "", ariaLabel: `Altura de ${name}` })),
+      el("td", {}, count(f.resumen), el("br"), el("small", { textContent: f.choque || (f.resumen.ejes ? `Ejes ${f.resumen.ejes}` : "Sin ejes reconocidos") })));
+    tr.dataset.n = n; return tr;
+  }));
+  const layers = new Map(); for (const f of lectura.filas) for (const c of f.resumen.capas) { const o = layers.get(c.capa); if (!o || c.trazos > o.trazos) layers.set(c.capa, c); }
+  $("layers").replaceChildren(...[...layers.values()].sort((a, b) => b.trazos - a.trazos).map(c => el("tr", {}, el("td", { textContent: c.capa }), el("td", { className: "n", textContent: fmt(c.trazos) }), el("td", {}, el("select", { ariaLabel: `Uso de la capa ${c.capa}` }, ...[["", `Automático: ${c.uso}`], ["columnas", "Columnas"], ["no", "No usar"]].map(([v, t]) => el("option", { value: v, textContent: t })))))));
+  $("step2").hidden = !lectura.filas.length;
+  const bad = lectura.fallas.length ? ` No se leyó: ${lectura.fallas.join(" ")}` : "";
+  if (!lectura.filas.length) throw new Error("No se pudo leer ninguna planta." + bad);
+  say(`${lectura.filas.length} ${lectura.filas.length === 1 ? "planta leída" : "plantas leídas"}.${lectura.modelo ? ` Modelo con ${fmt(lectura.modelo.elementos)} elementos.` : ""} Revisa niveles, cotas y supuestos, y pulsa Crear modelo IFC.${bad}`, !!bad);
+}
+
+// ---------- 3. Modelo ----------
+function rows() {
+  return [...$("planlist").children].filter(tr => tr.querySelector("[type=checkbox]").checked).map(tr => {
+    const f = lectura.filas[tr.dataset.n], [cota, alto] = tr.querySelectorAll("[type=number]"), nivel = tr.querySelector("[type=text]"); if (!nivel.value.trim()) { nivel.focus(); throw new Error("Falta el nombre de un nivel."); }
+    return { i: f.i, archivo: f.archivo, titulo: f.titulo, choque: f.choque, nivel: nivel.value.trim(), cota: number(cota, `la cota de ${nivel.value}`), alto: number(alto, `la altura de ${nivel.value}`) };
+  });
+}
+async function run() {
+  $("result").hidden = true;
+  const filas = rows(); if (!filas.length) throw new Error("Marca por lo menos una planta.");
+  const op = Object.fromEntries(OPS.map(([k, t]) => [k, number($("o-" + k), t)])), usos = [...$("layers").children].map(tr => [tr.cells[0].textContent, tr.querySelector("select").value]), columnas = usos.filter(u => u[1] === "columnas").map(u => u[0]), ignorar = usos.filter(u => u[1] === "no").map(u => u[0]);
+  const names = [...new Set(filas.map(f => f.nivel))], file = `${project?.name || "Proyecto"} - EST desde planos - ${names.length > 2 ? `${names[0]} a ${names.at(-1)}` : names.join(" y ")}.ifc`.replace(/[\\/:*?"<>|]/g, " ");
+  const capas = { ignorar, ...columnas.length && { columnas } };
+  out = await ask({ tarea: "crear", filas, op, capas: columnas.length || ignorar.length || run.capas ? capas : null, proyecto: project?.name || "Proyecto", archivo: file, version: VERSION }); run.capas = columnas.length || ignorar.length;
+  $("name").value = file; show(); await findTarget();
+  const alta = out.alertas.filter(a => a.nivel === "ALTA").length;
+  say(`Modelo listo: ${fmt(out.elementos)} elementos en ${out.pisos.length} ${out.pisos.length === 1 ? "nivel" : "niveles"}.${alta ? ` Hay ${alta} ${alta === 1 ? "advertencia alta" : "advertencias altas"} por revisar.` : ""}`);
+}
+const COLOR = { columna: "#59636f", viga: "#8cb88c", losa: "#d3dce6", macizo: "#dba0b2", dado: "#e6b873", pila: "#9e8c7a", campana: "#c9bba9", supuesto: "#ec6659" };
+const KEY = { columna: "Columna", viga: "Viga", supuesto: "Viga sin rótulo", losa: "Losa", macizo: "Macizo en columna", dado: "Dado", pila: "Pila", campana: "Campana" };
+function show() {
+  const cell = (v, c = "") => el("td", { className: c, textContent: v }), total = {}, group = c => ({ columna: "Columnas", viga: "Vigas", supuesto: "Vigas", losa: "Losas", macizo: "Losas", dado: "Dados", pila: "Pilas", campana: "Pilas" })[c];
+  const line = (n, g, r) => el("tr", {}, cell(n), cell(g), cell(fmt(r.plano), "n"), cell(r.modelo === undefined ? "" : fmt(r.modelo), "n"), cell(fmt(r.volPlano, 2), "n"), cell(r.volModelo === undefined ? "" : fmt(r.volModelo, 2), "n"), cell(r.volModelo === undefined ? "" : fmt(r.volPlano - r.volModelo, 2), "n " + (r.volModelo !== undefined && Math.abs(r.volPlano - r.volModelo) > .03 * Math.max(r.volPlano, r.volModelo) ? "off" : "good")));
+  const body = out.pisos.flatMap(p => {
+    let filas = p.contraste?.filas;
+    if (!filas) { const g = {}; for (const e of p.dibujo) { const o = g[group(e.color)] ??= { grupo: group(e.color), plano: 0, volPlano: 0 }; o.plano++; o.volPlano += e.vol; } filas = Object.values(g); }
+    return filas.map(r => { const t = total[r.grupo] ??= { plano: 0, volPlano: 0 }; for (const k of ["plano", "modelo", "volPlano", "volModelo"]) if (r[k] !== undefined) t[k] = (t[k] || 0) + r[k]; return line(p.nombre, r.grupo, r); });
+  });
+  $("sums").replaceChildren(...body, ...out.pisos.length > 1 ? Object.entries(total).map(([g, r]) => line("Total", g, r)) : []);
+  $("summary").textContent = `${out.prueba.error ? "No se pudo reabrir el archivo para comprobarlo." : `Se reabrió el archivo y contiene ${fmt(out.prueba.elementos)} de ${fmt(out.prueba.esperados)} elementos.`} Ubicado con: ${[...new Set(out.pisos.map(p => p.ubicado))].join(", ")}.`;
+  $("floor").replaceChildren(...out.pisos.map((p, i) => el("option", { value: i, textContent: `${p.nombre} (${p.cota.toFixed(2)} m)` })));
+  $("keys").replaceChildren(...Object.entries(KEY).filter(([k]) => out.pisos.some(p => p.dibujo.some(e => e.color === k))).map(([k, t]) => { const i = el("i"); i.style.background = COLOR[k]; return el("span", { className: "key" }, i, t); }));
+  $("result").hidden = false; drawFloor();
+}
+const svg = (tag, attrs, ...children) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.append(...children); return e; };
+function drawFloor() {
+  const p = out.pisos[$("floor").value || 0], pts = p.dibujo.flatMap(e => e.p.flatMap(m => m[0])), k = pts.reduce((k, [x, y]) => [Math.min(k[0], x), Math.min(k[1], y), Math.max(k[2], x), Math.max(k[3], y)], [Infinity, Infinity, -Infinity, -Infinity]), M = 1.6;
+  const alerts = out.alertas.filter(a => !a.piso || a.piso === p.nombre), order = { ALTA: 0, MEDIA: 1, REVISAR: 2, INFO: 3 }, diffs = p.contraste?.diferencias || [], marks = [];
+  alerts.sort((a, b) => order[a.nivel] - order[b.nivel]);
+  const flip = pt => [pt[0], -pt[1]], draw = svg("svg", { viewBox: `${k[0] - M} ${-k[3] - M} ${k[2] - k[0] + 2 * M} ${k[3] - k[1] + 2 * M}`, role: "img", "aria-label": `Planta de ${p.nombre}` });
+  const z = ["campana", "losa", "macizo", "dado", "pila", "viga", "supuesto", "columna"];
+  for (const e of [...p.dibujo].sort((a, b) => z.indexOf(a.color) - z.indexOf(b.color))) draw.append(svg("path", { d: e.p.flat().map(r => "M" + r.map(q => flip(q).map(v => v.toFixed(3)).join(" ")).join("L") + "Z").join(""), fill: COLOR[e.color], "fill-rule": "evenodd", stroke: "#252a2e", "stroke-width": .015 }, svg("title", {}, `${e.nombre}: ${fmt(e.vol, 3)} m³`)));
+  for (const e of p.ejes) { const [a, b] = e.v ? [[e.c, k[1] - .8], [e.c, k[3] + .8]] : [[k[0] - .8, e.c], [k[2] + .8, e.c]], [q, r] = [flip(a), flip(b)], [tx, ty] = e.v ? r : q; draw.append(svg("line", { x1: q[0], y1: q[1], x2: r[0], y2: r[1], stroke: "#585c65", "stroke-width": .012, "stroke-dasharray": ".3 .12" }), svg("text", { x: tx, y: ty + (e.v ? -.15 : .15), "font-size": .5, "text-anchor": e.v ? "middle" : "end" }, e.nombre)); }
+  const mark = (en, color, n) => { if (!en) return; const [x, y] = flip(en), g = svg("g", {}, svg("circle", { cx: x, cy: y, r: .26, fill: color }), svg("text", { x, y: y + .1, "font-size": .28, "text-anchor": "middle", fill: "#fff" }, String(n))); marks.push(g); return g; };
+  const ring = g => () => { draw.querySelectorAll(".ring").forEach(r => r.remove()); const c = g.firstChild; draw.append(svg("circle", { class: "ring", cx: c.getAttribute("cx"), cy: c.getAttribute("cy"), r: .7, fill: "none", stroke: "#fbad26", "stroke-width": .12 })); $("draw").scrollIntoView({ block: "center" }); };
+  const entry = (level, n, g, text) => el("div", { className: "alert " + level }, g ? el("button", { className: "link", textContent: `${n}. Ver`, ariaLabel: `Ver el punto ${n} en la planta`, onclick: ring(g) }) : `${n}.`, " " + text);
+  $("alerts").replaceChildren(...alerts.map((a, i) => entry(a.nivel, `P${i + 1}`, mark(a.en, "#ab1f26", `P${i + 1}`), a.texto)));
+  if (!alerts.length) $("alerts").append("Sin advertencias en este nivel.");
+  $("diffs").replaceChildren(...diffs.map((d, i) => entry(d.area > 1 ? "MEDIA" : "", `M${i + 1}`, mark(d.en, "#0063a3", `M${i + 1}`), `${d.tipo}: ${d.n > 1 ? `${d.n} elementos, por ejemplo ` : ""}${d.elemento}${d.cerca ? `, cerca de ${d.cerca}` : ""}. ${d.medida}; ${fmt(d.area, 2)} m² en planta.`)));
+  $("difftitle").hidden = !p.contraste; if (p.contraste && !diffs.length) $("diffs").append("El plano y el modelo coinciden en este nivel.");
+  draw.append(...marks); $("draw").replaceChildren(draw);
+}
+$("floor").onchange = drawFloor;
+
+// ---------- Guardar ----------
+const nfc = s => s.normalize("NFC");
+// La carpeta de modelos de la disciplina suele ser vecina de la de planos: EST/01_Planos y EST/02_Modelos.
+async function findTarget() {
+  target = undefined; const plan = [...chosen.values()].find(f => isDwg(f.name) && f.trail);
+  if (project && plan) for (let i = plan.trail.length - 1; i >= Math.max(0, plan.trail.length - 3) && !target; i--) {
+    const hit = (await listFolder(plan.trail[i].id).catch(() => [])).find(f => f.folder && /MODELO/i.test(f.name)); if (hit) target = { id: hit.id, ruta: [...plan.trail.slice(1, i + 1).map(f => f.name), hit.name].join("/") };
+  }
+  drawTarget();
+}
+function drawTarget() {
+  if (!project) return;
+  const here = path.at(-1), ruta = path.slice(1).map(f => f.name).join("/") || "carpeta principal"; confirmed = "";
+  $("dest").replaceChildren(target ? `Se guardará en ${target.ruta}. ` : "No encontré una carpeta de modelos junto a los planos. ", ...here && here.id !== target?.id ? [el("button", { className: "link", textContent: `Guardar mejor en ${ruta}`, onclick: () => { target = { id: here.id, ruta }; drawTarget(); } }), el("small", { textContent: " (la carpeta abierta arriba)" })] : []);
+}
+let confirmed = "";
+async function upload() {
+  if (!target) throw new Error("Abre arriba la carpeta donde debe quedar el modelo y escógela con “Guardar mejor en…”.");
+  const name = fileName(), same = list => list.find(i => !i.folder && nfc(i.name).toLowerCase() === nfc(name).toLowerCase());
+  say("Revisando la carpeta en Trimble…");
+  const before = same(await listFolder(target.id)), key = `${target.id} ${name} ${before?.versionId}`;
+  if (before && [...chosen.values()].some(f => f.id === before.id)) throw new Error("Ese es el nombre del modelo con el que se está contrastando. Escribe otro para no reemplazarlo.");
+  if (before && confirmed !== key) { confirmed = key; return say(`Ya existe ${name} en ${target.ruta}. Pulsa otra vez Guardar en Trimble para agregar una versión nueva, o cambia el nombre.`, true); }
+  say(`Guardando ${name} en Trimble…`);
+  const { body: { uploadId, uploadURL } } = await api("files/fs/initiate", { parentId: target.id, parentType: "FOLDER", name });
+  if (!uploadId || !/^https:/.test(uploadURL)) throw new Error("Trimble no abrió la carga del archivo. Descarga el IFC y súbelo a la carpeta.");
+  let r;                                       // la dirección va firmada: no lleva el acceso
+  try { r = await fetch(uploadURL, { method: "PUT", body: new Blob([out.ifc]) }); } catch { /* se informa abajo */ }
+  if (!r?.ok) throw new Error("Trimble no recibió el archivo. Descarga el IFC y súbelo a la carpeta.");
+  await api("files/fs/commit", { uploadId });
+  const after = same(await listFolder(target.id));                  // solo se dice que quedó si Trimble ya lo muestra
+  if (!after || after.versionId === before?.versionId) return say("Trimble recibió el archivo, pero todavía no lo muestra. Revisa la carpeta en un momento.", true);
+  say(`Guardado en Trimble: ${target.ruta}/${name}`);
+}
+function fileName() {
+  let n = $("name").value.trim(); if (n && !/\.ifc$/i.test(n)) n += ".ifc";
+  if (!n || /[\\/:*?"<>|]/.test(n)) { $("name").focus(); throw new Error("Escribe un nombre de archivo sin los signos \\ / : * ? \" < > |"); }
+  return $("name").value = n;
+}
+const save = (bytes, type, name) => { const url = URL.createObjectURL(new Blob([bytes], { type })); el("a", { href: url, download: name }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000); };
+function csv() {
+  const q = v => `"${String(v ?? "").replace(/^[=+@-](?!\d)/, "'$&").replace(/"/g, '""')}"`, list = [["Nivel", "Origen", "Importancia", "Hallazgo", "Elemento", "Cerca de", "Medida", "Área en planta (m²)"]];
+  for (const a of out.alertas) list.push([a.piso, "Plano", a.nivel, a.texto]);
+  for (const p of out.pisos) for (const d of p.contraste?.diferencias || []) list.push([p.nombre, "Plano contra modelo", d.area > 1 ? "MEDIA" : "BAJA", `${d.tipo}${d.n > 1 ? ` (${d.n} elementos)` : ""}`, d.elementos.join("; "), d.cerca, d.medida, fmt(d.area, 2)]);
+  save("\ufeff" + list.map(r => r.map(q).join(";")).join("\r\n"), "text/csv", fileName().replace(/\.ifc$/i, " - hallazgos.csv"));
+}
+async function diagnose() {
+  let detalle = null;
+  if (lectura) try { detalle = await ask({ tarea: "diagnostico", indices: [...new Set([...$("planlist").children].filter(tr => tr.querySelector("[type=checkbox]").checked).map(tr => lectura.filas[tr.dataset.n].i))] }); } catch (e) { noteError(e); }
+  const datos = { aplicativo: "MOD EST", version: VERSION, fecha: new Date().toISOString(), navegador: navigator.userAgent, dentroDeTrimble: window.parent !== window, seleccion: [...chosen.values()].map(f => ({ nombre: f.name, origen: f.local ? "computador" : "Trimble" })),
+    supuestos: Object.fromEntries(OPS.map(([k]) => [k, $("o-" + k).value])), filas: lectura?.filas.map((f, n) => { const tr = $("planlist").children[n], v = [...tr.querySelectorAll("input")]; return { titulo: f.titulo, archivo: f.archivo, usar: v[0].checked, nivel: v[1].value, cota: v[2].value, alto: v[3].value }; }), fallas: lectura?.fallas,
+    resultado: out && { elementos: out.elementos, prueba: out.prueba, alertas: out.alertas, pisos: out.pisos.map(({ dibujo, ...p }) => p) }, registro: log, lectura: detalle };
+  save(JSON.stringify(datos), "application/json", `Diagnostico MOD EST ${(project?.name || "proyecto").replace(/[\\/:*?"<>|]/g, " ")} ${new Date().toLocaleDateString("sv")}.json`);
+  say(lectura ? "Se guardó el diagnóstico en la carpeta de descargas de este computador." : "Se guardó el diagnóstico, sin planos: todavía no se ha leído ninguno.");
+}
+
+$("read").onclick = task(read); $("run").onclick = task(run); $("diag").onclick = task(diagnose); $("upload").onclick = task(upload); $("csv").onclick = task(async () => csv());
+$("save").onclick = task(async () => { save(out.ifc, "application/x-step", fileName()); say("Se guardó el IFC en la carpeta de descargas de este computador."); });
+for (const [id, v] of [["all", true], ["none", false]]) $(id).onclick = () => $("planlist").querySelectorAll("[type=checkbox]").forEach(c => { c.checked = v; });
+$("file").onchange = e => { for (const f of e.target.files) if (isDwg(f.name) || isIfc(f.name)) toggle({ id: `pc:${f.name}`, name: f.name, local: f }, true); e.target.value = ""; };
+
+task(async () => {
+  if (!await checkVersion()) return;
+  drawItems(); drawChosen();
+  if (window.parent === window) { $("local").open = true; document.querySelectorAll(".online").forEach(e => e.hidden = true); return say("Esta página se abre desde el menú izquierdo de Trimble Connect. Aquí solo puedes usar archivos de este computador."); }
+  ws = await TrimbleConnectWorkspace.connect(window.parent, (event, arg) => {
+    if (event === "extension.accessToken" && arg.data !== "pending") { tokenWaiters.forEach(done => done(arg.data)); tokenWaiters = []; }
+  }, 30000);
+  await ws.ui.setMenu({ title: "MOD EST", icon: new URL("icon.svg", location.href).href, command: "modelador" });
+  project = await ws.project.getCurrentProject();
+  base = "https://app.connect.trimble.com/tc/api/2.0/";
+  const region = (await api("regions")).body.find(r => r.location === project.location)?.["tc-api"];
+  if (!region) throw new Error("No se encontró el servidor de este proyecto.");
+  base = new URL(region).origin + "/tc/api/2.0/";
+  const { body: { rootId } } = await api(`projects/${encodeURIComponent(project.id)}`);
+  $("explorer").hidden = false;
+  await openFolder({ id: rootId, name: project.name || "Proyecto" });
+})();
+</script>
+</body>
+</html>

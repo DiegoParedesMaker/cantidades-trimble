@@ -1,0 +1,7 @@
+{
+  "title": "MOD EST",
+  "description": "Crea un modelo IFC de estructura a partir de las plantas en DWG, lo contrasta con el modelo existente y lo guarda en el proyecto.",
+  "url": "https://diegoparedesmaker.github.io/cantidades-trimble/modelador/index.html",
+  "icon": "https://diegoparedesmaker.github.io/cantidades-trimble/modelador/icon.svg",
+  "extensionType": ["project"]
+}
